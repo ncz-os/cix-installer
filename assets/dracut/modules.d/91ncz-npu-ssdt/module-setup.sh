@@ -136,7 +136,7 @@ install() {
     # The early CPIO must also land where a fallback prepend can find it after
     # dracut finishes, because install() cannot verify dracut's own output.
     #
-    # 2026-10-28 (measured on a test machine): building that CPIO on the TARGET needs
+    # 2026-10-28 (measured on an Orion board): building that CPIO on the TARGET needs
     # `cpio`, which a lean NCZ rootfs does not ship -- install() then returned
     # 1 and dracut logged "91ncz-npu-ssdt: could not build the early CPIO",
     # even though the native acpi_override path had already produced exactly

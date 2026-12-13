@@ -40,6 +40,12 @@ set +e
 
 echo "[36] telemetry + lockout-prevention console"
 
+_ncz_telnet_choice=on
+if [ -r /etc/ncz/remote-access.conf ]; then
+    _ncz_saved=$(sed -n 's/^[[:space:]]*telnet[[:space:]]*=//p' /etc/ncz/remote-access.conf | tail -1 | tr -d ' \t\r')
+    case "$_ncz_saved" in on|off) _ncz_telnet_choice=$_ncz_saved;; esac
+fi
+
 LOGHOST="${NCZ_DEFAULT_LOGHOST:-}"   # host used when /etc/ncz-loghost says "default"; empty = forward nowhere
 
 # ----------------------------------------------------------------------
@@ -47,6 +53,18 @@ LOGHOST="${NCZ_DEFAULT_LOGHOST:-}"   # host used when /etc/ncz-loghost says "def
 # ----------------------------------------------------------------------
 # Preferred: inetutils-telnetd behind openbsd-inetd. Fallback: a
 # busybox-telnetd systemd socket unit (busybox is in every base rootfs).
+if [ "$_ncz_telnet_choice" = off ]; then
+    echo "[36] telnet disabled by /etc/ncz/remote-access.conf"
+    if [ -f /etc/inetd.conf ]; then
+        # Comment out telnet lines atomically (same-dir temp + rename) so an
+        # interrupted run cannot truncate inetd.conf; the regex only matches
+        # live telnet lines, so reruns do not stack "# ncz-disabled" prefixes.
+        _ncz_t=$(mktemp /etc/inetd.conf.XXXXXX) && \
+            sed '/^[[:space:]]*telnet[[:space:]]/s/^/# ncz-disabled /' /etc/inetd.conf > "$_ncz_t" && \
+            mv "$_ncz_t" /etc/inetd.conf || rm -f "$_ncz_t"
+    fi
+    systemctl disable --now telnetd.socket openbsd-inetd >/dev/null 2>&1 || true
+else
 echo "[36] installing telnetd (backup console on :23)"
 # timeout-wrapped: a hung/slow mirror must not stall the whole install.
 # set +e is active, so a timeout just skips this optional step (review nit).
@@ -92,6 +110,7 @@ StandardInput=socket
 EOF
     systemctl enable telnetd.socket 2>&1 | tail -1
     echo "[36] busybox telnetd socket enabled on :23"
+fi
 fi
 
 # Allow root login over telnet pts as a TRUE lockout fallback. LAN-only,

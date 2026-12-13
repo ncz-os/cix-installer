@@ -55,14 +55,17 @@ import json
 import lzma
 import os
 import re
+import runpy
 import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The checkout containing this verifier is the trust root.  Do NOT let an
@@ -254,15 +257,36 @@ def read_maybe_compressed(path):
         return f.read()
 
 
-def deb_control(path):
-    r = run(["dpkg-deb", "-f", path, "Package", "Version", "Architecture", "Maintainer"],
-            capture_output=True, text=True)
-    d = {}
-    for line in r.stdout.split("\n"):
-        if ": " in line:
-            k, v = line.split(": ", 1)
-            d[k] = v
-    return d
+def deb_control(path, _retries=1):
+    """Package/Version/Architecture/Maintainer of a deb, read with ``dpkg-deb -f``.
+
+    A dpkg-deb that cannot run or exits non-zero used to come back as an empty dict,
+    which the pool scan then reported as "deb control identity does not match its
+    Packages record" (74 false identity mismatches on the first rebuilt desktop mirror,
+    2026-11-24, while the same debs verified fine minutes later). A failure is now
+    retried once and, if it persists, returned as ``{"_error": "<cause>"}`` so callers
+    name the real cause (exit status plus stderr, or the OSError that stopped the fork)."""
+    err = ""
+    for attempt in range(_retries + 1):
+        try:
+            r = run(["dpkg-deb", "-f", path, "Package", "Version", "Architecture", "Maintainer"],
+                    capture_output=True, text=True)
+        except OSError as e:
+            err = f"dpkg-deb could not be run: {type(e).__name__}: {e}"
+        else:
+            d = {}
+            for line in r.stdout.split("\n"):
+                if ": " in line:
+                    k, v = line.split(": ", 1)
+                    d[k] = v
+            if r.returncode == 0 and d.get("Package") and d.get("Version"):
+                return d
+            tail = (r.stderr or "").strip().replace("\n", " | ")[-300:]
+            err = f"dpkg-deb -f exited {r.returncode}" + (f": {tail}" if tail else "") \
+                + ("" if d else " (no control fields on stdout)")
+        if attempt < _retries:
+            time.sleep(1.0)
+    return {"_error": err}
 
 
 def slurp(path, **kw):
@@ -763,8 +787,13 @@ def authorize_records(ref, records, root, auth_idx, src, orphan_root=None,
             fail(src, rel, "pool file sha256 mismatch")
             continue
         c = deb_control(fp)
+        if c.get("_error"):
+            fail(src, rel, f"cannot read the deb control record: {c['_error']}")
+            continue
         if (c.get("Package"), c.get("Version"), c.get("Architecture")) != key:
-            fail(src, rel, "deb control identity does not match its Packages record")
+            fail(src, rel, "deb control identity does not match its Packages record "
+                 f"(deb says {c.get('Package')} {c.get('Version')} {c.get('Architecture')}; "
+                 f"Packages says {' '.join(str(k) for k in key)})")
             continue
     if orphan_root is not None:
         for p in (rglob(orphan_root, "*.deb")
@@ -1371,7 +1400,8 @@ def scan_debs(ref, d, src, required=True):
     for p in sorted(rglob(d, "*.deb") + rglob(d, "*.udeb")):
         c = deb_control(p)
         if "Package" not in c:
-            fail(src, p, "unreadable deb (dpkg-deb could not parse control)")
+            fail(src, p, "unreadable deb (dpkg-deb could not parse control"
+                 + (f": {c['_error']})" if c.get("_error") else ")"))
             continue
         n += 1
         classify(ref, src + ":" + os.path.relpath(p, d), c["Package"], c["Version"],
@@ -1826,13 +1856,54 @@ def safe_extract_zst(tar_path, dest, src, codec="zstd"):
             os.remove(tmp)
 
 
-def audit_kernel_purity(ref, src):
-    """One-kernel policy (2026-10-10): every kernel artifact the
-    gate saw in the image must be a reviewed NCZ kernel, and there must be
-    exactly ONE kernel version string across all of them.  A Debian
-    linux-image/-modules/-headers package or a `*-modules-*-di` d-i kernel-module
-    udeb FAILS.  Returns the number of kernel artifacts audited."""
-    ncz_vers = set()
+def _kernel_lines_pkg_pairs():
+    """Package versions of the two NCZ kernel lines per arch, from KERNEL-LINES.
+
+    {arch: {PKG_stable_<arch>, PKG_next_<arch>}}. NCZ_KERNEL_LINES_FILE overrides the
+    file (tests), as it does for build/lib/kernel-lines.sh. An unreadable contract or
+    a missing/PENDING pin returns {} and the audit fails closed (no guessing)."""
+    path = os.environ.get("NCZ_KERNEL_LINES_FILE") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "assets", "kernel", "KERNEL-LINES")
+    kv = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    kv[k.strip()] = v.strip()
+    except OSError:
+        return {}
+    pairs = {}
+    for arch in ("amd64", "arm64"):
+        got = {kv.get(f"PKG_{line}_{arch}", "") for line in ("stable", "next")}
+        if "" in got or "PENDING" in got or len(got) != 2:
+            return {}
+        pairs[arch] = got
+    return pairs
+
+
+#: Arches whose finished image must carry BOTH kernel lines (a missing line fails).
+#: Every arch is held to "no third or stale version"; amd64 is not yet required to carry
+#: both because write-usb-image.py copies only assets/kernel/amd64-stable to the medium.
+#: Override with NCZ_KERNEL_PAIR_ARCHES (comma list) once amd64 ships both lines.
+def _pair_required_arches():
+    raw = os.environ.get("NCZ_KERNEL_PAIR_ARCHES")
+    return {a.strip() for a in (raw if raw is not None else "arm64").split(",") if a.strip()}
+
+
+def audit_kernel_purity(ref, src, require_pair=False):
+    """Two-line kernel policy: every kernel artifact the gate saw in the image
+    must be a reviewed NCZ kernel, and the NCZ kernel version strings must be the
+    contract's package versions for that arch (assets/kernel/KERNEL-LINES: the stable
+    and the next line).  A Debian linux-image/-modules/-headers package, a
+    `*-modules-*-di` d-i kernel-module udeb, a third or stale version FAIL.  With
+    ``require_pair`` (finished-image scan) an arch in _pair_required_arches() that
+    carries any NCZ kernel must carry BOTH lines.  Returns the number of kernel
+    artifacts audited."""
+    pairs = _kernel_lines_pkg_pairs()
+    seen = {}  # arch -> set of NCZ versions ("" = arch unknown)
     for (name, ver, arch) in sorted(ref.seen_kernel):
         in_ncz = ((name, ver, arch) in ref.ncz
                   or (arch == "" and any(k[0] == name and k[1] == ver for k in ref.ncz)))
@@ -1840,11 +1911,24 @@ def audit_kernel_purity(ref, src):
             fail(src, f"{name} {ver} {arch}".strip(),
                  "non-NCZ kernel artifact present (one-kernel policy: ship only OUR kernel)")
         elif not KERNEL_VERSION_EXEMPT_RE.match(name):
-            ncz_vers.add(ver)
-    if len(ncz_vers) > 1:
+            seen.setdefault(arch, set()).add(ver)
+    if seen and not pairs:
         fail(src, "kernel versions",
-             f"more than one kernel version string present: {sorted(ncz_vers)} "
-             f"(one-kernel policy)")
+             "cannot read the two kernel lines from assets/kernel/KERNEL-LINES "
+             "(missing file, missing or PENDING package pin)")
+        return len(ref.seen_kernel)
+    union = set().union(*pairs.values()) if pairs else set()
+    for arch, vers in sorted(seen.items()):
+        allowed = pairs.get(arch, union) if arch else union
+        extra = sorted(vers - allowed)
+        if extra:
+            fail(src, "kernel versions",
+                 f"kernel version string(s) {extra} on {arch or 'unknown arch'} are not the two "
+                 f"KERNEL-LINES package versions {sorted(allowed)} (third or stale kernel)")
+        elif (require_pair and arch in _pair_required_arches() and vers != allowed):
+            fail(src, "kernel versions",
+                 f"{arch} image carries {sorted(vers)} but must carry both kernel lines "
+                 f"{sorted(allowed)} (missing: {sorted(allowed - vers)})")
     return len(ref.seen_kernel)
 
 
@@ -1901,10 +1985,17 @@ def read_image_receipt(img):
 
 
 def server_pins(img, rec):
-    """The online payload pins a server receipt records, or None (with FAILs).
-    Every pin is required: a server medium with a missing pin can only fail at
-    install time."""
+    """The online payload pins a server (or desktop online) receipt records,
+    or None (with FAILs). Every pin is required: a medium with a missing pin
+    can only fail at install time.
+
+    A desktop online receipt (NCZ_DESKTOP_PAYLOAD=online, variant=desktop,
+    ncz_payload.desktop_payload=online) records the desktop layers --
+    base.squashfs, desktop.squashfs and desktop.overlay-manifest -- in the
+    same ncz_payload.online_fetch shape without the server asset/pool pins."""
     pl = (rec or {}).get("ncz_payload") or {}
+    variant = str((rec or {}).get("variant", "desktop"))
+    desktop_online = variant == "desktop" and pl.get("desktop_payload") == "online"
     if pl.get("server_payload") == "medium":
         # Self-contained medium: the payload is on the medium and there are no
         # URL pins. The image stage already verified the staged files; the scan
@@ -1915,25 +2006,59 @@ def server_pins(img, rec):
         return {"self_contained": True}
     of = pl.get("online_fetch")
     if not isinstance(of, dict):
-        fail("image", img, "server receipt has no ncz_payload.online_fetch payload pins")
+        fail("image", img, "receipt has no ncz_payload.online_fetch payload pins")
         return None
     pins = {}
-    for k in ("payload_name", "payload_url", "payload_sha256",
-              "assets_name", "assets_url", "assets_sha256",
-              "pool_name", "pool_url", "pool_sha256"):
+    if desktop_online:
+        # The hotfix pair is optional: it is pinned exactly when the build
+        # produced desktop-hotfix.squashfs, never invented.
+        hotfix_present = bool(of.get("hotfix_name"))
+        required = ("payload_name", "payload_url", "payload_sha256",
+                    "desktop_name", "desktop_url", "desktop_sha256",
+                    "manifest_name", "manifest_url", "manifest_sha256")
+        if hotfix_present:
+            required += ("hotfix_name", "hotfix_url", "hotfix_sha256")
+            if of.get("hotfix_manifest_name"):
+                required += ("hotfix_manifest_name", "hotfix_manifest_url",
+                             "hotfix_manifest_sha256")
+    else:
+        required = ("payload_name", "payload_url", "payload_sha256",
+                    "assets_name", "assets_url", "assets_sha256",
+                    "pool_name", "pool_url", "pool_sha256")
+    for k in required:
         v = of.get(k)
         if not isinstance(v, str) or not v:
-            fail("image", img, f"server receipt payload pin {k} is missing")
+            fail("image", img, f"receipt payload pin {k} is missing")
             return None
         pins[k] = v
-    for k in ("payload_sha256", "assets_sha256", "pool_sha256"):
-        if not SHA256_RE.match(pins[k]):
-            fail("image", img, f"server receipt pin {k} is not a sha256: {pins[k]!r}")
-            return None
-    for k in ("payload_name", "assets_name", "pool_name"):
-        if os.path.basename(pins[k]) != pins[k] or pins[k] in (".", ".."):
-            fail("image", img, f"server receipt pin {k} is not a plain file name: {pins[k]!r}")
-            return None
+    if desktop_online:
+        pins["desktop_online"] = True
+        for k in ("payload_sha256", "desktop_sha256", "manifest_sha256"):
+            if not SHA256_RE.match(pins[k]):
+                fail("image", img, f"receipt pin {k} is not a sha256: {pins[k]!r}")
+                return None
+        for k in ("payload_name", "desktop_name", "manifest_name"):
+            if os.path.basename(pins[k]) != pins[k] or pins[k] in (".", ".."):
+                fail("image", img, f"receipt pin {k} is not a plain file name: {pins[k]!r}")
+                return None
+        if pins.get("hotfix_name"):
+            for k in ("hotfix_sha256",) + (("hotfix_manifest_sha256",) if pins.get("hotfix_manifest_name") else ()):
+                if not SHA256_RE.match(pins[k]):
+                    fail("image", img, f"receipt pin {k} is not a sha256: {pins[k]!r}")
+                    return None
+            for k in ("hotfix_name",) + (("hotfix_manifest_name",) if pins.get("hotfix_manifest_name") else ()):
+                if os.path.basename(pins[k]) != pins[k] or pins[k] in (".", ".."):
+                    fail("image", img, f"receipt pin {k} is not a plain file name: {pins[k]!r}")
+                    return None
+    else:
+        for k in ("payload_sha256", "assets_sha256", "pool_sha256"):
+            if not SHA256_RE.match(pins[k]):
+                fail("image", img, f"receipt pin {k} is not a sha256: {pins[k]!r}")
+                return None
+        for k in ("payload_name", "assets_name", "pool_name"):
+            if os.path.basename(pins[k]) != pins[k] or pins[k] in (".", ".."):
+                fail("image", img, f"receipt pin {k} is not a plain file name: {pins[k]!r}")
+                return None
     return pins
 
 
@@ -1956,9 +2081,19 @@ def check_server_manifest(img, manifest_path, pins):
             fail("image", img, f"fetch manifest pins {f[0]} twice: {line!r}")
             return
         rows[f[0]] = (f[1], f[2], f[3])
-    want = {pins["payload_name"]: (pins["payload_url"], pins["payload_sha256"], "file"),
-            pins["assets_name"]: (pins["assets_url"], pins["assets_sha256"], "untar"),
-            pins["pool_name"]: (pins["pool_url"], pins["pool_sha256"], "untar")}
+    if pins.get("desktop_online"):
+        want = {pins["payload_name"]: (pins["payload_url"], pins["payload_sha256"], "file"),
+                pins["desktop_name"]: (pins["desktop_url"], pins["desktop_sha256"], "file"),
+                pins["manifest_name"]: (pins["manifest_url"], pins["manifest_sha256"], "file")}
+        if pins.get("hotfix_name"):
+            want[pins["hotfix_name"]] = (pins["hotfix_url"], pins["hotfix_sha256"], "file")
+            if pins.get("hotfix_manifest_name"):
+                want[pins["hotfix_manifest_name"]] = (pins["hotfix_manifest_url"],
+                                                     pins["hotfix_manifest_sha256"], "file")
+    else:
+        want = {pins["payload_name"]: (pins["payload_url"], pins["payload_sha256"], "file"),
+                pins["assets_name"]: (pins["assets_url"], pins["assets_sha256"], "untar"),
+                pins["pool_name"]: (pins["pool_url"], pins["pool_sha256"], "untar")}
     if rows != want:
         fail("image", img, f"medium fetch manifest {rows} does not pin what the "
                            f"receipt pins {want}")
@@ -1985,6 +2120,14 @@ def scan_server_payload(ref, img, payload_dir, pins, owned):
     n = scan_squashfs(ref, payload, "payload:" + pins["payload_name"])
     print(f"PAYLOAD  {pins['payload_name']}: sha256 matches the pin, {n} packages checked")
     total += n
+    total += scan_server_assets(ref, bundle, pins["assets_name"], owned)
+    total += scan_server_pool(ref, pool, pins["pool_name"], owned)
+    return total
+
+
+def scan_server_assets(ref, bundle, name, owned):
+    """Inspect the contents of the already pin-verified asset archive."""
+    total = 0
     bdir = os.path.join(owned, "bundle")
     shutil.rmtree(bdir, ignore_errors=True)   # only this bundle's files are scanned
     os.makedirs(bdir, exist_ok=True)
@@ -1999,7 +2142,7 @@ def scan_server_payload(ref, img, payload_dir, pins, owned):
     else:
         fail("payload", bundle, "the asset bundle is neither a gzip nor a zstd tar")
         return total
-    if not safe_extract_zst(bundle, bdir, "payload:" + pins["assets_name"], codec=codec):
+    if not safe_extract_zst(bundle, bdir, "payload:" + name, codec=codec):
         return total
     rootfs_tars = rglob(bdir, "*rootfs*.tar.zst")
     if not any("rescue" in os.path.basename(t) for t in rootfs_tars):
@@ -2009,14 +2152,13 @@ def scan_server_payload(ref, img, payload_dir, pins, owned):
         os.makedirs(d, exist_ok=True)
         if safe_extract_zst(tb, d, "payload:" + os.path.basename(tb)):
             n = scan_rootfs(ref, d, "payload:" + os.path.basename(tb))
-            print(f"PAYLOAD  {pins['assets_name']}:{os.path.relpath(tb, bdir)}: {n} packages checked")
+            print(f"PAYLOAD  {name}:{os.path.relpath(tb, bdir)}: {n} packages checked")
             total += n
     for adir in sorted({os.path.dirname(p) for p in rglob(bdir, "*.deb")
                         + rglob(bdir, "*.udeb")}):
         n = scan_debs(ref, adir, "payload:" + os.path.relpath(adir, bdir))
-        print(f"PAYLOAD  {pins['assets_name']}:{os.path.relpath(adir, bdir)}/: {n} packages checked")
+        print(f"PAYLOAD  {name}:{os.path.relpath(adir, bdir)}/: {n} packages checked")
         total += n
-    total += scan_server_pool(ref, pool, pins["pool_name"], owned)
     return total
 
 
@@ -2071,7 +2213,79 @@ def scan_server_pool(ref, pool, name, owned):
     return total
 
 
-def scan_image(ref, img, work, variant="desktop", payload_dir=None):
+def scan_desktop_payload(ref, img, payload_dir, pins, owned):
+    """Provenance of what a desktop online medium downloads at install time:
+    base.squashfs and desktop.squashfs (the desktop.overlay-manifest is a text
+    manifest, not a package container), plus -- when the build produced it --
+    the optional desktop-hotfix.squashfs and its overlay manifest, after
+    proving the files are the bytes the receipt pins. The layers stay required
+    together: the stub applies the desktop delta only with its manifest
+    present, so both files must match."""
+    total = 0
+    files = ((os.path.join(payload_dir, pins["payload_name"]),
+              "payload_sha256", "base layer"),
+             (os.path.join(payload_dir, pins["desktop_name"]),
+              "desktop_sha256", "desktop layer"),
+             (os.path.join(payload_dir, pins["manifest_name"]),
+              "manifest_sha256", "overlay manifest"))
+    if pins.get("hotfix_name"):
+        files += ((os.path.join(payload_dir, pins["hotfix_name"]),
+                   "hotfix_sha256", "hotfix layer"),)
+        if pins.get("hotfix_manifest_name"):
+            files += ((os.path.join(payload_dir, pins["hotfix_manifest_name"]),
+                       "hotfix_manifest_sha256", "hotfix overlay manifest"),)
+    for path, key, what in files:
+        if not os.path.isfile(path):
+            fail("payload", path, f"desktop online {what} is missing")
+            return total
+        got = sha256_file(path)
+        if got != pins[key]:
+            fail("payload", path, f"sha256 {got} does not match the receipt pin "
+                                  f"{key} {pins[key]}")
+            return total
+    # Every layer is scanned exactly once: base, desktop and -- when the build
+    # produced it -- the hotfix. The overlay manifests are text files, not
+    # package containers, so they are hash-checked above but not squashfs-scanned.
+    for path, key, what in files:
+        if ".squashfs" not in path:
+            continue
+        n = scan_squashfs(ref, path, "payload:" + os.path.basename(path))
+        print(f"PAYLOAD  {os.path.basename(path)}: sha256 matches the pin "
+              f"({key}), {n} packages checked")
+        total += n
+    return total
+
+
+def scan_converged_payload(ref, img, medium, payload_dir, receipt, owned):
+    """Bind the actual medium's pins to this run's payload before scanning it."""
+    manifest = runpy.run_path(str(Path(__file__).with_name("converged-manifest.py")))
+    medium = Path(medium)
+    root = Path(payload_dir)
+    try:
+        docs = manifest["medium_documents"](lambda name: (medium / name).read_bytes(),
+                                           receipt["ncz_payload"].get("converged_manifests"))
+        names = manifest["verify_online"](docs, root, receipt.get("arch"))
+        for name in names:
+            if (medium / name).exists():
+                raise ValueError(f"online payload {name} is also on the medium")
+    except (OSError, ValueError) as exc:
+        fail("image", img, f"invalid converged payload: {exc}")
+        return 0
+    total = 0
+    for name in names:
+        path = str(root / name)
+        if name.endswith(".squashfs"):
+            total += scan_squashfs(ref, path, "payload:" + name)
+        elif name.startswith("ncz-assets-"):
+            total += scan_server_assets(ref, path, name, owned)
+        elif name.startswith("ncz-pool-"):
+            total += scan_server_pool(ref, path, name, owned)
+        # Overlay manifests carry no packages. verify_online checked their bytes.
+    return total
+
+
+def scan_image(ref, img, work, variant="desktop", payload_dir=None,
+               desktop_online=False):
     """Scan a finished GPT .img: the offline apt pool + indexes, every squashfs
     layer, the rescue/mgmt rootfs tarballs, every present asset/vendor pool, the
     ESP's embedded udebs and any initrd.  Reads the data partition with debugfs
@@ -2098,24 +2312,41 @@ def scan_image(ref, img, work, variant="desktop", payload_dir=None):
     rec = read_image_receipt(img)
     rec_variant = str((rec or {}).get("variant", "desktop"))
     pins = None
-    if variant == "server":
+    if variant == "converged":
+        pl = (rec or {}).get("ncz_payload")
+        if rec_variant != "converged" or not isinstance(pl, dict) or pl.get("desktop_payload") != "online":
+            fail("image", img, "--variant converged requires an online converged receipt")
+            return 0
+        if not payload_dir or not os.path.isdir(payload_dir):
+            fail("image", img, "--variant converged needs the staged payload directory")
+            return 0
+    elif variant == "server":
         if rec is None:
             fail("image", img, "--variant server needs the image receipt "
                                f"{img}.receipt.json (it records the variant and the payload pins)")
             return 0
-        if rec_variant != "server":
+        # A server medium is always variant=server; a desktop online medium is
+        # variant=desktop with ncz_payload.desktop_payload=online, and it scans
+        # with this same payload-dir machinery (the receipt pins prove which
+        # layers it expects).
+        if rec_variant not in ("server", "desktop"):
             fail("image", img, f"--variant server, but the receipt records variant={rec_variant}")
+            return 0
+        pl = (rec or {}).get("ncz_payload") or {}
+        if rec_variant == "desktop" and pl.get("desktop_payload") != "online":
+            fail("image", img, "--variant server, but the receipt records a "
+                               "self-contained desktop medium (no desktop_payload=online)")
             return 0
         pins = server_pins(img, rec)
         if pins is None:
             return 0
         if not pins.get("self_contained") and (not payload_dir or not os.path.isdir(payload_dir)):
             fail("image", img, "--variant server needs --server-payload DIR holding "
-                               "the pinned base.squashfs and asset bundle")
+                               "the pinned payload files")
             return 0
-    elif rec_variant == "server":
-        fail("image", img, "the receipt records variant=server; scan it with "
-                           "--variant server --server-payload DIR")
+    elif rec_variant in ("server", "converged"):
+        fail("image", img, f"the receipt records variant={rec_variant}; scan it with "
+                           f"--variant {rec_variant} --server-payload DIR")
         return 0
     # Owned, unique scratch: never rmtree a caller-supplied path.
     # Offline-source binding is per image: clear it and restore the caller's
@@ -2298,12 +2529,40 @@ def scan_image(ref, img, work, variant="desktop", payload_dir=None):
                 fail("image", img, "/ncz-payload/apt-repo present but not fully "
                                    "authorized; its file: source cannot be trusted")
         layers = sorted(rglob(pl, "*.squashfs"))
-        if variant == "server" and (pins or {}).get("self_contained"):
+        if variant == "converged":
+            if layers:
+                fail("image", img, "online converged medium carries squashfs layers")
+            total += scan_converged_payload(ref, img, pl, payload_dir, rec, owned)
+        elif variant == "server" and (pins or {}).get("self_contained"):
             # A self-contained server medium carries its layers and pool ON the
             # medium (NCZ_SERVER_PAYLOAD=medium); the generic layer scan below
             # covers it. There is no fetch manifest or online payload to pin.
             if not layers:
                 fail("image", img, "self-contained server medium carries no squashfs layer")
+        elif variant == "server" and (pins or {}).get("desktop_online"):
+            # A desktop online medium (NCZ_DESKTOP_PAYLOAD=online) ships its
+            # root layers OFF the medium; it keeps the offline apt closure and
+            # the runtime assets ON the medium (desktop installs read them
+            # after the stub). Exact check on the layer list: every layer the
+            # receipt pins -- base, desktop and (when built) the hotfix -- must
+            # be absent from the medium, and nothing else may be there either.
+            fetched = [os.path.basename(f) for f in layers]
+            pinned = [pins["payload_name"], pins["desktop_name"]]
+            if pins.get("hotfix_name"):
+                pinned.append(pins["hotfix_name"])
+            on_medium_fetched = [f for f in fetched if f in pinned]
+            on_medium_other = [f for f in fetched if f not in pinned]
+            if on_medium_fetched:
+                fail("image", img, "--variant server (desktop online), but the "
+                                   f"medium carries fetched layer(s): "
+                                   f"{on_medium_fetched} (pinned: {pinned})")
+            if on_medium_other:
+                fail("image", img, "--variant server (desktop online), but the "
+                                   f"medium carries an unexpected squashfs "
+                                   f"layer(s): {on_medium_other} "
+                                   f"(pinned: {pinned})")
+            check_server_manifest(img, os.path.join(pl, SERVER_FETCH_MANIFEST), pins)
+            total += scan_desktop_payload(ref, img, payload_dir, pins, owned)
         elif variant == "server":
             # An online server medium ships its layers, rescue rootfs and
             # (option B, operator 2026-10-26) its offline apt pool OFF the
@@ -2328,7 +2587,9 @@ def scan_image(ref, img, work, variant="desktop", payload_dir=None):
             total += scan_squashfs(ref, f, "image:" + os.path.basename(f))
 
         rootfs_tars = rglob(pl, "*rootfs*.tar.zst")
-        for required in (() if variant == "server" else ("rescue", "mgmt")):
+        desktop_online_scan = variant == "server" and (pins or {}).get("desktop_online")
+        for required in (() if variant == "server" and not desktop_online_scan
+                         else ("rescue", "mgmt")):
             if not any(required in os.path.basename(p) for p in rootfs_tars):
                 fail("image", img, f"required {required} rootfs tarball is missing")
         for tb in rootfs_tars:
@@ -2345,7 +2606,7 @@ def scan_image(ref, img, work, variant="desktop", payload_dir=None):
             total += scan_debs(ref, adir, "image:" + os.path.relpath(adir, pl))
 
         total += _scan_esp(ref, img, parts, sector, owned)
-        total += audit_kernel_purity(ref, img)
+        total += audit_kernel_purity(ref, img, require_pair=True)
 
         if not found_any:
             fail("image", img, "no inspectable package tree found in the image")
@@ -3345,12 +3606,12 @@ def main():
                          "uses it for the freshly-built singularity payload deb). "
                          "The --image scan's own receipt takes precedence.")
     ap.add_argument("--work", help="scratch dir for --image (not tmpfs)")
-    ap.add_argument("--variant", choices=("desktop", "server"), default="desktop",
+    ap.add_argument("--variant", choices=("desktop", "server", "converged"), default="desktop",
                     help="server: --image is a Magnetar medium (receipt "
                          "variant=server, no layer or offline pool on it); its "
                          "downloaded payload is scanned from --server-payload")
     ap.add_argument("--server-payload",
-                    help="with --variant server: directory holding the pinned "
+                    help="with --variant server or converged: directory holding the pinned "
                          "base.squashfs and asset bundle")
     # ---- stage-25 input modes (docs/BUILD-STABILITY.md M1) ------------------
     ap.add_argument("--rootfs-tar", action="append", default=[],
@@ -3461,10 +3722,10 @@ def main():
         total += scan_rootfs(ref, r, r)
     for s in a.squashfs:
         total += scan_squashfs(ref, s, s)
-    if (a.variant == "server" or a.server_payload) and not a.image:
-        ap.error("--variant server / --server-payload apply to --image")
-    if a.server_payload and a.variant != "server":
-        ap.error("--server-payload needs --variant server")
+    if (a.variant in ("server", "converged") or a.server_payload) and not a.image:
+        ap.error("--variant server/converged and --server-payload apply to --image")
+    if a.server_payload and a.variant not in ("server", "converged"):
+        ap.error("--server-payload needs --variant server or converged")
     for im in a.image:
         if not a.work:
             ap.error("--image needs --work DIR")

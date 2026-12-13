@@ -5,7 +5,7 @@
 # Sourced, not executed. Defines ncz_sky1_kernel_vers, which prints one line
 # per kernel, "<source> <kver>":
 #   sidecar  the KVER_NEXT sidecar written by the installer
-#            (<meta>/KVER_NEXT); authoritative, always printed first
+#            (<meta>/KVER_NEXT; one kernel per line); authoritative, printed first
 #   disk     an NCZ Sky1 kernel module tree (<modules-dir>/*-sky1-ncz) that
 #            the sidecar does not name, e.g. a kernel package installed by
 #            hand after the image was built
@@ -28,11 +28,15 @@ ncz_sky1_kernel_vers() {
     # shellcheck disable=SC2086  # word-split the space-separated list
     [ "$#" -gt 0 ] || set -- ${NCZ_SKY1_MODULES_DIRS:-/lib/modules /usr/lib/modules}
     if [ -f "$meta/KVER_NEXT" ]; then
-        k=$(tr -d ' \t\r\n' < "$meta/KVER_NEXT" 2>/dev/null)
-        if [ -n "$k" ]; then
+        # One kernel per line (the two-line contract may list both): strip each line, never glue
+        # the lines into one name ("7.3.5-sky1-ncz7.4.0-rc4-sky1-ncz").
+        while IFS= read -r k || [ -n "$k" ]; do
+            k=$(printf '%s' "$k" | tr -d ' \t\r')
+            [ -n "$k" ] || continue
+            case "$seen" in *" $k "*) continue ;; esac
             printf 'sidecar %s\n' "$k"
-            seen=" $k "
-        fi
+            seen="$seen$k "
+        done < "$meta/KVER_NEXT"
     fi
     for dir in "$@"; do
         for d in "$dir"/*-sky1-ncz; do

@@ -1,0 +1,6 @@
+Depends: systemd, systemd-container, zstd, iproute2, kmod, gdisk, ethtool, python3, kbd, util-linux, efibootmgr
+Multi-Arch: foreign
+Breaks: ncz-usb-recovery (<< 1.4), ncz-console-banner (<= 1.0.0), ncz-efi-repair (<= 1.0.0)
+Replaces: ncz-usb-recovery (<< 1.4), ncz-console-banner (<= 1.0.0), ncz-efi-repair (<= 1.0.0)
+Description: NCZ boot, console and EFI fixes
+ Contains the optional system configuration and the legacy adoption tool.

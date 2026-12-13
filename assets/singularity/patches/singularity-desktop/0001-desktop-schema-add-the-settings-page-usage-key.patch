@@ -1,0 +1,31 @@
+From 08b24123e3914a082e15de02bbdf7eea8a2f47cc Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 25 Nov 2026 12:00:00 -0500
+Subject: [PATCH] feat: remember how often each Settings page is opened
+
+Carried from upstream singularityos-lab/singularity-desktop main 08b2412
+(schema hunk only; that commit touches no other file). Adds the
+dev.sinty.desktop key settings-page-usage (string/int dict, default {})
+that records how often each Settings page was opened, used to show the
+most used pages first as the settings quick-jump tiles. The pinned
+superproject 10fe7c5f5387 predates it. Inserted after developer-mode, as
+upstream defines it.
+---
+diff --git a/data/dev.sinty.desktop.gschema.xml b/data/dev.sinty.desktop.gschema.xml
+index 2739e88..85c221b 100644
+--- a/data/dev.sinty.desktop.gschema.xml
++++ b/data/dev.sinty.desktop.gschema.xml
+@@ -395,6 +395,11 @@
+       <summary>Developer Mode</summary>
+       <description>Whether the Developer settings page is shown.</description>
+     </key>
++    <key name="settings-page-usage" type="a{si}">
++      <default>{}</default>
++      <summary>Settings Page Usage</summary>
++      <description>How many times each Settings page was opened, used to show the most used pages first.</description>
++    </key>
+     <key name="bootloader-unlock-allowed" type="b">
+       <default>false</default>
+       <summary>Allow Bootloader Unlock</summary>
+-- 
+2.44.0

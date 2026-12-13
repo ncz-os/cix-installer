@@ -29,6 +29,31 @@ DEBUGFS="${DEBUGFS:-$(command -v debugfs 2>/dev/null || echo /usr/sbin/debugfs)}
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/ncz-dead-manifest.XXXXXX")
 trap 'rm -rf "$TMPD"' EXIT INT TERM
 
+# On a converged gate copy the installer consumes these two TSVs. Keep the
+# selected files, sizes and hashes from the image. Only steer the download
+# location to this run's loopback HTTP server, for both install and UI boots.
+if [ "${3:-}" = converged ]; then
+    "$DEBUGFS" -R "dump ncz-payload/MEDIUM_VARIANT $TMPD/variant" "$IMG" >/dev/null 2>&1
+    [ "$(cat "$TMPD/variant")" = converged ] || exit 1
+    for profile in desktop server; do
+        pinfile="ncz-payload/profile-$profile.tsv"
+        "$DEBUGFS" -R "dump $pinfile $TMPD/$profile" "$IMG" >/dev/null 2>&1
+        awk -F'\t' -v base="$DEAD" 'BEGIN { OFS = "\t" }
+            /^#/ || /^$/ { print; next }
+            NF != 4 || $1 !~ /^[a-zA-Z0-9._-]+$/ || $4 !~ /^https:\/\/[^\/]+\// { exit 1 }
+            { n = split($4, url, "/"); if (url[n] != $1) exit 1
+              $4 = base "/" $1; print; count++ }
+            END { if (!count) exit 1 }
+        ' "$TMPD/$profile" > "$TMPD/$profile.local"
+        "$DEBUGFS" -w -R "rm $pinfile" "$IMG" >/dev/null 2>&1
+        "$DEBUGFS" -w -R "write $TMPD/$profile.local $pinfile" "$IMG" >/dev/null 2>&1
+        "$DEBUGFS" -R "dump $pinfile $TMPD/$profile.check" "$IMG" >/dev/null 2>&1
+        cmp "$TMPD/$profile.local" "$TMPD/$profile.check" || exit 1
+        cp "$TMPD/$profile" "${4:?profile evidence directory required}/profile-$profile.tsv"
+    done
+    exit 0
+fi
+
 "$DEBUGFS" -R "dump ncz-payload/ncz-fetch-payload.manifest $TMPD/manifest" "$IMG" >/dev/null 2>&1 \
     || { echo "kvm-gate-dead-manifest: no ncz-payload/ncz-fetch-payload.manifest in $IMG" >&2; exit 1; }
 [ -s "$TMPD/manifest" ] || { echo "kvm-gate-dead-manifest: empty manifest in $IMG" >&2; exit 1; }

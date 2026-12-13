@@ -20,7 +20,7 @@ COMP=main
 ARCH=arm64
 ORIGIN="NCZ"
 LABEL="NCZ-OTA"
-DESC="NCZ nclawzero OTA channel (kernel + CIX drivers)"
+DESC="NCZ OTA channel (kernel + CIX drivers)"
 
 echo "== build-ota-repo =="
 rm -rf "$OTA" "$SQUASH"

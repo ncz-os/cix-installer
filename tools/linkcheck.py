@@ -1,4 +1,4 @@
-import io,os,re,sys,subprocess
+import io,os,re,sys,subprocess,tempfile
 ROOT="."
 md=[]
 for dp,dn,fn in os.walk(ROOT):
@@ -51,5 +51,7 @@ print(f"  ({len(bad_file)} total)")
 print("=== BROKEN ANCHORS ===")
 for p,i,t in bad_anchor: print(f"  {p}:{i}  ->  {t}")
 print(f"  ({len(bad_anchor)} total)")
-io.open("/tmp/urls.txt","w").write("\n".join(sorted(urls)))
-print(f"=== {len(urls)} distinct external URLs written to /tmp/urls.txt ===")
+fd, urls_path = tempfile.mkstemp(prefix="linkcheck-urls-", suffix=".txt", dir=".")
+with os.fdopen(fd, "w", encoding="utf-8") as stream:
+    stream.write("\n".join(sorted(urls)))
+print(f"=== {len(urls)} distinct external URLs written to {urls_path} ===")

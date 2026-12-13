@@ -132,11 +132,7 @@ openbsd-inetd
 # every dynamic daemon still leaves a static root recovery shell on telnet :2323.
 busybox-static
 
-# zstd: post-install/72-rescue-partition.sh unpacks rescue-rootfs.tar.zst on the
-# INSTALLED system and hard-requires the binary. Ubuntu's base shipped it, Debian
-# forky's does not, so without it 72 aborts, no RESCUE_READY marker is written,
-# ncz-refind-refresh then refuses to write /EFI/BOOT/BOOTAA64.EFI, and late.sh
-# correctly declares the install unbootable -- after the base system is on disk.
+# zstd unpacks the rescue rootfs before ncz-boot-refresh publishes the ESP menu.
 zstd
 
 # --- NCZ kernel channels ---
@@ -151,7 +147,14 @@ zstd
 # Seeding them here pulls the locally built .debs (published into the vendor
 # mirror from build/kernel-debs by build/build-vendor-mirror.sh) into the
 # offline closure, so the ISO ships the kernel it was built with.
-linux-image-cixmini
+# Two-line packaging (2026-11-23): the Sky1 kernels are the versioned per-line packages
+# linux-image-<KVER> for the stable AND the next line (names and versions come from
+# assets/kernel/KERNEL-LINES; build/test-installer-base-kernel-seeds.sh keeps this block
+# in step with it). The legacy one-kernel package name linux-image-cixmini no longer exists:
+# seeding it made the profile closure fail with "virtual package ... no installation
+# candidate" (arm64 image run 75a). cixmini-boot stays: the boot helper, independent revision.
+linux-image-7.3.8-sky1-ncz
+linux-image-7.4.0-rc6-sky1-ncz
 cixmini-boot
 
 # --- locales ---------------------------------------------------------------
@@ -180,11 +183,17 @@ locales
 console-setup
 kbd
 
-# --- time sync (2026-11-08, a test machine server finding) ------------------------
+# --- time sync (2026-11-08, a T2 test laptop server finding) ------------------------
 # Debian forky splits systemd-timesyncd out of systemd. The desktop layer
 # already seeds it, but a MEDIUM-MODE SERVER install ships only the base layer
 # and has no offline apt pool, so post-install/37-ntp-hostname.sh's apt
-# fallback cannot install it: a test machine booted with "System clock synchronized:
+# fallback cannot install it: a T2 test laptop booted with "System clock synchronized:
 # no" and no time daemon at all. Seed it in the base so every variant has a
 # time source; the hook only enables it.
 systemd-timesyncd
+
+# Preview 5 system configuration and apt upgrade tracking.
+ncz-fixes
+ncz-apt-policy
+ncz-boot-refresh
+ncz-usb-recovery

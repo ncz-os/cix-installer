@@ -1,0 +1,1209 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="dev.sinty.desktop" path="/dev/sinty/desktop/">
+    <key name="screen-time-enabled" type="b">
+      <default>true</default>
+      <summary>Record screen time</summary>
+      <description>Record how long each app is used, for Wellbeing and parental controls. The data stays on this computer.</description>
+    </key>
+    <key name="break-reminder-enabled" type="b">
+      <default>false</default>
+      <summary>Remind me to take breaks</summary>
+    </key>
+    <key name="break-reminder-minutes" type="i">
+      <range min="15" max="180"/>
+      <default>60</default>
+      <summary>Minutes of continuous use before a break reminder</summary>
+    </key>
+    <key name="pinned-apps" type="as">
+      <default>['dev.sinty.files.desktop', 'dev.sinty.photos.desktop', 'dev.sinty.music.desktop', 'dev.sinty.store.desktop', 'dev.sinty.write.desktop', 'dev.sinty.calculator.desktop']</default>
+      <summary>Pinned Applications</summary>
+      <description>List of desktop file IDs pinned to the dock.</description>
+    </key>
+    <key name="dock-position" type="s">
+      <default>'bottom'</default>
+      <summary>Position of the dock</summary>
+      <description>Position of the dock (bottom, left, right)</description>
+    </key>
+    <key name="dock-visibility-mode" type="s">
+      <default>'always'</default>
+      <summary>Dock visibility mode (always, overview-only)</summary>
+    </key>
+    <key name="dock-autohide" type="b">
+      <default>false</default>
+      <summary>Autohide the dock</summary>
+      <description>When enabled, the dock hides automatically when not in use.</description>
+    </key>
+    <key name="dock-enabled" type="b">
+      <default>true</default>
+      <summary>Enable the dock</summary>
+      <description>When disabled, the dock is not shown at all.</description>
+    </key>
+    <key name="xkb-layout" type="s">
+      <default>'us'</default>
+      <summary>Keyboard layout</summary>
+    </key>
+    <key name="xkb-variant" type="s">
+      <default>''</default>
+      <summary>Keyboard variant</summary>
+    </key>
+    <key name="dock-intellihide" type="b">
+      <default>false</default>
+      <summary>Intelligent autohide</summary>
+      <description>Hide the dock when a window is maximized on the same monitor.</description>
+    </key>
+    <key name="dock-style" type="s">
+      <default>'floating'</default>
+      <summary>Dock style (floating, panel)</summary>
+    </key>
+    <key name="dock-alignment" type="s">
+      <default>'center'</default>
+      <summary>Dock alignment (start, center, end)</summary>
+    </key>
+    <key name="panel-layout-left" type="as">
+      <default>['overview', 'workspaces', 'app-title', 'global-menu']</default>
+      <summary>Items in the left panel section</summary>
+    </key>
+    <key name="panel-layout-center" type="as">
+      <default>['tiling-position']</default>
+      <summary>Items in the center panel section</summary>
+    </key>
+    <key name="panel-layout-right" type="as">
+      <default>['system', 'notifications', 'clock']</default>
+      <summary>Items in the right panel section</summary>
+    </key>
+    <key name="dock-layout-left" type="as">
+      <default>['overview']</default>
+      <summary>Items in the left dock section</summary>
+    </key>
+    <key name="dock-layout-center" type="as">
+      <default>['applications']</default>
+      <summary>Items in the center dock section</summary>
+    </key>
+    <key name="dock-layout-right" type="as">
+      <default>['system', 'clock']</default>
+      <summary>Items in the right dock section</summary>
+    </key>
+    <key name="bar-layout-edit-mode" type="b">
+      <default>false</default>
+      <summary>Edit the panel and dock layout</summary>
+    </key>
+    <key name="panel-fusion" type="b">
+      <default>false</default>
+      <summary>Merge top panel into dock</summary>
+    </key>
+    <key name="panel-flat" type="b">
+      <default>false</default>
+      <summary>Flat top panel</summary>
+      <description>When enabled, the top panel has a solid black background instead of being transparent.</description>
+    </key>
+    <key name="panel-flat-opacity" type="i">
+      <default>100</default>
+      <summary>Flat panel opacity</summary>
+      <description>Opacity (0-100) of the flat top panel background. Only applies when the flat panel is enabled.</description>
+    </key>
+    <key name="dock-gap" type="i">
+      <default>8</default>
+      <summary>Dock gap</summary>
+      <description>Gap in pixels between the dock and the screen edge, and between windows and the dock.</description>
+    </key>
+    <key name="dock-icon-size" type="i">
+      <default>48</default>
+      <summary>Dock icon size in pixels</summary>
+    </key>
+    <key name="dock-magnification" type="b">
+      <default>false</default>
+      <summary>Dock Magnification</summary>
+      <description>Magnify dock icons on hover, macOS-style.</description>
+    </key>
+    <key name="dock-extended-mode" type="b">
+      <default>false</default>
+      <summary>Extended Taskbar Mode</summary>
+      <description>Show window titles next to icons in panel mode.</description>
+    </key>
+    <key name="dock-window-previews" type="b">
+      <default>true</default>
+      <summary>Window Previews on Hover</summary>
+      <description>Show live window previews when hovering a dock icon that has more than one open window.</description>
+    </key>
+    <key name="background-picture-uri" type="s">
+      <default>''</default>
+      <summary>URI of the background picture</summary>
+    </key>
+    <key name="background-dynamic-uri" type="s">
+      <default>''</default>
+      <summary>Dynamic wallpaper</summary>
+      <description>URI of the dynamic wallpaper manifest (.dynamic.json, a time-based XML slideshow or an imported HEIC). While set, the shell keeps background-picture-uri pointing at the frame for the current time or appearance. Empty for a still wallpaper.</description>
+    </key>
+    <key name="dynamic-wallpaper-coordinates" type="s">
+      <default>''</default>
+      <summary>Dynamic Wallpaper Location</summary>
+      <description>Latitude and longitude ("45.46,9.19") used to follow the sun. Empty uses the coordinates of the time zone, without any network access.</description>
+    </key>
+    <key name="wallpaper-effect" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="grayscale"/>
+        <choice value="blur"/>
+      </choices>
+      <default>'none'</default>
+      <summary>Wallpaper image effect</summary>
+    </key>
+    <key name="wallpaper-effect-blur-radius" type="i">
+      <range min="1" max="64"/>
+      <default>8</default>
+      <summary>Wallpaper blur radius</summary>
+    </key>
+    <key name="background-attribution-title" type="s">
+      <default>''</default>
+      <summary>Attribution title for the current background</summary>
+      <description>Title of the current wallpaper. Empty when it carries no attribution.</description>
+    </key>
+    <key name="background-attribution-author" type="s">
+      <default>''</default>
+      <summary>Attribution author for the current background</summary>
+      <description>Creator credit for the current wallpaper. Empty when it carries no attribution.</description>
+    </key>
+    <key name="recent-wallpapers" type="as">
+      <default>[]</default>
+      <summary>List of recently used wallpaper URIs</summary>
+    </key>
+    <key name="wallpaper-favorites" type="as">
+      <default>[]</default>
+      <summary>Favorite wallpaper paths</summary>
+    </key>
+    <key name="artist-pack-apt-sources" type="as">
+      <default>[]</default>
+      <summary>Artist Pack apt sources</summary>
+      <description>List of apt repository base URIs treated as sources of
+        curated Artist Packs by the Desktop settings'
+        Artist Pack browser. Only packages whose apt candidate URI is under
+        one of these bases are listed for browsing/installing. Empty means no
+        source is trusted, so the browser shows nothing rather than silently
+        trusting an unconfigured repository. Distributions set this via a
+        packaged gschema override (see dev.sinty.desktop.gschema.override in
+        the distro's post-install), not by patching this default -- the whole
+        point is that the trusted source list is deployment configuration,
+        not something baked into the browser's code.</description>
+    </key>
+    <key name="custom-shortcuts" type="a{ss}">
+      <default>{}</default>
+      <summary>Map of action names to custom accelerator strings</summary>
+    </key>
+    <key name="custom-keybindings" type="a(ssssss)">
+      <default>[]</default>
+      <summary>User-defined global shortcuts</summary>
+      <description>Each entry is (id, name, accelerator, command, app id, desktop action). An entry runs the command line, or the named action of the app's desktop file when app id and action are set. An empty accelerator leaves the shortcut unbound.</description>
+    </key>
+    <key name="portal-global-shortcuts" type="a(ssss)">
+      <default>[]</default>
+      <summary>Global shortcuts granted to apps through the portal</summary>
+      <description>Each entry is (app id, shortcut id, description, accelerator). The shell binds the accelerator and forwards presses to the desktop portal, which tells the app. An empty accelerator keeps the shortcut granted but unbound.</description>
+    </key>
+    <key name="wallpaper-rotation-min-width" type="i">
+      <range min="1" max="16384"/>
+      <default>1280</default>
+      <summary>Minimum wallpaper width</summary>
+    </key>
+    <key name="wallpaper-rotation-min-height" type="i">
+      <range min="1" max="16384"/>
+      <default>720</default>
+      <summary>Minimum wallpaper height</summary>
+    </key>
+    <key name="wallpaper-rotation-match-aspect" type="b">
+      <default>false</default>
+      <summary>Prefer wallpapers matching the display aspect ratio</summary>
+    </key>
+    <key name="wallpaper-rotation-favor-favorites" type="b">
+      <default>true</default>
+      <summary>Favor starred wallpapers during rotation</summary>
+    </key>
+    <key name="privacy-camera-enabled" type="b">
+      <default>true</default>
+      <summary>Camera access</summary>
+      <description>When off, the desktop portal reports the camera as disabled and sandboxed apps cannot ask to use it.</description>
+    </key>
+    <key name="privacy-microphone-enabled" type="b">
+      <default>true</default>
+      <summary>Microphone access</summary>
+      <description>When off, the desktop portal reports the microphone as disabled to sandboxed apps.</description>
+    </key>
+    <key name="privacy-location-enabled" type="b">
+      <default>true</default>
+      <summary>Location services</summary>
+      <description>When off, the desktop portal refuses every location request.</description>
+    </key>
+    <key name="hand-control-enabled" type="b">
+      <default>false</default>
+      <summary>Hand Control</summary>
+      <description>Control the desktop using camera-tracked hand gestures.</description>
+    </key>
+    <key name="theme-mode" type="s">
+      <default>'dual'</default>
+      <summary>Theme Mode</summary>
+      <description>Appearance mode: 'dual' (dark shell, light apps), 'light' (light shell and apps), or 'dark' (dark shell and apps).</description>
+    </key>
+    <key name="background-effect" type="s">
+      <default>'disabled'</default>
+      <summary>Background Effect</summary>
+      <description>Material applied behind translucent desktop surfaces: disabled, glass, liquid, or blur.</description>
+    </key>
+    <key name="interface-density" type="s">
+      <choices>
+        <choice value="compact"/>
+        <choice value="medium"/>
+        <choice value="large"/>
+      </choices>
+      <default>"compact"</default>
+      <summary>Interface Density</summary>
+      <description>Size of rows, groups and pages in settings and apps: compact, medium or large.</description>
+    </key>
+    <key name="window-transparency" type="i">
+      <range min="0" max="90"/>
+      <default>12</default>
+      <summary>Window Transparency</summary>
+      <description>Percentage of app window background transparency while a background effect is active.</description>
+    </key>
+    <key name="blur-strength" type="i">
+      <range min="0" max="100"/>
+      <default>60</default>
+      <summary>Blur Strength</summary>
+      <description>Strength of the compositor blur used by background materials.</description>
+    </key>
+    <key name="card-transparency" type="i">
+      <range min="0" max="90"/>
+      <default>12</default>
+      <summary>Menu and Card Transparency</summary>
+      <description>Percentage of background transparency of menus, notifications, OSDs and dialogs while a background effect is active.</description>
+    </key>
+    <key name="glass-tint" type="i">
+      <range min="0" max="40"/>
+      <default>8</default>
+      <summary>Glass Tint</summary>
+      <description>Percentage of the accent color mixed into glass and blur materials.</description>
+    </key>
+    <key name="glass-vibrancy" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>Glass Vibrancy</summary>
+      <description>Color saturation of the backdrop seen through glass and blur materials.</description>
+    </key>
+    <key name="liquid-refraction" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>Liquid Glass Refraction</summary>
+      <description>How strongly the edge of liquid glass bends the backdrop.</description>
+    </key>
+    <key name="liquid-highlight" type="i">
+      <range min="0" max="100"/>
+      <default>50</default>
+      <summary>Liquid Glass Edge Light</summary>
+      <description>Intensity of the light on the rim of liquid glass.</description>
+    </key>
+    <key name="dark-mode" type="b">
+      <default>true</default>
+      <summary>Dark Mode</summary>
+      <description>Whether dark mode is enabled.</description>
+    </key>
+    <key name="theme-adaptive" type="b">
+      <default>false</default>
+      <summary>Adaptive Theme</summary>
+      <description>When enabled, the appearance follows a daily schedule: the chosen theme-mode during the day and dark at night.</description>
+    </key>
+    <key name="theme-adaptive-from" type="s">
+      <default>'19:00'</default>
+      <summary>Adaptive Night Start</summary>
+      <description>Time of day (HH:MM) at which the adaptive theme switches to dark.</description>
+    </key>
+    <key name="theme-adaptive-to" type="s">
+      <default>'07:00'</default>
+      <summary>Adaptive Night End</summary>
+      <description>Time of day (HH:MM) at which the adaptive theme returns to the chosen day mode.</description>
+    </key>
+    <key name="night-light-enabled" type="b">
+      <default>false</default>
+      <summary>Night Light</summary>
+      <description>Whether the warm night-light color temperature is applied.</description>
+    </key>
+    <key name="night-light-temperature" type="i">
+      <default>4000</default>
+      <range min="1000" max="6500"/>
+      <summary>Night Light Temperature</summary>
+      <description>Color temperature in Kelvin applied while night light is active.</description>
+    </key>
+    <key name="night-light-adaptive" type="b">
+      <default>false</default>
+      <summary>Adaptive Night Light</summary>
+      <description>When enabled, night light follows a daily schedule instead of a manual switch.</description>
+    </key>
+    <key name="night-light-adaptive-from" type="s">
+      <default>'19:00'</default>
+      <summary>Night Light Start</summary>
+      <description>Time of day (HH:MM) at which adaptive night light turns on.</description>
+    </key>
+    <key name="night-light-adaptive-to" type="s">
+      <default>'07:00'</default>
+      <summary>Night Light End</summary>
+      <description>Time of day (HH:MM) at which adaptive night light turns off.</description>
+    </key>
+    <key name="night-light-dark-theme" type="b">
+      <default>false</default>
+      <summary>Dark Theme with Night Light</summary>
+      <description>When enabled, the appearance switches to dark while the adaptive night light schedule is active.</description>
+    </key>
+    <key name="night-light-schedule" type="s">
+      <choices>
+        <choice value="manual"/>
+        <choice value="sunset-sunrise"/>
+      </choices>
+      <default>'manual'</default>
+      <summary>Night Light Schedule</summary>
+      <description>Whether the adaptive night light uses the manual times or runs from sunset to sunrise.</description>
+    </key>
+    <key name="night-light-sun-from" type="s">
+      <default>'19:00'</default>
+      <summary>Sunset Time</summary>
+      <description>Local sunset time (HH:MM) computed by the shell for the sunset to sunrise schedule.</description>
+    </key>
+    <key name="night-light-sun-to" type="s">
+      <default>'07:00'</default>
+      <summary>Sunrise Time</summary>
+      <description>Local sunrise time (HH:MM) computed by the shell for the sunset to sunrise schedule.</description>
+    </key>
+    <key name="night-light-sun-source" type="s">
+      <default>''</default>
+      <summary>Sunset Source</summary>
+      <description>Where the sunset and sunrise times come from: location, timezone or empty when unknown.</description>
+    </key>
+    <key name="output-hdr" type="a{sb}">
+      <default>{}</default>
+      <summary>HDR per Display</summary>
+      <description>Displays with HDR turned on, keyed by the display identity (make, model and serial) or the connector name.</description>
+    </key>
+    <key name="output-sdr-brightness" type="a{si}">
+      <default>{}</default>
+      <summary>SDR Brightness per Display</summary>
+      <description>Brightness of standard content in nits while HDR is on, keyed like output-hdr.</description>
+    </key>
+    <key name="output-color-profiles" type="a{ss}">
+      <default>{}</default>
+      <summary>Color Profile per Display</summary>
+      <description>ICC profile file assigned to each display when colord is not used, keyed like output-hdr.</description>
+    </key>
+    <key name="developer-mode" type="b">
+      <default>false</default>
+      <summary>Developer Mode</summary>
+      <description>Whether the Developer settings page is shown.</description>
+    </key>
+    <key name="bootloader-unlock-allowed" type="b">
+      <default>false</default>
+      <summary>Allow Bootloader Unlock</summary>
+      <description>Mirrors the bootloader unlock consent shown in Settings. This key is display state only and controls nothing: the authoritative consent flag is held by the privileged atom-recovery agent, which stores it where recovery and the bootloader can read it without a user session.</description>
+    </key>
+    <key name="singularity-theme" type="s">
+      <default>''</default>
+      <summary>Singularity Theme</summary>
+      <description>Name of the user theme to apply to Singularity apps. Must have a singularity/style.css inside a standard theme directory. Empty string means the built-in default theme.</description>
+    </key>
+    <key name="dynamic-workspaces" type="b">
+      <default>true</default>
+      <summary>Dynamic Workspaces</summary>
+      <description>Whether to automatically create/destroy workspaces.</description>
+    </key>
+    <key name="workspace-count" type="i">
+      <default>4</default>
+      <summary>Static Workspace Count</summary>
+      <description>Number of workspaces when dynamic mode is disabled.</description>
+    </key>
+    <key name="workspaces-per-monitor" type="b">
+      <default>false</default>
+      <summary>Workspaces per display</summary>
+      <description>When enabled, every display has its own workspaces and switches them independently of the other displays.</description>
+    </key>
+
+    <key name="sound-output-device" type="s">
+      <default>'default'</default>
+      <summary>Sound Output Device</summary>
+      <description>ID of the selected sound output device.</description>
+    </key>
+    <key name="keyboard-layout" type="s">
+      <default>'us'</default>
+      <summary>Keyboard Layout</summary>
+      <description>Selected keyboard layout ID.</description>
+    </key>
+    <key name="keyboard-repeat" type="b">
+      <default>true</default>
+      <summary>Keyboard Repeat</summary>
+      <description>Whether to enable keyboard repeat.</description>
+    </key>
+    <key name="show-tour" type="b">
+      <default>true</default>
+      <summary>Show the Tour</summary>
+      <description>Whether to open the desktop tour at the next login. It is turned off once the tour opens.</description>
+    </key>
+    <key name="accent-color" type="s">
+      <default>'blue'</default>
+      <summary>Accent Color</summary>
+      <description>The accent color used by the desktop (blue, teal, green, yellow, orange, red, pink, purple, slate, wallpaper, custom).</description>
+    </key>
+    <key name="custom-accent-color" type="s">
+      <default>'#3584e4'</default>
+      <summary>Custom Accent Color</summary>
+      <description>Hex color (#rrggbb) used when accent-color is set to 'custom'.</description>
+    </key>
+    <key name="custom-accent-colors" type="as">
+      <default>[]</default>
+      <summary>Custom Accent Color Palette</summary>
+      <description>User-created custom accent colors (#rrggbb), shown as swatches in the accent picker.</description>
+    </key>
+    <key name="show-desktop-icons" type="b">
+      <default>false</default>
+      <summary>Show Desktop Icons</summary>
+      <description>Whether to show icons from the configured desktop folder.</description>
+    </key>
+
+    <key name="show-wallpaper-attribution" type="b">
+      <default>true</default>
+      <summary>Show Wallpaper Info</summary>
+      <description>Whether to show the wallpaper title and author on the desktop background.</description>
+    </key>
+
+    <key name="show-wallpaper-controls" type="b">
+      <default>false</default>
+      <summary>Show wallpaper controls</summary>
+      <description>Whether the top bar shows previous, next, pause and favorite buttons for the wallpaper.</description>
+    </key>
+
+    <key name="wallpaper-attribution-position" type="s">
+      <choices>
+        <choice value="top-left"/>
+        <choice value="top-right"/>
+        <choice value="bottom-left"/>
+        <choice value="bottom-right"/>
+      </choices>
+      <default>'bottom-left'</default>
+      <summary>Wallpaper info position</summary>
+      <description>Screen corner where the wallpaper title and author are shown.</description>
+    </key>
+
+    <key name="show-battery-percentage" type="b">
+      <default>false</default>
+      <summary>Show Battery Percentage</summary>
+      <description>Whether to show the battery charge percentage next to the battery icon in the panel.</description>
+    </key>
+
+    <key name="auto-gtk-theming" type="b">
+      <default>false</default>
+      <summary>Use the Singularity GTK theme for all apps</summary>
+      <description>When enabled, GTK apps use the Singularity theme (built from the same tokens as the shell) with the dark/light preference synced, and the manual GTK theme overrides are locked.</description>
+    </key>
+
+    <key name="settings-in-window" type="b">
+      <default>false</default>
+      <summary>Open Settings in window</summary>
+      <description>When enabled, the Settings button opens a dedicated Settings window instead of using the sidebar.</description>
+    </key>
+    <key name="quick-settings-tile-order" type="as">
+      <default>['wifi', 'bluetooth', 'theme', 'night-light', 'airplane-mode', 'keyboard-light', 'audio', 'power-profile', 'do-not-disturb', 'vpn', 'tiling', 'hotspot', 'game-mode', 'stage-manager']</default>
+      <summary>Quick settings tile order</summary>
+      <description>Order of tiles in the quick settings editor.</description>
+    </key>
+    <key name="quick-settings-active-tiles" type="as">
+      <default>['wifi', 'bluetooth', 'theme', 'night-light', 'airplane-mode', 'keyboard-light', 'audio', 'power-profile', 'do-not-disturb', 'vpn', 'tiling', 'hotspot', 'game-mode', 'stage-manager']</default>
+      <summary>Visible quick settings tiles</summary>
+      <description>Tiles shown in quick settings.</description>
+    </key>
+    <key name="stage-manager" type="b">
+      <default>false</default>
+      <summary>Window groups</summary>
+      <description>Keep windows in groups, show one group at a time and the others as thumbnails in a strip on the left.</description>
+    </key>
+    <key name="quick-settings-compact" type="b">
+      <default>false</default>
+      <summary>Compact quick settings tiles</summary>
+      <description>Show quick settings tiles as compact icon controls.</description>
+    </key>
+
+    <key name="high-contrast" type="b">
+      <default>false</default>
+      <summary>High Contrast</summary>
+      <description>Whether high contrast mode is enabled.</description>
+    </key>
+    <key name="large-text" type="b">
+      <default>false</default>
+      <summary>Large Text</summary>
+      <description>Whether large text mode is enabled.</description>
+    </key>
+    <key name="screen-reader-enabled" type="b">
+      <default>false</default>
+      <summary>Screen Reader</summary>
+      <description>Whether the screen reader (orca) is enabled.</description>
+    </key>
+    <key name="always-show-focus" type="b">
+      <default>false</default>
+      <summary>Always Show Keyboard Focus</summary>
+      <description>Keep the keyboard focus ring visible after using the pointer.</description>
+    </key>
+    <key name="accessibility-menu" type="b">
+      <default>false</default>
+      <summary>Always Show the Accessibility Menu</summary>
+      <description>Show the accessibility menu in the top bar even when no accessibility feature is on.</description>
+    </key>
+    <key name="reduce-motion" type="b">
+      <default>false</default>
+      <summary>Reduce Motion</summary>
+      <description>Replace movement, scaling and bouncing with short fades across the desktop and Singularity apps.</description>
+    </key>
+    <key name="motion-duration-scale" type="d">
+      <range min="0.1" max="10.0"/>
+      <default>1.0</default>
+      <summary>Animation Duration Multiplier</summary>
+      <description>Multiplies every Singularity animation duration. Values above 1 slow animations down for debugging.</description>
+    </key>
+    <key name="color-filter" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="invert"/>
+        <choice value="grayscale"/>
+        <choice value="deuteranopia"/>
+        <choice value="protanopia"/>
+        <choice value="tritanopia"/>
+      </choices>
+      <default>"none"</default>
+      <summary>Color Filter</summary>
+      <description>Color filter applied to the whole screen.</description>
+    </key>
+    <key name="gamemode-auto" type="b">
+      <default>false</default>
+      <summary>Auto Game Mode</summary>
+      <description>Automatically activate Game Mode when a fullscreen game is detected</description>
+    </key>
+    <key name="mangohud-auto" type="b">
+      <default>false</default>
+      <summary>Auto MangoHud</summary>
+      <description>Inject MangoHud overlay when launching games</description>
+    </key>
+    <key name="tiling-enabled" type="b">
+      <default>false</default>
+      <summary>Enable Tiling</summary>
+      <description>Whether tiling window management is enabled.</description>
+    </key>
+    <key name="tiling-layout" type="s">
+      <default>'grid'</default>
+      <summary>Tiling Layout</summary>
+      <description>Window arrangement used by automatic tiling.</description>
+    </key>
+    <key name="tiling-column-width" type="i">
+      <range min="35" max="100"/>
+      <default>60</default>
+      <summary>Scrolling Tiling Column Width</summary>
+      <description>Width of each scrolling tiling column as a percentage of the work area.</description>
+    </key>
+    <key name="tiling-gap" type="i">
+      <range min="0" max="64"/>
+      <default>12</default>
+      <summary>Tiling Gap</summary>
+      <description>Space between tiled windows.</description>
+    </key>
+    <key name="snap-layouts" type="b">
+      <default>true</default>
+      <summary>Snap Layouts</summary>
+      <description>Show a layout picker when the pointer rests on the maximize button or a window is dragged to the top edge.</description>
+    </key>
+    <key name="snap-assist" type="b">
+      <default>true</default>
+      <summary>Suggest Windows After Snapping</summary>
+      <description>After snapping a window, offer the other open windows to fill the remaining zones.</description>
+    </key>
+    <key name="window-border-width" type="i">
+      <range min="0" max="8"/>
+      <default>3</default>
+      <summary>Window Border Width</summary>
+      <description>Width of the accent-colored window border.</description>
+    </key>
+    <key name="preview-features-enabled" type="b">
+      <default>false</default>
+      <summary>Enable Preview Features</summary>
+      <description>Whether experimental features are visible.</description>
+    </key>
+    <key name="enabled-plugins" type="as">
+      <default>['mpris-dock', 'downloads-dock', 'telegram-dock', 'launcher-entry-dock', 'tray-icons', 'emoji-search', 'tailscale', 'exe-icon']</default>
+      <summary>Enabled Plugins</summary>
+      <description>List of enabled plugin module names.</description>
+    </key>
+    <key name="disabled-plugins" type="as">
+      <default>[]</default>
+      <summary>Disabled app plugins</summary>
+      <description>Plugins shipped by apps that the user turned off. App plugins are enabled unless listed here.</description>
+    </key>
+    <key name="search-provider-overrides" type="a{sb}">
+      <default>{}</default>
+      <summary>Search provider choices</summary>
+      <description>Search providers the user turned on or off, by provider id. Providers not listed follow their manifest default.</description>
+    </key>
+    <key name="dock-pinned-suffixes" type="as">
+      <default>[]</default>
+      <summary>Dock items with pinned (always-expanded) suffix widgets</summary>
+      <description>App ids whose dock-item suffix area stays expanded without hover.</description>
+    </key>
+    <key name="force-ssd" type="b">
+      <default>false</default>
+      <summary>Disable Client Side Decorations</summary>
+      <description>Forces Server Side Decorations (SSD) by disabling CSD in GTK and Qt apps.</description>
+    </key>
+    <key name="legacy-titlebar" type="b">
+      <default>false</default>
+      <summary>Use legacy titlebar</summary>
+      <description>Show a classic static titlebar with inline buttons instead of the floating hover window controls. Ignored when force-ssd is enabled.</description>
+    </key>
+    <key name="window-rounded-corners" type="b">
+      <default>true</default>
+      <summary>Rounded window corners</summary>
+      <description>Round the corners of non-maximized, non-tiled app windows.</description>
+    </key>
+    <key name="app-launcher-mode" type="s">
+      <default>'fullscreen'</default>
+      <summary>App Launcher Mode</summary>
+      <description>Mode of the app launcher (fullscreen, menu)</description>
+    </key>
+    <key name="switcher-style" type="s">
+      <default>'list'</default>
+      <summary>App Switcher Style</summary>
+      <description>Layout style of the Alt+Tab switcher: 'list' (vertical, icon+title) or 'grid' (horizontal icons)</description>
+    </key>
+    <key name="do-not-disturb" type="b">
+      <default>false</default>
+      <summary>Do Not Disturb</summary>
+      <description>When enabled, notifications are suppressed.</description>
+    </key>
+    <key name="active-window-title" type="s">
+      <default>''</default>
+      <summary>Active Window Title</summary>
+      <description>Title of the currently focused window. Updated by the shell.</description>
+    </key>
+    <key name="hotspot-ssid" type="s">
+      <default>''</default>
+      <summary>Hotspot Name</summary>
+      <description>SSID broadcast by the Wi-Fi hotspot. Empty means use the hostname.</description>
+    </key>
+    <key name="hotspot-password" type="s">
+      <default>''</default>
+      <summary>Hotspot Password</summary>
+      <description>Pre-shared key for the Wi-Fi hotspot. Empty means generate one.</description>
+    </key>
+    <key name="hotspot-wpa3" type="b">
+      <default>false</default>
+      <summary>Hotspot WPA3</summary>
+      <description>When enabled, the Wi-Fi hotspot uses WPA3 (SAE) instead of WPA2.</description>
+    </key>
+    <key name="dynamic-internet-enabled" type="b">
+      <default>false</default>
+      <summary>Dynamic Internet</summary>
+      <description>Keep available uplinks active and move new traffic to the healthiest connection.</description>
+    </key>
+    <key name="window-states" type="a{s(iib)}">
+      <default>{}</default>
+      <summary>Saved window states</summary>
+      <description>Per-app window size and maximized state, keyed by application ID.</description>
+    </key>
+    <key name="shell-monitor" type="s">
+      <default>''</default>
+      <summary>Connector name of the monitor where shell windows spawn (e.g. DP-1). Empty = auto.</summary>
+    </key>
+    <key name="dock-multi-monitor" type="b">
+      <default>false</default>
+      <summary>Show dock on all monitors</summary>
+      <description>When enabled, the dock appears on every connected monitor.</description>
+    </key>
+    <key name="panel-multi-monitor" type="b">
+      <default>false</default>
+      <summary>Show panel on all monitors</summary>
+      <description>When enabled, the top panel appears on every connected monitor.</description>
+    </key>
+    <key name="sensors-interval-seconds" type="i">
+      <range min="1" max="60"/>
+      <default>2</default>
+      <summary>Sensors polling interval</summary>
+      <description>Seconds between sensor reads for the sensors indicator.</description>
+    </key>
+    <key name="sensors-show-frequency" type="b">
+      <default>true</default>
+      <summary>Show CPU clock frequency</summary>
+      <description>Whether the sensors indicator includes the current CPU clock speed.</description>
+    </key>
+    <key name="sensors-show-utilization" type="b">
+      <default>true</default>
+      <summary>Show utilization</summary>
+      <description>Whether the sensors indicator includes CPU and memory usage.</description>
+    </key>
+    <key name="sensors-grouped" type="b">
+      <default>true</default>
+      <summary>Group sensors by family</summary>
+      <description>Whether the sensors popover shows one aggregate row per sensor family.</description>
+    </key>
+    <key name="sensors-gpu-zone" type="s">
+      <default>""</default>
+      <summary>GPU thermal zone</summary>
+      <description>Thermal zone name to use for the GPU. Empty means autodetect.</description>
+    </key>
+    <key name="sensors-cpu-zone" type="s">
+      <default>""</default>
+      <summary>CPU thermal zone</summary>
+      <description>Thermal zone name to use for the CPU. Empty means autodetect.</description>
+    </key>
+    <key name="hot-corner-top-left" type="s">
+      <default>'workspaces'</default>
+      <summary>Hot corner action for top-left</summary>
+    </key>
+    <key name="hot-corner-top-right" type="s">
+      <default>'settings'</default>
+      <summary>Hot corner action for top-right</summary>
+    </key>
+    <key name="hot-corner-bottom-left" type="s">
+      <default>'none'</default>
+      <summary>Hot corner action for bottom-left</summary>
+    </key>
+    <key name="hot-corner-bottom-right" type="s">
+      <default>'none'</default>
+      <summary>Hot corner action for bottom-right</summary>
+    </key>
+    <key name="app-folders" type="s">
+      <default>'{}'</default>
+      <summary>App Folders</summary>
+      <description>JSON object mapping folder IDs to {name, apps:[]} structures.</description>
+    </key>
+    <key name="app-grid-order" type="as">
+      <default>[]</default>
+      <summary>App Grid Order</summary>
+      <description>Ordered list of grid item keys for the overview: app IDs, folder:&lt;id&gt; entries, and widget:&lt;instance_id&gt; entries (Android-style mixed grid).</description>
+    </key>
+    <key name="dock-resources" type="as">
+      <default>[]</default>
+      <summary>Dock resources (files, folders, links)</summary>
+      <description>List of URIs pinned to the dock - files, folders, and web links dropped onto the dock à la macOS. Membership only; ordering lives in dock-order.</description>
+    </key>
+    <key name="dock-order" type="as">
+      <default>[]</default>
+      <summary>Unified dock order (pinned apps + resources)</summary>
+      <description>Interleaved order of the dock's pinned section: entries are pin:&lt;app-id&gt; and res:&lt;uri&gt;. Lets apps and dropped resources be reordered relative to each other. Items not listed fall back to their own settings' order.</description>
+    </key>
+    <key name="overview-widgets" type="a(ssiis)">
+      <default>[]</default>
+      <summary>Overview widget instances</summary>
+      <description>Tuples (instance_id, provider_id, width, height, config_json) describing each placed widget. width/height are in grid cells (e.g. 2x1, 2x2). config_json is provider-specific JSON-encoded state.</description>
+    </key>
+    <key name="clock-use-12h" type="b">
+      <default>false</default>
+      <summary>Use 12-hour clock format</summary>
+      <description>When enabled, the clock shows AM/PM instead of 24-hour time.</description>
+    </key>
+    <key name="extreme-mode-active" type="b">
+      <default>false</default>
+      <summary>Extreme Power Saving Mode</summary>
+      <description>When enabled, reduces power consumption for AMOLED displays by enforcing dark theme and minimizing brightness.</description>
+    </key>
+    <key name="extreme-mode-saved-brightness" type="d">
+      <default>1.0</default>
+      <summary>Saved brightness before extreme mode</summary>
+    </key>
+    <key name="extreme-mode-saved-dark-mode" type="b">
+      <default>false</default>
+      <summary>Saved dark mode preference before extreme mode</summary>
+    </key>
+    <key name="extreme-mode-saved-animations" type="b">
+      <default>true</default>
+      <summary>Saved animations preference before extreme mode</summary>
+    </key>
+    <key name="mouse-acceleration" type="b">
+      <default>true</default>
+      <summary>Pointer acceleration</summary>
+      <description>When disabled, the mouse uses a flat acceleration profile.</description>
+    </key>
+    <key name="natural-scrolling" type="b">
+      <default>false</default>
+      <summary>Natural scrolling on touchpad</summary>
+      <description>Applies to two-finger scrolling. Edge scrolling has its own direction, see touchpad-edge-natural-scroll.</description>
+    </key>
+    <key name="touchpad-two-finger-scroll" type="b">
+      <default>true</default>
+      <summary>Two-finger scrolling</summary>
+      <description>Scroll with two fingers anywhere on the touchpad.</description>
+    </key>
+    <key name="touchpad-edge-scroll" type="b">
+      <default>false</default>
+      <summary>Edge scrolling</summary>
+      <description>Scroll with one finger along the right or bottom edge of the touchpad. Works together with two-finger scrolling.</description>
+    </key>
+    <key name="touchpad-edge-natural-scroll" type="b">
+      <default>false</default>
+      <summary>Natural edge scrolling</summary>
+      <description>Reverse the edge scrolling direction, independently of two-finger scrolling.</description>
+    </key>
+    <key name="touchpad-circular-scroll" type="b">
+      <default>false</default>
+      <summary>Circular scrolling</summary>
+      <description>Keep scrolling by moving in a circle after starting on an edge: vertically from the right edge, horizontally from the bottom edge.</description>
+    </key>
+    <key name="touchpad-scroll-speed" type="d">
+      <default>1.0</default>
+      <range min="0.25" max="1.75"/>
+      <summary>Touchpad scroll speed</summary>
+      <description>Multiplier applied to touchpad scrolling. 1.0 is the default speed.</description>
+    </key>
+    <key name="spell-check-enabled" type="b">
+      <default>true</default>
+      <summary>Check spelling</summary>
+      <description>Underline misspelled words in text fields and offer corrections in their context menu.</description>
+    </key>
+    <key name="gestures-enabled" type="b">
+      <default>true</default>
+      <summary>Touchpad gestures</summary>
+      <description>Switch workspaces and open the overview and launcher by swiping with several fingers.</description>
+    </key>
+    <key name="gesture-fingers" type="s">
+      <choices>
+        <choice value="3"/>
+        <choice value="4"/>
+        <choice value="both"/>
+      </choices>
+      <default>'4'</default>
+      <summary>Fingers for desktop gestures</summary>
+      <description>How many fingers switch workspaces and open the overview: 3, 4 or both. Other finger counts reach applications.</description>
+    </key>
+    <key name="gesture-direction" type="s">
+      <choices>
+        <choice value="natural"/>
+        <choice value="inverted"/>
+        <choice value="follow-scroll"/>
+      </choices>
+      <default>'natural'</default>
+      <summary>Gesture direction</summary>
+      <description>natural: content follows the fingers; inverted: the opposite; follow-scroll: inverted only when natural scrolling is off.</description>
+    </key>
+    <key name="gesture-two-dimensional" type="b">
+      <default>true</default>
+      <summary>Two-dimensional gestures</summary>
+      <description>Change direction during a swipe: switch workspace and then open the overview, or move between workspaces inside the overview, in one movement.</description>
+    </key>
+    <key name="gesture-sensitivity" type="d">
+      <range min="0.5" max="2.0"/>
+      <default>1.0</default>
+      <summary>Gesture sensitivity</summary>
+      <description>How far the fingers travel for one workspace or one overview step.</description>
+    </key>
+    <key name="gesture-threshold" type="d">
+      <range min="8" max="32"/>
+      <default>16</default>
+      <summary>Gesture direction threshold</summary>
+      <description>Distance travelled before a gesture picks its first direction.</description>
+    </key>
+    <key name="media-exclusive-playback" type="b">
+      <default>true</default>
+      <summary>Play one media source at a time</summary>
+      <description>Pause other media players when one starts playing.</description>
+    </key>
+    <key name="mono-audio" type="b">
+      <default>false</default>
+      <summary>Mono audio</summary>
+      <description>Mix stereo sound down to mono and play it on every speaker.</description>
+    </key>
+    <key name="spell-autocorrect" type="b">
+      <default>false</default>
+      <summary>Correct spelling automatically</summary>
+      <description>Replace a misspelled word with the best suggestion when Space is pressed. Backspace right after restores the original word.</description>
+    </key>
+    <key name="spell-suggestions" type="b">
+      <default>true</default>
+      <summary>Show spelling suggestions</summary>
+      <description>Show corrections for the word being typed, under the word or above the screen keyboard.</description>
+    </key>
+    <key name="shortcut-cheatsheet-hold" type="b">
+      <default>true</default>
+      <summary>Hold Super for shortcuts</summary>
+      <description>Holding the Super key on its own shows the desktop shortcuts and the shortcuts of the focused app.</description>
+    </key>
+    <key name="shortcut-cheatsheet-delay" type="u">
+      <range min="300" max="3000"/>
+      <default>800</default>
+      <summary>Hold delay for the shortcuts overview</summary>
+      <description>How long Super must be held, in milliseconds, before the shortcuts overview appears.</description>
+    </key>
+    <key name="press-hold-accents" type="b">
+      <default>true</default>
+      <summary>Hold keys for accents</summary>
+      <description>Holding a letter shows its accented variants instead of repeating it.</description>
+    </key>
+    <key name="spell-check-languages" type="as">
+      <default>[]</default>
+      <summary>Spell checking languages</summary>
+      <description>Dictionary language tags such as en_US or it_IT; empty follows the session language.</description>
+    </key>
+    <key name="spell-check-all-apps" type="b">
+      <default>true</default>
+      <summary>Check spelling in all apps</summary>
+      <description>Suggest corrections for the word being typed in apps that do not check spelling themselves, through the desktop input method.</description>
+    </key>
+    <key name="spell-skip-apps" type="as">
+      <default>[]</default>
+      <summary>Apps skipped by desktop spell checking</summary>
+      <description>App ids that check spelling on their own. Apps whose id starts with dev.sinty. are always skipped.</description>
+    </key>
+    <key name="input-method-engines" type="as">
+      <default>[]</default>
+      <summary>Input methods</summary>
+      <description>Input method engines to switch between, as framework:engine such as fcitx5:pinyin or ibus:hangul.</description>
+    </key>
+    <key name="input-method-framework" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="fcitx5"/>
+        <choice value="ibus"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Input method framework</summary>
+      <description>Which installed input method framework provides engines. auto offers every installed one.</description>
+    </key>
+    <key name="input-method-show-indicator" type="b">
+      <default>true</default>
+      <summary>Show the input method in the panel</summary>
+      <description>Show the current input method in the panel when input methods are added.</description>
+    </key>
+    <key name="dictation-enabled" type="b">
+      <default>true</default>
+      <summary>Dictation</summary>
+      <description>Allow dictation with its keyboard shortcut.</description>
+    </key>
+    <key name="dictation-engine" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="whisper"/>
+        <choice value="vosk"/>
+        <choice value="command"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Speech engine</summary>
+      <description>Speech recognition engine used for dictation. Recognition always runs on this computer.</description>
+    </key>
+    <key name="dictation-model" type="s">
+      <default>''</default>
+      <summary>Speech model</summary>
+      <description>Name or path of the installed speech model; empty picks the first installed one.</description>
+    </key>
+    <key name="dictation-language" type="s">
+      <default>'auto'</default>
+      <summary>Dictation language</summary>
+      <description>Language code such as en or it, or auto to let the engine detect it.</description>
+    </key>
+    <key name="dictation-auto-punctuation" type="b">
+      <default>true</default>
+      <summary>Automatic punctuation</summary>
+      <description>Keep the punctuation added by the speech engine. Spoken commands such as comma or new line always work.</description>
+    </key>
+    <key name="dictation-auto-stop" type="b">
+      <default>true</default>
+      <summary>Stop when silent</summary>
+      <description>Stop dictation after a pause.</description>
+    </key>
+    <key name="dictation-silence-seconds" type="u">
+      <range min="1" max="30"/>
+      <default>3</default>
+      <summary>Pause before stopping</summary>
+      <description>Seconds of silence that stop dictation.</description>
+    </key>
+    <key name="dictation-command" type="s">
+      <default>''</default>
+      <summary>Custom speech engine</summary>
+      <description>A program that reads 16 kHz 16-bit mono audio on standard input and prints JSON lines with partial or text members. %l is replaced by the language.</description>
+    </key>
+    <key name="screen-keyboard-enabled" type="b">
+      <default>false</default>
+      <summary>Screen keyboard</summary>
+      <description>Show the on-screen keyboard docked at the bottom of the screen.</description>
+    </key>
+    <key name="display-brightness-limits" type="a{s(dd)}">
+      <default>{}</default>
+      <summary>Brightness limits per display</summary>
+      <description>Minimum and maximum brightness percentage for each display connector; the brightness level is mapped into this range.</description>
+    </key>
+    <key name="mouse-scroll-speed" type="d">
+      <default>1.0</default>
+      <range min="0.25" max="1.75"/>
+      <summary>Mouse scroll speed</summary>
+      <description>Multiplier applied to mouse wheel scrolling. 1.0 is the default speed.</description>
+    </key>
+    <key name="allow-tearing" type="b">
+      <default>false</default>
+      <summary>Allow tearing</summary>
+      <description>Let fullscreen windows that request it present without waiting for vblank, lowering input lag.</description>
+    </key>
+    <key name="xwayland-native-scaling" type="b">
+      <default>false</default>
+      <summary>Sharp scaling for X11 apps</summary>
+      <description>Let X11 apps render at the display resolution instead of being upscaled. Apps that ignore Xft.dpi appear smaller.</description>
+    </key>
+    <key name="icon-theme" type="s">
+      <default>"Singularity"</default>
+      <summary>Icon theme name</summary>
+      <description>Icon theme used by the shell and all applications.</description>
+    </key>
+    <key name="cursor-theme" type="s">
+      <default>"Singularity"</default>
+      <summary>Cursor theme name</summary>
+      <description>Mouse cursor theme used by the shell and all applications.</description>
+    </key>
+    <key name="remember-recent-files" type="b">
+      <default>true</default>
+      <summary>Remember recently used files</summary>
+      <description>When disabled, apps and the dock do not keep or show a history of recently used files.</description>
+    </key>
+    <key name="global-menu-enabled" type="b">
+      <default>true</default>
+      <summary>Enable the global menu</summary>
+      <description>When enabled, application menus appear in the top panel. When disabled, applications show their own in-window menu bar instead (takes effect on next login).</description>
+    </key>
+    <key name="rendering-mode" type="s">
+      <default>"auto"</default>
+      <summary>Graphics rendering mode</summary>
+      <description>auto, hardware or software. Software is a safe fallback for GPUs whose driver crashes the hardware renderer.</description>
+    </key>
+    <key name="lid-close-action" type="s">
+      <choices>
+        <choice value="suspend"/>
+        <choice value="lock"/>
+        <choice value="nothing"/>
+      </choices>
+      <default>'suspend'</default>
+      <summary>When the lid is closed</summary>
+      <description>What happens when the laptop lid is closed and no external display is connected: suspend, lock or nothing.</description>
+    </key>
+    <key name="lid-close-docked-action" type="s">
+      <choices>
+        <choice value="keep-working"/>
+        <choice value="suspend"/>
+      </choices>
+      <default>'keep-working'</default>
+      <summary>When the lid is closed with an external display</summary>
+      <description>keep-working turns off the built-in screen and keeps using the external displays; suspend puts the computer to sleep anyway.</description>
+    </key>
+    <key name="idle-dim-screen" type="b">
+      <default>true</default>
+      <summary>Dim the screen before it turns off</summary>
+      <description>Dim the screens shortly before they turn off for inactivity.</description>
+    </key>
+    <key name="screen-blank-ac" type="i">
+      <range min="0" max="86400"/>
+      <default>600</default>
+      <summary>Turn the screen off when plugged in</summary>
+      <description>Seconds of inactivity before the screens turn off while on AC power. 0 means never.</description>
+    </key>
+    <key name="screen-blank-battery" type="i">
+      <range min="0" max="86400"/>
+      <default>300</default>
+      <summary>Turn the screen off on battery</summary>
+      <description>Seconds of inactivity before the screens turn off while on battery. 0 means never.</description>
+    </key>
+    <key name="suspend-idle-ac" type="i">
+      <range min="0" max="86400"/>
+      <default>0</default>
+      <summary>Suspend when plugged in</summary>
+      <description>Seconds of inactivity before the computer suspends while on AC power. 0 means never.</description>
+    </key>
+    <key name="suspend-idle-battery" type="i">
+      <range min="0" max="86400"/>
+      <default>900</default>
+      <summary>Suspend on battery</summary>
+      <description>Seconds of inactivity before the computer suspends while on battery. 0 means never.</description>
+    </key>
+    <key name="power-button-action" type="s">
+      <choices>
+        <choice value="ask"/>
+        <choice value="suspend"/>
+        <choice value="power-off"/>
+        <choice value="lock"/>
+        <choice value="nothing"/>
+      </choices>
+      <default>'ask'</default>
+      <summary>When the power button is pressed</summary>
+      <description>ask shows the power off confirmation; suspend, power-off and lock act at once; nothing ignores the button.</description>
+    </key>
+    <key name="updates-automatic-check" type="b">
+      <default>true</default>
+      <summary>Check for updates automatically</summary>
+      <description>Look for operating system updates in the background at the chosen frequency.</description>
+    </key>
+    <key name="updates-check-frequency" type="s">
+      <choices>
+        <choice value="daily"/>
+        <choice value="weekly"/>
+      </choices>
+      <default>'daily'</default>
+      <summary>How often to check for updates</summary>
+      <description>daily or weekly.</description>
+    </key>
+    <key name="updates-automatic-download" type="b">
+      <default>false</default>
+      <summary>Download updates automatically</summary>
+      <description>Download operating system updates in the background when the connection is not metered. They are still installed only when the computer restarts.</description>
+    </key>
+    <key name="updates-last-check" type="x">
+      <default>0</default>
+      <summary>Last automatic update check</summary>
+      <description>Unix time of the last successful check for operating system updates.</description>
+    </key>
+    <key name="updates-notified" type="s">
+      <default>''</default>
+      <summary>Last announced update</summary>
+      <description>Internal marker so the same update is announced only once.</description>
+    </key>
+    <key name="text-recognition-languages" type="as">
+      <default>[]</default>
+      <summary>Text recognition languages</summary>
+      <description>Languages used to recognize text in images, as engine language codes such as eng or ita. Empty follows the system language.</description>
+    </key>
+    <key name="tablet-output" type="s">
+      <default>''</default>
+      <summary>Tablet screen</summary>
+      <description>Connector name of the screen the graphics tablet is mapped to. Empty maps it to all screens.</description>
+    </key>
+    <key name="tablet-keep-aspect" type="b">
+      <default>false</default>
+      <summary>Keep the tablet aspect ratio</summary>
+      <description>Shrink the active tablet area so that it has the same proportions as the mapped screen.</description>
+    </key>
+    <key name="tablet-left-handed" type="b">
+      <default>false</default>
+      <summary>Left-handed tablet</summary>
+      <description>Turn the tablet around by 180 degrees so that its buttons are on the right.</description>
+    </key>
+    <key name="tablet-area-custom" type="b">
+      <default>false</default>
+      <summary>Use a part of the tablet</summary>
+      <description>Use only the area in tablet-area instead of the whole tablet surface.</description>
+    </key>
+    <key name="tablet-area" type="(dddd)">
+      <default>(0.0, 0.0, 0.0, 0.0)</default>
+      <summary>Tablet area</summary>
+      <description>Left, top, width and height of the active tablet area in millimetres, as seen when the tablet is held normally.</description>
+    </key>
+    <key name="tablet-pressure-curve" type="(dddd)">
+      <default>(0.0, 0.0, 1.0, 1.0)</default>
+      <summary>Pen pressure curve</summary>
+      <description>Control points x1, y1, x2, y2 of the cubic Bezier curve from the pen pressure to the pressure sent to apps, each from 0 to 1.</description>
+    </key>
+    <key name="tablet-mouse-mode" type="b">
+      <default>false</default>
+      <summary>Pen moves like a mouse</summary>
+      <description>Move the pointer relative to where it is instead of jumping to the point under the pen.</description>
+    </key>
+    <key name="tablet-stylus-buttons" type="a{ss}">
+      <default>{}</default>
+      <summary>Pen button actions</summary>
+      <description>Action for each pen button (Stylus, Stylus2, Stylus3): left, right, middle, back or none. Missing buttons keep their default.</description>
+    </key>
+    <key name="tablet-pad-buttons" type="a{ss}">
+      <default>{}</default>
+      <summary>Tablet button actions</summary>
+      <description>Action for each tablet button (Pad, Pad2 to Pad9): a mouse button, none, action:NAME for a shell action or key:SHORTCUT for a keyboard shortcut. Missing buttons are sent to the app.</description>
+    </key>
+  </schema>
+</schemalist>

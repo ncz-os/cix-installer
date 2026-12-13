@@ -50,6 +50,11 @@ case " $* " in
       progress_write INFO "" "Package transaction complete; continuing ${NCZ_PROGRESS_HOOK:-hook}"
     else
       progress_write WARN "" "Package transaction failed rc=$apt_rc"
+      # apt's own output went to $APT_LOG (fd 3 carries only the progress records), so a
+      # failing hook's log stayed empty (70-bootloader.log, 2026-11-24). Put the tail of the
+      # transaction where the caller can see it, on stderr.
+      { printf '[apt-progress-shim] apt-get %s failed rc=%s; last lines of %s:\n' "$*" "$apt_rc" "$APT_LOG"
+        tail -n 60 "$APT_LOG" 2>/dev/null; } >&2
     fi
     exit "$apt_rc"
     ;;

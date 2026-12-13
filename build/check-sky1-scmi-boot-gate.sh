@@ -38,7 +38,7 @@ else
     rc=1
 fi
 
-if grep "clk-sky1-acpi" "$FILE" | grep -q "Mapped"; then
+if grep "clk-sky1-acpi" "$FILE" | grep >/dev/null "Mapped"; then
     echo "PASS: clk-sky1-acpi mapped ACPI clocks"
 else
     echo "FAIL: 'clk-sky1-acpi ... Mapped' not found (CIXHA010 unprobed; GPU/DPU will defer)"

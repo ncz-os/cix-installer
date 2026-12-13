@@ -5,7 +5,7 @@
 #
 # WHY THIS EXISTS (2026-08-21)
 # ----------------------------
-# A diff of the freshly built nclawzero-installer-cixmini-2026.08.21.iso
+# A diff of the freshly built ncz-installer-cixmini-2026.08.21.iso
 # against the last known-good 2026.08.20-v1 ISO surfaced three real regressions
 # in the assets/cixmini/ tree:
 #

@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="net", DRIVERS=="atlantic", RUN+="/usr/lib/ncz/ncz-nic-eee-off %k"

@@ -3,12 +3,8 @@
 # Panthor is not a bootable option, is not built or registered by default, and the vendor Mali userland has
 # the libraries it needs on every variant. Revisit Panthor after Linux 7.4 ships.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 fail=0; bad() { echo "FAIL: $*"; fail=1; }; ok() { echo "ok:   $*"; }
-g=assets/refind/ncz-refind-refresh.sh
-if grep -Eq '^[[:space:]]*echo "menuentry.*[Pp]anthor' "$g"; then bad "generator still generates a Panthor entry (operator 2026-11-16)"; else ok "generator has no Panthor entry"; fi
-if grep -Eq '^[[:space:]]*[^#]*sky1\.gpu=mesa' "$g"; then bad "generator still emits sky1.gpu=mesa (operator 2026-11-16)"; else ok "generator emits no sky1.gpu=mesa"; fi
-if grep -Eq 'ncz_panthor_module_present\(\)' "$g" || grep -Eq 'ncz_panthor_module_present "\$KVER_NEXT"' "$g"; then bad "generator still gates a Panthor entry on a module"; else ok "no module-gated Panthor entry"; fi
 for f in build/build-dkms-debs.sh build/build-accel-overlays.sh; do
     grep -q 'DRIVERS=(mali vpu npu)' $f && ok "$f default drivers exclude panthor" || bad "$f still builds panthor by default"
 done

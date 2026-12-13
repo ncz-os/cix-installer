@@ -74,6 +74,11 @@ stamp() { echo "=== $1 (collected at $(date -u +%FT%TZ)) ==="; }
 } > "$OUT/bootloader-state.log" 2>&1
 
 {
+    # The kernel banner is the first dmesg line and falls out of the tail on any long boot, so the gate could not
+    # prove which kernel booted (arm64 under KVM, 2026-12-01). /proc/version never wraps.
+    stamp "running kernel (/proc/version)"
+    cat /proc/version 2>&1
+    echo ""
     stamp "dmesg (last 500 lines, install-time)"
     dmesg -T 2>&1 | tail -500
 } > "$OUT/dmesg-install.log" 2>&1
@@ -155,7 +160,7 @@ collected by run-all.sh as each hook ran.
 |---|---|
 | disk-state.log | lsblk, blkid, mount, fdisk -l |
 | bootloader-state.log | bootctl status, efibootmgr, loader entries, /boot tree |
-| dmesg-install.log | last 500 lines of dmesg at install end |
+| dmesg-install.log | running kernel (/proc/version) and the last 500 lines of dmesg at install end |
 | modules-state.log | lsmod + /lib/modules/ trees |
 | services-state.log | systemctl --failed + service enable state |
 | network-state.log | ip addr, ip route, resolv.conf |

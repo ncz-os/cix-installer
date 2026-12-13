@@ -14,8 +14,8 @@
 #   4. preseed/late.sh: the installer label and progress / remove-media templates
 #   5. post-install/50-brand.sh: os-release / issue identity, the motd title row
 #   6. post-install/48-server-variant.sh: the server console banner (/etc/issue.d)
-#   7. assets/refind/ncz-refind-refresh{,-amd64}.sh: the installed menu titles
-#   8. build/iso/build-refind-esp.py: the installer boot menu's identity line
+#   7. ncz-boot-refresh keeps the branded console default.
+#   8. build-refind-esp.py: installer identity
 #   9. assets/ncz-cli.sh: `ncz version`
 #  10. build/kvm-install-gate-gpt.sh: ncz_gate_server_brand (the installed-system assertion)
 # On the pre-fix tree (4971507b) sections 2-9 fail: every server string carries "Cygnus" and
@@ -23,7 +23,8 @@
 # shellcheck disable=SC1090,SC2209  # fixture paths are sourced by variable; DISH holds a command name
 set -uo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-W="$(mktemp -d "${TMPDIR:-/tmp}/ncz-srv-brand.XXXXXX")" || exit 2
+# Scratch goes on the project disk, never a tmpfs /tmp (the fixture media and the matrix dry run are large).
+W="$(mktemp -d "${TMPDIR:-$ROOT}/.ncz-srv-brand.XXXXXX")" || exit 2
 _dd=""; trap 'rm -rf "$W"; [ -n "$_dd" ] && rm -rf "$_dd"' EXIT
 FAIL=0
 ok()  { echo "ok   $*"; }
@@ -51,7 +52,7 @@ mkmedium "$W/desk" 0; mkmedium "$W/srv" 1
 mkdir -p "$W/srv-nolib"; cp -a "$W/srv/." "$W/srv-nolib/"; rm -f "$W/srv-nolib/post-install/lib/ncz-brand.sh"
 # A SELF-CONTAINED server medium (NCZ_SERVER_PAYLOAD=medium) has no fetch
 # manifest; it identifies itself with MEDIUM_VARIANT=server. This is the shape
-# the operator flashed on a test machine, where the installer offered desktop options.
+# the operator flashed on a T2 test laptop, where the installer offered desktop options.
 mkmedium "$W/srvmark" 0; echo server > "$W/srvmark/MEDIUM_VARIANT"
 mkdir -p "$W/srvmark-nolib"; cp -a "$W/srvmark/." "$W/srvmark-nolib/"; rm -f "$W/srvmark-nolib/post-install/lib/ncz-brand.sh"
 
@@ -243,63 +244,120 @@ realbrand() { # medium(server|desktop) build-variant -> sandbox root
     PATH="$R/bin:$PATH" bash "$R/hook/50-brand.sh" > "$R/log" 2>&1
     echo "$R"
 }
+clear_screen=$(printf '\033[H\033[2J')
+issue_title() {
+    local line
+    IFS= read -r line < "$1"
+    printf '%s\n' "${line#"$clear_screen"}"
+}
 R=$(realbrand server server)
 eq "50-brand (real write, server): PRETTY_NAME" "$(unset VARIANT PRETTY_NAME; . "$R/etc/os-release"; echo "$PRETTY_NAME")" "$SRVF, based on $NCZ_BASE_LABEL"
 eq "50-brand (real write, server): VARIANT / VARIANT_ID / ID parse" "$(unset VARIANT VARIANT_ID ID; . "$R/etc/os-release"; echo "$VARIANT|$VARIANT_ID|$ID")" "Magnetar Server|magnetar-server|ncz"
-eq "50-brand (real write, server): /etc/issue first line" "$(head -1 "$R/etc/issue")" "$SRVF - (detecting hardware) - kernel \\r"
-eq "50-brand (real write, server): /etc/issue.net first line" "$(head -1 "$R/etc/issue.net")" "$SRVF (detecting hardware)"
 eq "50-brand (real write, server): lsb DISTRIB_DESCRIPTION" "$(sed -n 's/^DISTRIB_DESCRIPTION=//p' "$R/etc/lsb-release")" "\"$SRVF, based on $NCZ_BASE_LABEL\""
 nocyg "50-brand (real write, server): PRETTY_NAME/VERSION/VARIANT, issue, issue.net, log" \
-    "$(grep -E '^(PRETTY_NAME|VERSION|VARIANT)=' "$R/etc/os-release"; cat "$R/etc/issue" "$R/etc/issue.net" "$R/log")"
+    "$(grep -E '^(PRETTY_NAME|VERSION|VARIANT)=' "$R/etc/os-release"; cat "$R/log")"
 R=$(realbrand desktop desktop)
 eq "50-brand (real write, desktop): PRETTY_NAME unchanged" "$(unset PRETTY_NAME; . "$R/etc/os-release"; echo "$PRETTY_NAME")" "$DESK_LABEL Desktop, based on $NCZ_BASE_LABEL"
 grep  '^VARIANT' "$R/etc/os-release" >/dev/null && bad "50-brand (real write, desktop): gained a VARIANT key" || ok "50-brand (real write, desktop): no VARIANT key"
-case "$(head -1 "$R/etc/issue")" in "$DESK_LABEL Desktop  ·  (detecting hardware)  (Kernel: \r)") ok "50-brand (real write, desktop): /etc/issue first-boot text (no token)" ;; *) bad "50-brand (real write, desktop): issue: $(head -1 "$R/etc/issue")" ;; esac
 # --- the login banner never shows a raw token (2026-10-26, cyclops: agetty printed NCZ_ISSUE_*_PLACEHOLDER) --
 for _m in server desktop; do
     R=$(realbrand $_m $_m)
-    grep  'NCZ_ISSUE_' "$R/etc/issue" "$R/etc/issue.net" >/dev/null && bad "issue ($_m): first-boot text carries a raw NCZ_ISSUE_ token" || ok "issue ($_m): first-boot text has no raw token"
-    grep  '^IP:    (waiting for network)$' "$R/etc/issue" >/dev/null && ok "issue ($_m): first-boot IP line reads '(waiting for network)'" || bad "issue ($_m): IP line: $(grep '^IP:' "$R/etc/issue")"
     # the real refresh script the hook installed, run against the sandbox banner with stub hw-brand and ip
     mkdir -p "$R/stub"
     printf '#!/bin/sh\necho "SOC=Intel Core i5-2415M & co|x"\necho GPU=none\n' > "$R/stub/hw"; chmod +x "$R/stub/hw"
-    printf '#!/bin/sh\ncase "$*" in *"route get"*) [ -s "%s/addr" ] && echo "1.1.1.1 via 10.0.0.1 dev eth0 src $(cat %s/addr) uid 0" ;; esac\nexit 0\n' "$R" "$R" > "$R/stub/ip"
-    printf '#!/bin/sh\necho "$*" >> %s/agetty.calls\n' "$R" > "$R/stub/agetty"; chmod +x "$R/stub/ip" "$R/stub/agetty"
-    RF() { PATH="$R/stub:$PATH" NCZ_ISSUE_FILE="$R/etc/issue" NCZ_ISSUE_NET_FILE="$R/etc/issue.net" NCZ_HW_BRAND="$R/stub/hw" sh "$R/usr/local/bin/ncz-issue-refresh" "$@"; }
-    RF --soc
-    case "$(head -1 "$R/etc/issue")" in *"Intel Core i5-2415M & co|x"*) ok "issue ($_m): --soc fills the SoC before the gettys (special characters kept)" ;; *) bad "issue ($_m): after --soc: $(head -1 "$R/etc/issue")" ;; esac
-    grep  '(Intel Core i5-2415M & co|x)$' "$R/etc/issue.net" >/dev/null && ok "issue.net ($_m): SoC filled, in brackets" || bad "issue.net ($_m): $(head -1 "$R/etc/issue.net")"
-    grep  -- '--reload' "$R/agetty.calls" 2>/dev/null >/dev/null && ok "issue ($_m): the gettys are told to re-print (agetty --reload)" || bad "issue ($_m): no agetty --reload"
-    RF --ip-once; grep  '^IP:    (waiting for network)$' "$R/etc/issue" >/dev/null && ok "issue ($_m): no address yet keeps the waiting text" || bad "issue ($_m): no-address IP line: $(grep '^IP:' "$R/etc/issue")"
+    cat > "$R/stub/ip" <<'IP'
+#!/bin/sh
+case "$*" in
+    *"route get"*)
+        if [ -s "$NCZ_ADDR" ]; then
+            printf 'dev eth0 src %s\n' "$(cat "$NCZ_ADDR")"
+        fi ;;
+    *"monitor address route"*)
+        if [ "${NCZ_SCENARIO:-}" = changed ]; then
+            echo 192.0.2.2 > "$NCZ_ADDR"
+            printf 'address changed\naddress refreshed\n'
+        fi ;;
+esac
+IP
+    cat > "$R/stub/sleep" <<'SLEEP'
+#!/bin/sh
+if [ "${NCZ_SCENARIO:-}" = late ]; then
+    echo 192.0.2.2 > "$NCZ_ADDR"
+fi
+SLEEP
+    cat > "$R/stub/agetty" <<'GETTY'
+#!/bin/sh
+set -eu
+clear_screen=$(printf '\033[H\033[2J')
+issue=$(cat "$NCZ_ISSUE_FILE")
+case "$issue" in
+    "$clear_screen"*) : > "$NCZ_SCREEN"; issue=${issue#"$clear_screen"} ;;
+esac
+printf '%s\nlogin: \n' "$issue" >> "$NCZ_SCREEN"
+if [ "${1:-}" = --reload ]; then
+    echo reload >> "$NCZ_SCREEN.calls"
+fi
+GETTY
+    chmod +x "$R/stub/ip" "$R/stub/sleep" "$R/stub/agetty"
+    RF() {
+        PATH="$R/stub:$PATH" NCZ_ADDR="$R/addr" NCZ_SCENARIO="${scenario:-}" \
+            NCZ_ISSUE_FILE="$R/etc/issue" NCZ_SCREEN="$R/screen" \
+            NCZ_OS_RELEASE="$R/etc/os-release" NCZ_HW_BRAND="$R/stub/hw" \
+            VARIANT_ID=bogus sh "$ROOT/packaging/ncz-console-banner/root/usr/lib/ncz/ncz-issue-refresh" "$@"
+    }
+    screen_has() {
+        [ "$(grep -c '^Build:' "$R/screen")" = 1 ] &&
+            [ "$(grep -c '^login:' "$R/screen")" = 1 ] &&
+            grep -Fxq "IP:    $1" "$R/screen"
+    }
+    for scenario in late immediate absent changed; do
+        : > "$R/addr"
+        : > "$R/screen.calls"
+        case "$scenario" in immediate|changed) echo 192.0.2.1 > "$R/addr" ;; esac
+        RF --soc
+        NCZ_ISSUE_FILE="$R/etc/issue" NCZ_SCREEN="$R/screen" "$R/stub/agetty"
+        start_ip=$(cat "$R/addr")
+        screen_has "${start_ip:--}" || { bad "issue ($_m): $scenario initial display"; continue; }
+        RF
+        end_ip=$(cat "$R/addr")
+        expected=0
+        [ "$end_ip" = "$start_ip" ] || expected=1
+        if screen_has "${end_ip:--}" && [ "$(wc -l < "$R/screen.calls")" = "$expected" ]; then
+            ok "issue ($_m): $scenario leaves one banner and one prompt"
+        else
+            bad "issue ($_m): $scenario display or reload count"
+        fi
+    done
+    case "$(issue_title "$R/etc/issue")" in *"Intel Core i5-2415M & co|x"*) ok "issue ($_m): --soc fills the SoC before the gettys (special characters kept)" ;; *) bad "issue ($_m): after --soc: $(issue_title "$R/etc/issue")" ;; esac
+    : > "$R/addr"; RF --ip-once; grep  '^IP:    -$' "$R/etc/issue" >/dev/null && ok "issue ($_m): no address yet keeps the neutral value" || bad "issue ($_m): no-address IP line: $(grep '^IP:' "$R/etc/issue")"
     echo 192.0.2.89 > "$R/addr"; RF --ip-once
     grep  '^IP:    192.0.2.89$' "$R/etc/issue" >/dev/null && ok "issue ($_m): the address is filled in" || bad "issue ($_m): IP line: $(grep '^IP:' "$R/etc/issue")"
     echo 192.0.2.90 > "$R/addr"; RF --ip-once
     grep  '^IP:    192.0.2.90$' "$R/etc/issue" >/dev/null && ok "issue ($_m): a changed address replaces the old one (no stale banner)" || bad "issue ($_m): changed IP: $(grep '^IP:' "$R/etc/issue")"
-    grep -E 'NCZ_ISSUE_|\(detecting hardware\)' "$R/etc/issue" "$R/etc/issue.net" >/dev/null && bad "issue ($_m): a token or waiting text survived the refresh" || ok "issue ($_m): after the refresh no token or waiting text remains"
+    grep -E 'NCZ_ISSUE_|\(detecting hardware\)' "$R/etc/issue" >/dev/null && bad "issue ($_m): a token or waiting text survived the refresh" || ok "issue ($_m): after the refresh no token or waiting text remains"
     [ "$_m" = server ] && { head -1 "$R/etc/issue" | grep  'Desktop' >/dev/null && bad "issue (server): first line says Desktop" || ok "issue (server): first line has no 'Desktop'"; }
 done
 # an older banner that still carries the tokens is healed too
-printf 'X  ·  NCZ_ISSUE_SOC_PLACEHOLDER  (Kernel: \\r)\nIP:    NCZ_ISSUE_IP_PLACEHOLDER\n' > "$R/etc/issue"; echo 10.1.2.3 > "$R/addr"; RF --soc; RF --ip-once
+printf 'X  ·  NCZ_ISSUE_SOC_PLACEHOLDER  (Kernel: \\r)\nIP:    NCZ_ISSUE_IP_PLACEHOLDER\n' > "$R/etc/issue"; echo 192.0.2.3 > "$R/addr"; RF --soc; RF --ip-once
 grep  'NCZ_ISSUE_' "$R/etc/issue" >/dev/null && bad "issue: an old token banner is not healed: $(cat "$R/etc/issue")" || ok "issue: an old token banner is healed by the refresh"
 # the unit: SoC before the first login prompt, the main process async
-_u="$R/etc/systemd/system/ncz-issue-refresh.service"
-grep  '^Before=getty-pre.target$' "$_u" >/dev/null && grep  '^Wants=getty-pre.target$' "$_u" >/dev/null && grep -E '^ExecStartPre=-(.*)?/usr/local/bin/ncz-issue-refresh --soc$' "$_u" >/dev/null && grep  '^Type=simple$' "$_u" >/dev/null \
+_u="$ROOT/packaging/ncz-console-banner/root/usr/lib/systemd/system/ncz-issue-refresh.service"
+grep  '^Before=getty-pre.target$' "$_u" >/dev/null && grep  '^Wants=getty-pre.target$' "$_u" >/dev/null && grep -E '^ExecStartPre=-(.*)?/usr/lib/ncz/ncz-issue-refresh --soc$' "$_u" >/dev/null && grep  '^Type=simple$' "$_u" >/dev/null \
     && ok "ncz-issue-refresh.service: SoC step ordered before getty-pre.target, main process Type=simple" || bad "ncz-issue-refresh.service: $(grep -E '^(Before|Wants|ExecStartPre|Type)=' "$_u" | tr '\n' ' ')"
 
-# the motd title row reads the edition from os-release VARIANT, never from the caller's environment
-# (the generated banner already reads the sandbox's etc/; only the live hardware probe is cut out)
-_mt=$(VARIANT="Magnetar Server" bash -c "$(sed "s#$R/usr/local/bin/ncz-hw-brand#$W/none#g" "$R/etc/update-motd.d/00-ncz-banner")" 2>/dev/null | sed -n 3p)
-case "$_mt" in *"$DESK_LABEL Desktop  ·  unknown edge agent"*) ok "motd: an exported VARIANT does not change the desktop title row" ;; *) bad "motd: exported VARIANT leaked into the desktop title: $_mt" ;; esac
-# the motd title row reads the edition from os-release VARIANT
-awk "/^cat > \/etc\/update-motd.d\/00-ncz-banner <<'BANNER'/{f=1;next} /^BANNER\$/{f=0} f" "$ROOT/post-install/50-brand.sh" > "$W/banner.sh"
-motd() { # os-release-file -> first title row
-    sed "s#/etc/os-release#$1#g; s#/etc/cix-installer/RELEASE#$ROOT/release.conf#g; s#/usr/local/bin/ncz-hw-brand#$W/none#g" "$W/banner.sh" > "$W/banner-run.sh"
-    bash "$W/banner-run.sh" 2>/dev/null | sed -n '3p'
-}
-printf 'NAME="NCZ-OS"\nVERSION_ID="26.10"\nVERSION_CODENAME=cygnus\nNCZ_VARIANT=server\nVARIANT="Magnetar Server"\nBUILD_ID=x\n' > "$W/osr-srv"
-printf 'NAME="NCZ-OS"\nVERSION_ID="26.10"\nVERSION_CODENAME=cygnus\nNCZ_VARIANT=desktop\nBUILD_ID=x\n' > "$W/osr-desk"
-case "$(motd "$W/osr-srv")" in *"  $SRVF - unknown "*) ok "motd: server title row" ;; *) bad "motd: server title row: $(motd "$W/osr-srv")" ;; esac
-case "$(motd "$W/osr-desk")" in *"NCZ-OS $NCZ_RELEASE_VERSION $NCZ_RELEASE_CODENAME Desktop  ·  unknown edge agent"*) ok "motd: desktop title row unchanged" ;; *) bad "motd: desktop title row: $(motd "$W/osr-desk")" ;; esac
+for medium in server desktop; do
+    R=$(realbrand "$medium" "$medium")
+    mkdir -p "$R/stub"
+    printf '#!/bin/sh\nprintf "SOC=Test CPU\\n"\n' > "$R/stub/hw"
+    chmod +x "$R/stub/hw"
+    : > "$R/addr"
+    RF --soc
+    case "$medium" in
+        server) title="$SRVF - Test CPU - kernel \\r" ;;
+        desktop) title="$DESK_LABEL Desktop  ·  Test CPU  (Kernel: \\r)" ;;
+    esac
+    eq "packaged $medium console title" "$(issue_title "$R/etc/issue")" "$title"
+done
 
 # --- 6. 48-server-variant.sh: the server console banner ---------------------------------------------
 # The banner contract lives in build/test-release-identity.sh (b63acaf0, the
@@ -328,6 +386,9 @@ else bad "48: no server banner block"; fi
 R48="$W/r48"; mkdir -p "$R48/lib/cix" "$R48/etc" "$R48/bin" "$R48/hook/lib"
 echo server > "$R48/lib/cix/BUILD_VARIANT"; echo server > "$R48/lib/cix/MEDIUM_VARIANT"; cp "$ROOT/release.conf" "$R48/lib/cix/RELEASE"
 printf '#!/bin/sh\nexit 0\n' > "$R48/bin/systemctl"; printf '#!/bin/sh\nexit 1\n' > "$R48/bin/nmcli"; chmod +x "$R48/bin/systemctl" "$R48/bin/nmcli"; cp "$H" "$R48/hook/lib/"
+printf '#!/bin/sh\n[ "$*" = "-s libpam-systemd" ] && printf "Status: install ok installed\\n"\n' > "$R48/bin/dpkg"
+printf '#!/bin/sh\nexit 1\n' > "$R48/bin/apt-get"
+chmod +x "$R48/bin/dpkg" "$R48/bin/apt-get"
 sed "s#/usr/local/lib/cix-installer#$R48/lib/cix#g; s#/etc/#$R48/etc/#g" "$ROOT/post-install/48-server-variant.sh" > "$R48/hook/48.sh"
 PATH="$R48/bin:$PATH" bash "$R48/hook/48.sh" > "$R48/log" 2>&1; _r48=$?
 eq "48 (whole hook, server medium): exit status" "$_r48" 0
@@ -339,33 +400,13 @@ if [ -s "$R48/etc/issue.d/10-ncz-server.issue" ]; then
     esac
 else bad "48 (whole hook, server medium): issue.d banner missing (10-ncz-server.issue not written)"; fi
 
-# --- 7. installed rEFInd menus ----------------------------------------------------------------------
-for s in "$ROOT/assets/refind/ncz-refind-refresh.sh" "$ROOT/assets/refind/ncz-refind-refresh-amd64.sh"; do
-    n=$(basename "$s" .sh)
-    awk '/NCZ-MENU-VARIANT-BEGIN/{f=1} f{print} /NCZ-MENU-VARIANT-END/{exit}' "$s" \
-        | sed "s#/usr/local/lib/cix-installer#$W/mv/lib#g" > "$W/mv-$n.sh"
-    awk '/^\{$/ {b=NR} /^\} > "\$REFIND_CONF"$/ {e=NR} {l[NR]=$0} END {for (i=b; i<=e; i++) print l[i]}' "$s" > "$W/menu-$n.sh"
-    titles() { # medium(server|-) -> menu titles
-        rm -rf "$W/mv"; mkdir -p "$W/mv/lib/post-install/lib"; cp "$H" "$W/mv/lib/post-install/lib/"
-        [ "$1" = - ] || echo "$1" > "$W/mv/lib/MEDIUM_VARIANT"
-        echo server > "$W/mv/lib/BUILD_VARIANT"; echo rescue-partition > "$W/mv/lib/COMPONENTS"
-        ( set +u; unset NCZ_VARIANT
-          STABLE_AVAILABLE=1 NEXT_AVAILABLE=1 PANTHOR_ENTRY=1 KVER_STABLE=7.3.0-t2-ncz KVER_NEXT=7.3.0-sky1-ncz
-          NCZ_PRODUCT_NAME=NCZ-OS NCZ_RELEASE_SHORT="$DESK_LABEL" RESCUEPART_OPTIONS="root=PARTUUID=p" REFIND_CONF="$W/mv/refind.conf"
-          NCZ_RELEASE_VERSION="$NCZ_RELEASE_VERSION"
-          REFIND_TIMEOUT=5 REFIND_BANNER="ncz-banner.png" REFIND_THEME="" REFIND_ICON="" BUILD_VERSION=t ROOT_FSTYPE=ext4 DEFAULT_TOKEN=Console
-          . "$W/mv-$n.sh" >/dev/null; . "$W/menu-$n.sh"; grep -E '^(menuentry |banner )' "$W/mv/refind.conf" )
-    }
-    T=$(titles server)
-    [ -n "$T" ] && [ "$(printf '%s\n' "$T" | grep -c "^menuentry \"$SRVF  -  ")" = "$(printf '%s\n' "$T" | grep -c '^menuentry ')" ] \
-        && ok "$n: every server menu title starts '$SRVF  -  '" || bad "$n: server titles: $T"
-    nocyg "$n: server menu titles" "$T"
-    printf '%s\n' "$T" | grep  '^banner ' >/dev/null && bad "$n: the server menu still references the legacy banner image" || ok "$n: no legacy banner image on the server menu"
-    T=$(titles -)
-    [ "$(printf '%s\n' "$T" | grep -c '^menuentry ')" -ge 3 ] && [ "$(printf '%s\n' "$T" | grep -c "^menuentry \"$DESK_LABEL  -  ")" = "$(printf '%s\n' "$T" | grep -c '^menuentry ')" ] \
-        && ok "$n: desktop-medium titles unchanged ('$DESK_LABEL  -  ')" || bad "$n: desktop titles: $T"
-    printf '%s\n' "$T" | grep  '^banner ncz-banner.png' >/dev/null && ok "$n: desktop menu keeps its banner line" || bad "$n: desktop banner line lost"
-done
+# --- 7. installed console boot ------------------------------------------------------
+if python3 "$ROOT/build/test-esp-refresh.py" EspRefreshTests.test_headless_install_and_update > "$W/esp.log" 2>&1; then
+    ok "ncz-boot-refresh keeps the branded console default across updates"
+else
+    bad "ncz-boot-refresh console default check failed"
+    cat "$W/esp.log"
+fi
 
 # --- 8. the installer boot menu's identity line --------------------------------------------------------
 esp_line() { NCZ_VARIANT="$1" python3 -c "import importlib.util,sys
@@ -400,6 +441,10 @@ eq "gate: a correct server install passes" "$(gate "$W/g-osr" "$W/g-iss" "$W/g-r
 printf 'PRETTY_NAME="NCZ-OS 26.10 Cygnus Server, based on X"\nVERSION="26.10 (Cygnus Server, based on X)"\n' > "$W/g-osr-old"
 printf 'NCZ-OS 26.10 Cygnus Server  ·  SOC\n' > "$W/g-iss-old"
 printf 'menuentry "NCZ-OS 26.10 Cygnus  -  7.3 Console" {\n}\n' > "$W/g-rc-old"
+printf 'Debian GNU/Linux forky/sid \\n \\l\n' > "$W/g-iss-stock"
+printf 'PRETTY_NAME="NCZ-OS 26.10 Magnetar Server, based on X"\nVARIANT="Magnetar Server"\nVARIANT_ID=magnetar-server\n' > "$W/g-osr-vid"
+eq "gate: stock /etc/issue + VARIANT_ID=magnetar-server (banner rendered at boot) passes" "$(gate "$W/g-osr-vid" "$W/g-iss-stock" "$W/g-rc")" 0
+eq "gate: stock /etc/issue without VARIANT_ID fails" "$(gate "$W/g-osr" "$W/g-iss-stock" "$W/g-rc")" 1
 eq "gate: the pre-fix os-release fails" "$(gate "$W/g-osr-old" "$W/g-iss" "$W/g-rc")" 1
 eq "gate: the pre-fix /etc/issue fails" "$(gate "$W/g-osr" "$W/g-iss-old" "$W/g-rc")" 1
 eq "gate: the pre-fix menu titles fail" "$(gate "$W/g-osr" "$W/g-iss" "$W/g-rc-old")" 1
@@ -448,7 +493,7 @@ STUB
 chmod +x "$W/dry/bin/kvm-install-gate-gpt.sh"; : > "$W/dry/img.img"
 _m=$(bash "$W/dry/bin/kvm-install-gate-matrix.sh" "$W/dry/img.img" "$W/dry/work" full server server-offline-negative nodesktop 2>&1)
 case "$_m" in *"use a directory on disk"*)   # the matrix refuses a tmpfs work root; run it on disk
-    _dd=$(mktemp -d "$ROOT/../.ncz-srv-brand-dry.XXXXXX");   # beside the tree, never inside it
+    _dd=$(mktemp -d "$W/.ncz-srv-brand-dry.XXXXXX");   # beside the tree, never inside it
  _m=$(bash "$W/dry/bin/kvm-install-gate-matrix.sh" "$W/dry/img.img" "$_dd/work" full server server-offline-negative nodesktop 2>&1); rm -rf "$_dd" ;;
 esac
 printf '%s\n' "$_m" | grep  '^STUB set=server ui=1 server=1 offline=0 comps=rescue-partition$' && ok "matrix dry run: the server set runs the UI check" || bad "matrix dry run: server set: $(printf '%s\n' "$_m" | grep STUB)" >/dev/null
@@ -487,12 +532,12 @@ printf '%s\n' "$_sr2" | grep '^SUDO: ' | grep "NCZ_GATE_SERVER_ONLINE='0'" >/dev
     || bad "build-image: the server gate runner's sudo line has no NCZ_GATE_SERVER_ONLINE: $(printf '%s\n' "$_sr2" | grep '^SUDO: ' | cut -c1-300)"
 # The single-gate UI-check runner crosses the same sudo boundary: the knob must
 # be on its command line too (static check; the dry run above covers the server path).
-grep -q "NCZ_GATE_SERVER_ONLINE='\${NCZ_GATE_SERVER_ONLINE:-}' bash build/kvm-install-gate-gpt.sh" "$ROOT/build/build-image.sh" \
+grep -q "NCZ_GATE_SERVER_ONLINE='\${NCZ_GATE_SERVER_ONLINE:-}'.*bash build/kvm-install-gate-gpt.sh" "$ROOT/build/build-image.sh" \
     && ok "build-image: the single-gate runner forwards NCZ_GATE_SERVER_ONLINE through sudo" \
     || bad "build-image: the single-gate runner's sudo line has no NCZ_GATE_SERVER_ONLINE"
 
 # --- 11. the self-contained server medium marker ------------------------------------------------
-# The writer must emit MEDIUM_VARIANT for both variants (the operator's a test machine
+# The writer must emit MEDIUM_VARIANT for both variants (the operator's T2 test laptop
 # medium had none, so the installer offered desktop options); every consumer
 # must read it as the server signal.
 for f in build/iso/write-usb-image.py preseed/ncz-ui.sh preseed/component-selector.sh \

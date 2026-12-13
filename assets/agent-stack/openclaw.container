@@ -1,9 +1,9 @@
 [Unit]
 Description=openclaw agent (upstream NemoClaw OSS)
 Documentation=https://github.com/openclaw/openclaw
-Requires=nclawzero-load-agent-images.service
+Requires=ncz-load-agent-images.service
 Wants=network-online.target
-After=network-online.target nclawzero-load-agent-images.service
+After=network-online.target ncz-load-agent-images.service
 
 [Container]
 Image=ghcr.io/openclaw/openclaw@sha256:06b4f3dfa3c88d49c92e99d635dc62053d4afd045d6220e811dff6190040f3de
@@ -14,9 +14,9 @@ Image=ghcr.io/openclaw/openclaw@sha256:06b4f3dfa3c88d49c92e99d635dc62053d4afd045
 # with API keys.
 ContainerName=openclaw
 Pull=never
-EnvironmentFile=/etc/nclawzero/agent-env
+EnvironmentFile=/etc/ncz/agent-env
 Volume=openclaw-data:/openclaw-data:Z
-Volume=/var/lib/nclawzero/openclaw-home:/home/node/.openclaw:Z
+Volume=/var/lib/ncz/openclaw-home:/home/node/.openclaw:Z
 # HOST networking (NOT PublishPort). The Cix Sky1 kernel has no veth/bridge
 # (CONFIG_VETH off) so any PublishPort= fails on metal with
 # "create veth pair: Operation not supported" (status=126, verified on the MS-R1 test board 2026-07).

@@ -1,7 +1,7 @@
 #!/bin/bash
 # deb-fixture.sh -- can this host build the .deb fixtures a test needs?
 #
-# WHY. On 2026-11-06 cycle 463 a build host's /tmp hit its per-user quota and
+# WHY. On 2026-11-06 cycle 463 an amd64 build host's /tmp hit its per-user quota and
 # `dpkg-deb -b` produced empty archives. Tests that suppress dpkg-deb's stderr
 # then reported 33 assertion failures ("unreadable deb", "compress subprocess
 # failed") which read as code regressions. One check up front turns that into a

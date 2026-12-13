@@ -104,12 +104,7 @@ if [ -z "$NCZ_SYSTEM_ARCH" ] && [ -r "$REPO_ROOT/.cix/BUILD_ARCH" ]; then
 fi
 NCZ_SYSTEM_ARCH="${NCZ_SYSTEM_ARCH:-$(dpkg --print-architecture 2>/dev/null || true)}"
 
-# Reuse assets/refind/zz1-ncz-refind-refresh-amd64's exact classifier:
-# the only difference between a "stable" and a "prerelease" kernel here is
-# the presence of -rc<digit> in its name (7.3.0-rc5 vs 7.2.8). Anything
-# carrying -rc<N> is in the prerelease/edge class; everything else is
-# stable. The amd64 rEFInd helper does this already; the same logic
-# works for the single-namespace Sky1 pool (r272/r273/r274/r277/r278).
+# Like ncz-boot-refresh, treat versions containing -rc<digit> as prereleases.
 is_prerelease() {
     case "$1" in *-rc[0-9]*) return 0 ;; *) return 1 ;; esac
 }
@@ -213,8 +208,7 @@ fi
 #
 #   arm64 (Sky1) has ONE namespace (r<N>-<kver>-sky1-ncz-<date>) with the
 #   -rc marker splitting the same set into a stable class and a
-#   prerelease class -- identical to how assets/refind/zz1-ncz-refind-
-#   refresh-amd64 classifies amd64 kernels. Since 2026-09-29 there are
+#   prerelease class, as in ncz-boot-refresh. Since 2026-09-29 there are
 #   TWO local pointers, one per class, mirroring amd64's two lines:
 #     assets/kernel/mainline -> <pool>/r<N>-7.2.x-...   (SHIPPING, stable)
 #     assets/kernel/edge     -> <pool>/r<N>-7.3.0-rcN-... (TEST-ONLY, prerelease)
@@ -435,7 +429,7 @@ check_amd64_line() {
         mapfile -t _cands < <(find "$KERNEL_STAGING_DIR" -maxdepth 3 -type d \( -name 'amd64-stable-*' -o -path '*/amd64-t2-*/*' \) 2>/dev/null)
         # The manifest's staging_pool_relative names the exact pool build
         # (stage-amd64-kernel.sh stages that dir): same-KVER+PKGVERSION dirs
-        # (7.3.1-r295: the 11-01 build, the build host build, its repack) are
+        # (7.3.1-r295: the 11-01 build, the amd64 build host build, its repack) are
         # otherwise picked in find order. Only that dir is a candidate.
         local _rel=""
         if [ -s assets/kernel/amd64-stable-manifest.json ]; then
@@ -584,9 +578,7 @@ if [ -d "$KERNEL_STAGING_DIR" ]; then
             # (2026-10-05). amd64-edge-* was retired.
             amd64-stable-*) ;;
             # arm64: the single live namespace -- r<N>-<kver>-sky1-ncz-<date>.
-            # The trailing * lets a future suffix (e.g. -xhcifix) still
-            # classify instead of falling through unseen, same posture as
-            # assets/refind/zz1-ncz-refind-refresh-amd64's classifier.
+            # Allow board-specific suffixes in the kernel payload name.
             r[0-9]*-*-sky1-ncz*) ;;
             # Bisect trees are experiments by definition (a T2 bisect run keeps its per-step builds here);
             # they are never staged into an image, so they are not orphans. Added 2026-09-29 after a live

@@ -318,11 +318,11 @@ check "the helper never wraps the build in a timeout" sh -c '! grep -nE "(^|[^_a
 
 tpl() { awk -v t="$2" '/^Template: /{f=($2==t)} /^NCZTPL$/{f=0} f' "$1"; }
 check "late.sh: the GPU variant of the last dialog carries the \${GPUNOTE} paragraph" \
-    sh -c 'printf "%s\n" "$1" | grep >/dev/null -x " \\\\\${GPUNOTE}"' _ "$(tpl "$LATE" nclawzero/remove-media-gpu)"
+    sh -c 'printf "%s\n" "$1" | grep >/dev/null -x " \\\\\${GPUNOTE}"' _ "$(tpl "$LATE" ncz/remove-media-gpu)"
 check "late.sh: the plain remove-media dialog is unchanged (no GPU text)" \
-    sh -c '! printf "%s\n" "$1" | grep >/dev/null -i "gpu"' _ "$(tpl "$LATE" nclawzero/remove-media)"
+    sh -c '! printf "%s\n" "$1" | grep >/dev/null -i "gpu"' _ "$(tpl "$LATE" ncz/remove-media)"
 check "late.sh: the GPU dialog is chosen only when there is a notice" \
-    grep -A3 'if \[ -n "\$NCZ_GPU_NOTE" \]; then' "$LATE" | grep >/dev/null '_ncz_rm_tpl=nclawzero/remove-media-gpu'
+    grep -A3 'if \[ -n "\$NCZ_GPU_NOTE" \]; then' "$LATE" | grep >/dev/null '_ncz_rm_tpl=ncz/remove-media-gpu'
 check "late.sh: the notice comes from lib/dkms-pending.sh against /target" \
     grep -q 'ncz_firstboot_gpu_notice /target' "$LATE"
 check "late.sh: GPUNOTE is substituted before the dialog is shown" \

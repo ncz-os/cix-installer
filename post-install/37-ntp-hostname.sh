@@ -145,11 +145,17 @@ fi
 # rootfs already ships systemd-timesyncd. systemd-timesyncd handles step+drift
 # correctly for Sky1 (verified against MS-R1's no-RTC quirk).
 install -d -m 0755 /etc/systemd/timesyncd.conf.d
-cat > /etc/systemd/timesyncd.conf.d/10-nclawzero.conf <<'EOF'
+cat > /etc/systemd/timesyncd.conf.d/10-ncz.conf <<'EOF'
 [Time]
 NTP=time.cloudflare.com time.google.com
 FallbackNTP=0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org 3.pool.ntp.org
 EOF
+
+# Upgrade hygiene: pre-rename installs wrote 10-nclawzero.conf here. It is
+# no longer managed by any hook, so a stale copy would keep applying
+# unmanaged NTP settings on upgraded hosts. Remove only the file this hook
+# used to own.
+rm -f /etc/systemd/timesyncd.conf.d/10-nclawzero.conf
 
 # 2026-10-04 (item G / Cygnus 26.10): systemd-timesyncd's default
 # ConnectionRetrySec= is 30 s. On O6N (2026-10-04, systemd 262) timesyncd
@@ -158,7 +164,7 @@ EOF
 # link-up was retried 30 s later. The network and the NTP servers are healthy
 # (time.cloudflare.com/time.google.com answer in 5-30 ms, DNS in 6-120 ms), so
 # drop the retry interval to 5 s and let the first sync land in ~11-16 s. The
-# server lists live in 10-nclawzero.conf above and are deliberately unchanged;
+# server lists live in 10-ncz.conf above and are deliberately unchanged;
 # a link/DHCP-advertised server is already preferred by timesyncd and needs no
 # work. Idempotent (overwrites), mode 0644, both arches (this hook is class
 # common; see docs/platform-inventory.tsv). Do not wait for time sync to start

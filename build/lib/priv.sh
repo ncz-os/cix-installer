@@ -162,6 +162,8 @@ ncz_chown_target() {
 # chown DIR... back to the invoking user. Root-only; never fails the caller and
 # never reads a gate verdict.  NCZ_CHOWN_BACK_FORCE=1 lets the regression test
 # drive it as a normal user (with a stub chown); it only affects cleanup.
+# Never cross a mount point: a stage may leave /dev, /proc or /sys bind-mounted under the
+# tree, and a recursive chown that follows them re-owns host device nodes (an arm64 build host, 2026-11-30).
 ncz_chown_back() {
     local target; target="$(ncz_chown_target)" || return 0
     [ -n "$target" ] || return 0
@@ -169,7 +171,7 @@ ncz_chown_back() {
     for d in "$@"; do
         [ -e "$d" ] || continue
         if [ "$(id -u)" = "0" ] || [ "${NCZ_CHOWN_BACK_FORCE:-0}" = "1" ]; then
-            chown -R "$target" "$d" 2>/dev/null || true
+            find "$d" -xdev -exec chown -h "$target" {} + 2>/dev/null || true
         else
             # ...and only pay for the privileged walk when the tree really holds
             # root-owned entries.  This trap fires once per stage, so a blind
@@ -186,7 +188,7 @@ ncz_chown_back() {
             # build/forky-mirror, cycle 500, which then failed the stage's own
             # post-check).  ncz_sudo handles passwordless sudo and the master key;
             # cleanup never fails the caller and never reads a gate verdict.
-            ncz_sudo chown -R "$target" "$d" >/dev/null 2>&1 || true
+            ncz_sudo find "$d" -xdev -exec chown -h "$target" {} + >/dev/null 2>&1 || true
         fi
     done
     return 0
@@ -210,6 +212,10 @@ ncz_trap_chown_back() {
             NCZ_CHOWN_BACK_PREV_CMD="${prev#trap -- \'}"
             NCZ_CHOWN_BACK_PREV_CMD="${NCZ_CHOWN_BACK_PREV_CMD%\' EXIT}" ;;
     esac
+    # A second install in the same shell (ncz_sudo_bash runs once per KVM gate
+    # profile) sees OUR trap as the previous one; chaining it made the handler
+    # call itself until bash overflowed its stack (rc=139, chown-back never ran).
+    [ "$NCZ_CHOWN_BACK_PREV_CMD" != "_ncz_chown_back_trap" ] || NCZ_CHOWN_BACK_PREV_CMD=""
     _ncz_chown_back_trap() {
         local rc=$?
         [ -n "$NCZ_CHOWN_BACK_PREV_CMD" ] && { eval "$NCZ_CHOWN_BACK_PREV_CMD" || true; }

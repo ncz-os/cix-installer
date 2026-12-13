@@ -180,8 +180,8 @@ echo "[48] console idle blanking installed (ncz-console-blank, /etc/ncz/console.
 # single owner of ncz-console-saver.service, /usr/local/bin/ncz-console-saver and /etc/ncz/console-saver.conf
 # (the Rust black-hole saver). This hook used to write an older wordmark saver to the SAME unit path later
 # in the run, which overwrote hook 61 output, added Requires/After=ncz-console-blank.service, and made
-# systemd drop the unit from boot (ordering cycle: blank is After=multi-user.target) -- measured on a test machine,
-# a test machine and CIXMINI. Only the kernel idle BLANK (ncz-console-blank, above) stays here.
+# systemd drop the unit from boot (ordering cycle: blank is After=multi-user.target) -- measured on a Dell test laptop,
+# test machines. Only the kernel idle BLANK (ncz-console-blank, above) stays here.
 rm -f /usr/local/sbin/ncz-console-saver
 
 

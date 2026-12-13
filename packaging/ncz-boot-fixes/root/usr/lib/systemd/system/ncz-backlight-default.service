@@ -1,0 +1,20 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-backlight-default
+Description=First-boot laptop backlight default (>= 40 % of max, once)
+After=basic.target systemd-udev-trigger.service
+# udev trigger queues events. The helper polls for the panel for up to 20 s
+# by default (NCZ_BACKLIGHT_WAIT_S), stopping after three timeouts.
+# Before the greeter so the first painted frame is at a readable brightness;
+# After the splash's ordering anchor is unnecessary (it does not own
+# brightness).
+Before=greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/ncz/ncz-backlight-default
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical.target

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import ipaddress
 import mimetypes
 import os
 import re
@@ -62,6 +63,29 @@ STALE_CACHE = False
 # api.pling.com), which fetch_xml turns into a hard failure. Clamp rather
 # than forwarding a caller's number straight to the server.
 MAX_PAGE_SIZE = 100
+MAX_RESPONSE_BYTES = 512 * 1024 * 1024
+MAX_XML_BYTES = 16 * 1024 * 1024
+
+
+def validate_fetch_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        die("invalid remote URL")
+    host = parsed.hostname.rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        die("invalid remote host")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if not address.is_global:
+        die("invalid remote host")
+
+
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_fetch_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 def die(message: str, code: int = 1) -> None:
     print(f"ERROR: {message}", file=sys.stderr)
@@ -97,10 +121,15 @@ def provider_base(provider: str) -> str:
 
 
 def fetch_bytes(url: str, timeout: int = 45) -> tuple[bytes, str]:
+    validate_fetch_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read(), resp.geturl()
+        opener = urllib.request.build_opener(_CheckedRedirect)
+        with opener.open(req, timeout=timeout) as resp:
+            data = resp.read(MAX_RESPONSE_BYTES + 1)
+            if len(data) > MAX_RESPONSE_BYTES:
+                die("remote response exceeds size limit")
+            return data, resp.geturl()
     except urllib.error.HTTPError as exc:
         die(f"HTTP {exc.code} for {url}")
     except urllib.error.URLError as exc:
@@ -109,6 +138,10 @@ def fetch_bytes(url: str, timeout: int = 45) -> tuple[bytes, str]:
 
 def fetch_xml(url: str) -> ET.Element:
     data, _ = fetch_bytes(url)
+    if len(data) > MAX_XML_BYTES:
+        die("XML response exceeds size limit")
+    if re.search(br"<!\s*(DOCTYPE|ENTITY)\b", data, re.IGNORECASE):
+        die("unsupported XML declaration")
     try:
         root = ET.fromstring(data)
     except ET.ParseError as exc:
@@ -247,6 +280,8 @@ def fetch_items(provider: str, category: str, pages: int = 1, page_size: int = 0
 
 
 def get_item(provider: str, item_id: str) -> dict[str, Any]:
+    if not item_id.isdecimal():
+        die("invalid item id")
     root = fetch_xml(endpoint(provider, f"content/data/{item_id}"))
     elem = root.find(".//content")
     if elem is None:

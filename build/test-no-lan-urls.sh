@@ -2,7 +2,7 @@
 # test-no-lan-urls.sh -- HARD RULE (operator, 2026-10-29): an image never
 # carries a LAN URL.
 #
-# Why: the first real Magnetar server install (a build host, 2026-10-29) failed in
+# Why: the first real Magnetar server install (an amd64 test host, 2026-10-29) failed in
 # the debootstrap stub -- '[FETCH] base.squashfs attempt 1..9 failed (rc=4)' --
 # because the medium's manifest pinned http://10.0.2.2 (the KVM gate's host
 # alias). The payload host was serving the same file at 561 MB/s. A medium
@@ -72,6 +72,38 @@ if grep -q '_server_payload_mode' "$ROOT/build/iso/write-usb-image.py" \
     ok "a self-contained server medium is supported (NCZ_SERVER_PAYLOAD=medium)"
 else
     bad "no self-contained server path: a server medium can only be built with URLs"
+fi
+
+# --- 4. the desktop online path refuses LAN URLs too -----------------------
+# NCZ_DESKTOP_PAYLOAD=online pins the published layers in the same manifest
+# shape; the refusal must apply to the desktop layer pins as well.
+PYOUT=$(python3 - "$ROOT" <<'PY' 2>&1
+import importlib.util, os, sys, pathlib
+root = pathlib.Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("w", root/"build"/"iso"/"write-usb-image.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+os.environ["NCZ_VARIANT"] = "desktop"
+bad = ["http://10.0.2.2/base.squashfs", "http://192.168.1.11/x",
+       "http://127.0.0.1/desktop.squashfs"]
+for u in bad:
+    try:
+        m._refuse_lan_url(u, "base.squashfs")
+    except RuntimeError:
+        continue
+    print("NOT-REFUSED", u); sys.exit(1)
+print("OK")
+PY
+)
+case "$PYOUT" in
+  *OK) ok "writer refuses LAN URLs for desktop layer pins too" ;;
+  *)   bad "desktop LAN-URL refusal: $(printf '%s' "$PYOUT" | tail -2 | tr '\n' ' ')" ;;
+esac
+if grep -q '_desktop_payload_mode' "$ROOT/build/iso/write-usb-image.py" \
+   && grep -q 'NCZ_DESKTOP_PAYLOAD' "$ROOT/build/iso/write-usb-image.py"; then
+    ok "a self-contained desktop medium is supported (NCZ_DESKTOP_PAYLOAD=medium)"
+else
+    bad "no self-contained desktop path"
 fi
 
 echo "no-lan-url tests: $PASS passed, $FAILS failed"

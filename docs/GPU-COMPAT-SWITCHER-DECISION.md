@@ -32,7 +32,7 @@ It is a strict superset of `5776efd6`: same root cause, same conclusion (drop
 `LD_COMPAT` from the switcher's toggle logic), but additionally removes the
 `disable_file "$LD_COMPAT"` from `userspace_panthor()` and carries live
 hardware verification on O6N (greetd active, labwc + singularity-greeter
-stable, zero new coredumps) rather than a test machine (.66) reproduction.
+stable, zero new coredumps) rather than an Orion-board reproduction.
 
 ### The code lines on release/preview3-20261017
 

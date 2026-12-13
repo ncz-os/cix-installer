@@ -84,6 +84,7 @@ import json
 import lzma
 import os
 import re
+import runpy
 import shutil
 import stat
 import struct
@@ -96,6 +97,7 @@ import urllib.parse
 import uuid
 import zipfile
 import zlib
+from pathlib import Path
 
 GATE_VERSION = "1"
 
@@ -257,8 +259,9 @@ def key_id(key: bytes) -> str:
 
 
 def load_hash_key(path: str, root: str) -> bytes:
-    """The secret key used to build the hash list. Checking guesses offline
-    requires the key. Reject missing, short, shared or in-repo keys."""
+    """The secret key the hash list was made with.  Without it a stolen list
+    is useless for an offline dictionary attack; a list made with a public
+    salt was not.  Fails closed: missing, short, shared or in-repo key."""
     if (os.path.realpath(path) + os.sep).startswith(os.path.realpath(root) + os.sep):
         raise Unreadable(f"the hash key {path} is inside the repository")
     try:
@@ -290,7 +293,7 @@ class HashSet:
         # rules the offset out before the per-length loop runs; every listed
         # window is at least HASH_MIN_LEN long, so the filter cannot miss.
         self.prefixes = None
-        # digest -> operator label (e.g. the credential inventory key name), so a hit
+        # digest -> operator label (e.g. the key-master key name), so a hit
         # can be triaged by NAME; never a value
         self.labels: dict[str, str] = {}
 
@@ -1392,6 +1395,26 @@ def load_allowlist(path: str) -> dict[str, str]:
     return allow
 
 
+#: Upstream Linux test keys that ship inside the kernel headers (tools/testing/selftests). Each
+#: entry is path-suffix -> sha256 of the WHOLE file. A private-key shape is exempt only when the
+#: path ends with the suffix AND the content digest equals the pin, so a changed key, the same
+#: key at another path and any other PEM all still fire. The pinned file is byte-identical to
+#: torvalds/linux (tools/testing/selftests/sgx/sign_key.pem, unchanged since v6.6); it signs a
+#: throw-away SGX enclave in the kernel selftests and protects nothing.
+UPSTREAM_TEST_KEY_PINS = {
+    "/tools/testing/selftests/sgx/sign_key.pem":
+        "1f6566d02247dc09d4dcb542ee2399522ceebf9b435ee00fe2053aa5582541e2",
+}
+
+
+def upstream_test_key(path: str, data: bytes) -> bool:
+    """True for exactly a pinned upstream test key (path suffix and full-content sha256)."""
+    for suffix, digest in UPSTREAM_TEST_KEY_PINS.items():
+        if path.endswith(suffix) and hashlib.sha256(data).hexdigest() == digest:
+            return True
+    return False
+
+
 class Scanner:
     """Hashes candidate windows against the hash list and runs the token-shape
     scan.  Findings carry a location and a kind -- never a value."""
@@ -1406,8 +1429,11 @@ class Scanner:
     def scan_shapes(self, data: bytes, path: str) -> list[dict]:
         hits: list[dict] = []
         public_keyring = public_keyring_exempt(path, data)
+        test_key = upstream_test_key(path, data)
         for name, rx in TOKEN_SHAPES.items():
             for m in rx.finditer(data):
+                if name == "pem-private-key" and test_key:
+                    continue
                 if name == "pem-private-key":
                     # the match itself is a PRIVATE KEY header plus body; a
                     # public label nearby does not make it public
@@ -1964,6 +1990,7 @@ def _walk_image(img: str, scanner: Scanner, workdir: str, rep: Report,
         rep.counts["partitions"] = len(parts)
         layers: list[dict] = []
         fetch_manifests: list[str] = []
+        converged_docs = {}
         pool_debs = 0
         pool_indexes = 0
 
@@ -1982,6 +2009,11 @@ def _walk_image(img: str, scanner: Scanner, workdir: str, rep: Report,
             for f in files:
                 path = f["path"]
                 data = f["bytes"]
+                if variant == "converged" and kind != "fat":
+                    if path in CONVERGED_METADATA:
+                        converged_docs[os.path.basename(path)] = data
+                    if re.fullmatch(r"/ncz-payload/(?:ncz-(?:pool|assets)-[^/]+\.tar\.gz|desktop(?:-hotfix)?\.overlay-manifest)", path):
+                        raise Unreadable(f"online converged payload {path} is also on the medium")
                 if path.endswith("/" + SERVER_FETCH_MANIFEST):
                     fetch_manifests.append(path)
                 if _REGULAR_POOL_DEB.search(path):
@@ -2015,6 +2047,17 @@ def _walk_image(img: str, scanner: Scanner, workdir: str, rep: Report,
             run_tasks(rep, pool, tasks)
             del tasks
 
+        if variant == "converged":
+            if layers:
+                raise Unreadable("online converged medium carries squashfs layers")
+            try:
+                with open(img + ".receipt.json", encoding="utf-8") as fh:
+                    saved = json.load(fh)["ncz_payload"]["converged_manifests"]
+                manifest = runpy.run_path(str(Path(__file__).with_name("converged-manifest.py")))
+                manifest["medium_documents"](converged_docs.__getitem__, saved)
+            except (ValueError, TypeError, KeyError, OSError) as exc:
+                raise Unreadable(f"cannot read converged manifests: {exc}") from exc
+            return rep
         if variant == "server" and receipt_medium(img):
             # Self-contained server medium: the squashed payload is ON the
             # medium, so layers are expected and scanned by the generic pass;
@@ -2023,6 +2066,21 @@ def _walk_image(img: str, scanner: Scanner, workdir: str, rep: Report,
                 raise Unreadable(
                     "--variant server (medium), but the self-contained medium "
                     "carries no squashfs layer")
+        elif variant == "desktop-online":
+            # An online desktop medium ships its root layers OFF the medium
+            # (--payload scans them). Prove the medium really is one: no layer
+            # on it, and the fetch manifest that pins the layers is present.
+            if layers:
+                raise Unreadable(
+                    "--variant desktop-online, but the medium carries squashfs "
+                    f"layer(s) {sorted(l['path'] for l in layers)[:4]}: an "
+                    "online desktop medium ships none")
+            if not fetch_manifests:
+                raise Unreadable(
+                    "--variant desktop-online, but the medium has no "
+                    f"ncz-payload/{SERVER_FETCH_MANIFEST}: it is not an online "
+                    "desktop medium")
+            return rep
         elif variant == "server":
             # An online Magnetar medium ships its layers OFF the medium
             # (--payload scans them). Prove the medium really is one: no layer
@@ -2095,6 +2153,9 @@ def _walk_image(img: str, scanner: Scanner, workdir: str, rep: Report,
 SQUASHFS_MAGIC = b"hsqs"
 # What a Magnetar medium carries instead of its layers (write-usb-image.py).
 SERVER_FETCH_MANIFEST = "ncz-fetch-payload.manifest"
+CONVERGED_METADATA = {"/ncz-payload/MEDIUM_VARIANT", "/ncz-payload/medium.manifest.json",
+                      "/ncz-payload/desktop.manifest.json", "/ncz-payload/server.manifest.json",
+                      "/ncz-payload/profile-desktop.tsv", "/ncz-payload/profile-server.tsv"}
 # The regular offline apt closure on a medium: pool/**.deb and the
 # dists/<suite>/<component>/binary-<arch>/Packages index (the installer's
 # debian-installer/binary-<arch> index has one more component, so it does not
@@ -2115,6 +2176,18 @@ def receipt_variant(img: str) -> str:
         raise Unreadable(f"cannot read the image receipt {path}: {exc}")
 
 
+def receipt_desktop_online(img: str) -> bool:
+    """True when the receipt records a desktop medium whose root layers ship off
+    the medium (ncz_payload.desktop_payload == "online")."""
+    path = img + ".receipt.json"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return ((rec.get("ncz_payload") or {}).get("desktop_payload") == "online")
+
+
 def receipt_medium(img: str) -> bool:
     """True when the receipt records a self-contained (server_payload=medium)
     server medium: its payload is ON the medium, so layers/pool are expected
@@ -2129,8 +2202,16 @@ def receipt_medium(img: str) -> bool:
 PAYLOAD_TAR_BATCH = 256 << 20     # bytes of tar members held before a flush
 
 
+# A payload file that is neither a layer nor an archive but is still shipped and
+# can be scanned as plain bytes: the overlay manifests that list a layer's paths.
+# Deliberately narrow (name and size): every other unknown type stays refused.
+PLAIN_PAYLOAD_SUFFIX = ".overlay-manifest"
+PLAIN_PAYLOAD_MAX = 1 << 20
+
+
 def payload_kind(path: str) -> str:
-    """'squashfs' or 'tar' by content; Unreadable for anything else."""
+    """'squashfs', 'tar' or 'plain' (a small *.overlay-manifest) by content and
+    name; Unreadable for anything else."""
     try:
         st = os.stat(path)
     except OSError as exc:
@@ -2146,6 +2227,12 @@ def payload_kind(path: str) -> str:
     if head.startswith((b"\x1f\x8b\x08", b"\xfd7zXZ\x00", b"BZh",
                         b"\x28\xb5\x2f\xfd")) or looks_like_tar(head):
         return "tar"
+    if path.endswith(PLAIN_PAYLOAD_SUFFIX):
+        if st.st_size > PLAIN_PAYLOAD_MAX:
+            raise Unreadable(f"the payload {path} is {st.st_size} bytes; an "
+                             f"overlay manifest above {PLAIN_PAYLOAD_MAX} bytes "
+                             "is not one, and the gate will not read it as text")
+        return "plain"
     raise Unreadable(f"the payload {path} is neither a squashfs image nor a "
                      "tar archive (gzip, xz, bzip2, zstd or plain); the gate "
                      "cannot open it, so it cannot be declared clean")
@@ -2245,6 +2332,11 @@ def walk_payloads(paths: list[str], scanner: Scanner, workdir: str,
                 unsquashfs_files(tools["unsquashfs"], path, dest)
                 scan_layer_tree(rep, scanner, name, dest, pool)
                 rmtree_all(dest)
+            elif kind == "plain":
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                rep.units[name] += 1
+                run_tasks(rep, pool, [(name, name, data)])
             else:
                 entry["members"] = scan_payload_tar(rep, scanner, name, path,
                                                     tools.get("zstd"), pool)
@@ -2293,10 +2385,15 @@ def default_hash_file(root: str) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("--image", help="the finished .img")
-    ap.add_argument("--variant", choices=("desktop", "server"), default="desktop",
+    ap.add_argument("--variant", choices=("desktop", "server", "desktop-online", "converged"),
+                    default="desktop",
                     help="server: the image is a Magnetar medium; its receipt "
                     "must say so, it must carry no squashfs layer and must "
-                    "carry the fetch manifest (scan its payload with --payload)")
+                    "carry the fetch manifest (scan its payload with --payload). "
+                    "desktop-online: a desktop medium whose root layers ship off "
+                    "the medium (receipt desktop_payload=online); same rules, "
+                    "scan the layers with --payload. converged: layerless image "
+                    "with a medium index and both profile manifests")
     ap.add_argument("--payload", action="append", default=[],
                     help="a shipped artifact that is NOT on the medium "
                     "(Magnetar: base.squashfs, the asset bundle); repeatable. "
@@ -2324,8 +2421,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if bool(args.image) == bool(args.payload):
         ap.error("give exactly one of --image or --payload (payload may repeat)")
-    if args.variant == "server" and not args.image:
-        ap.error("--variant server applies to --image")
+    if args.variant != "desktop" and not args.image:
+        ap.error(f"--variant {args.variant} applies to --image")
 
     def say(msg: str) -> None:
         if not args.quiet:
@@ -2377,11 +2474,22 @@ def main(argv=None) -> int:
         scanner = Scanner(hashes, not args.no_shapes, allow)
         jobs = task_jobs(args)
         if args.image:
-            if args.variant == "server":
+            if args.variant in ("server", "converged"):
                 rv = receipt_variant(args.image)
-                if rv != "server":
-                    raise Unreadable(f"--variant server, but the image receipt "
+                if rv != args.variant:
+                    raise Unreadable(f"--variant {args.variant}, but the image receipt "
                                      f"records variant={rv}")
+                if args.variant == "converged" and not receipt_desktop_online(args.image):
+                    raise Unreadable("converged receipt must record desktop_payload=online")
+            elif args.variant == "desktop-online":
+                rv = receipt_variant(args.image)
+                if rv != "desktop":
+                    raise Unreadable(f"--variant desktop-online, but the image "
+                                     f"receipt records variant={rv}")
+                if not receipt_desktop_online(args.image):
+                    raise Unreadable("--variant desktop-online, but the image "
+                                     "receipt does not record "
+                                     "desktop_payload=online")
             report = walk_image(args.image, scanner, scratch, hashes_given,
                                 jobs, args.variant)
         else:
@@ -2400,8 +2508,8 @@ def main(argv=None) -> int:
         subject = {"image": os.path.basename(args.image),
                    "image_bytes": (os.path.getsize(args.image)
                                    if os.path.exists(args.image) else 0)}
-        if args.variant == "server":
-            subject["variant"] = "server"
+        if args.variant != "desktop":
+            subject["variant"] = args.variant
     else:
         subject = {"payloads": [{"name": os.path.basename(p),
                                  "bytes": (os.path.getsize(p) if os.path.exists(p) else 0)}

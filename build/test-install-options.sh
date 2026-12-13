@@ -1,47 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2034,SC1090  # variables are inputs of the sourced, extracted blocks
-# test-install-options.sh -- every install-option combination ends bootable.
-#
-# 2026-10-14, amd64 install on a MacBookPro16,1 with the optional-components
-# dialog answered desktop ON, management container OFF, rescue partition OFF:
-# the install failed at "Finish the installation". post-install/70-bootloader.sh
-# runs ncz-refind-refresh-amd64, which refused to touch the ESP because
-# RESCUE_READY had no PARTUUID -- but 72-rescue-partition.sh, the only writer
-# of RESCUE_READY, had been skipped because the partition was not selected. The
-# ESP was left without rEFInd and late.sh then printed the arm64 path
-# (BOOTAA64.EFI) for an amd64 install. The KVM gate never saw it: it always
-# answered the dialog with every option selected.
-#
-# Contract, each checked against the SHIPPED code (blocks extracted between
-# their markers; only absolute paths are redirected into a sandbox):
-#   1. both rEFInd refresh scripts carry the SAME rescue preflight, and it
-#      requires the rescue partition exactly when it was selected (or when no
-#      selection was recorded), refuses before any ESP write when a selected
-#      partition is not ready, and reads the record in run-all.sh's order;
-#      a package hook calling it mid-install before 72-rescue-partition.sh has
-#      run leaves the ESP to 70-bootloader.sh without an ERROR (all options on,
-#      arm64: the test machine wrapper from an initramfs trigger during step 47);
-#   2. no rescue-partition menu entry without a rescue partition (amd64 option
-#      assembly, arm64 option assembly incl. the typec blacklist merge);
-#   3. late.sh's bootability check is per architecture (amd64 BOOTX64.EFI,
-#      arm64 BOOTAA64.EFI, plus refind.conf) and names the arch's path;
-#   4. run-all.sh drops 37-failsafe-access + 38-recovery-container with the
-#      management-container option and 72-rescue-partition with the rescue one;
-#   5. the KVM gate turns an options answer into the cmdline value and the
-#      record the installer writes, rejects unknown options, finds the root
-#      partition for both layouts, and the matrix wrapper names the standard
-#      sets that build-image.sh runs;
-#   6. the first-boot report records what the boot reached;
-#   7. the root PARTUUID (2026-10-14, Macmini5,1 reinstall: an old ext4
-#      superblock under the new btrfs root made blkid ambivalent, every normal
-#      entry got root=PARTUUID= and the boot hung in the initramfs): the
-#      refresh scripts read the GPT when blkid has no answer, fail on an
-#      ambivalent probe or an empty value before the ESP, late.sh calls a menu
-#      with an empty root= unbootable, and the installer clears the old
-#      partitions' signatures before repartitioning.
-#
-# NCZ_TEST_ROOT=<tree> runs the checks against another checkout (the pre-fix
-# tree fails sections 1-3). Exit 0 = pass, 1 = fail.
+# Check installer options, finalization and the KVM gate.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -54,99 +12,10 @@ nok() { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); [ -n "${2:-}" ] && printf '%s\n' 
 between() { awk -v b="$2" -v e="$3" 'index($0, b) {f=1; next} index($0, e) {f=0} f' "$1"; }
 line_of() { grep -nF -- "$2" "$1" | head -1 | cut -d: -f1; }
 
-AMD="$ROOT/assets/refind/ncz-refind-refresh-amd64.sh"
-ARM="$ROOT/assets/refind/ncz-refind-refresh.sh"
 LATE="$ROOT/preseed/late.sh"
 RUNALL="$ROOT/post-install/run-all.sh"
 GATE="$ROOT/build/kvm-install-gate-gpt.sh"
 MATRIX="$ROOT/build/kvm-install-gate-matrix.sh"
-
-echo "=== 1. rescue preflight in the refresh scripts ==="
-between "$AMD" 'NCZ-RESCUE-PREFLIGHT-BEGIN' 'NCZ-RESCUE-PREFLIGHT-END' > "$W/pre-amd64.sh"
-between "$ARM" 'NCZ-RESCUE-PREFLIGHT-BEGIN' 'NCZ-RESCUE-PREFLIGHT-END' > "$W/pre-arm64.sh"
-if [ -s "$W/pre-amd64.sh" ] && [ -s "$W/pre-arm64.sh" ]; then
-    cmp -s "$W/pre-amd64.sh" "$W/pre-arm64.sh" && ok "amd64 and arm64 carry the same preflight block" \
-        || nok "the two preflight blocks differ" "$(diff "$W/pre-amd64.sh" "$W/pre-arm64.sh")"
-    sed -e "s#/etc/cix-installer#$W/sb/etc/cix-installer#g" -e "s#/var/lib/cix-components#$W/sb/var/lib/cix-components#g" \
-        -e "s#/proc/sys/kernel/random/boot_id#$W/boot_id#g" "$W/pre-amd64.sh" > "$W/pre-sb.sh"
-    echo boot-A > "$W/boot_id"
-    # pre <record-location|-> <record> <marker: uuid|empty|-> -> prints rc and PARTUUID
-    pre() {
-        rm -rf "$W/sb"; mkdir -p "$W/sb/meta" "$W/sb/etc/cix-installer" "$W/sb/var/lib/cix-components"
-        case "$1" in
-            meta) printf '%s\n' "$2" > "$W/sb/meta/COMPONENTS" ;;
-            etc)  printf '%s\n' "$2" > "$W/sb/etc/cix-installer/COMPONENTS" ;;
-            var)  printf '%s\n' "$2" > "$W/sb/var/lib/cix-components/COMPONENTS" ;;
-        esac
-        case "$3" in
-            -) : ;;
-            empty) printf 'DEVICE=/dev/x\n' > "$W/sb/meta/RESCUE_READY" ;;
-            *) printf 'PARTUUID=%s\n' "$3" > "$W/sb/meta/RESCUE_READY" ;;
-        esac
-        ( set -euo pipefail; INSTALLER_META="$W/sb/meta"; . "$W/pre-sb.sh" > "$W/pre.out" 2>&1; printf 'P=%s' "$RESCUEPART_PARTUUID" )
-        printf ' rc=%s' "$?"
-    }
-    full=desktop,browsers,wallpaper-rotator,mgmt-container,rescue-partition
-    [ "$(pre meta "$full" abcd-1)" = "P=abcd-1 rc=0" ] && ok "rescue selected + marker: PARTUUID taken" || nok "rescue selected + marker: $(pre meta "$full" abcd-1)"
-    [ "$(pre meta "$full" -)" = " rc=1" ] && grep  'Refusing to modify the ESP' "$W/pre.out" >/dev/null && ok "rescue selected, no marker: refuses (rc 1)" || nok "rescue selected, no marker: $(pre meta "$full" -)"
-    [ "$(pre meta "$full" empty)" = " rc=1" ] && ok "rescue selected, marker without PARTUUID: refuses" || nok "marker without PARTUUID: $(pre meta "$full" empty)"
-    [ "$(pre meta desktop,browsers,wallpaper-rotator -)" = "P= rc=0" ] && ok "rescue off + mgmt off (the failing install): no partition required" || nok "rescue off: $(pre meta desktop,browsers,wallpaper-rotator -)"
-    [ "$(pre meta desktop,browsers,wallpaper-rotator,mgmt-container -)" = "P= rc=0" ] && ok "rescue off + mgmt on: no partition required" || nok "rescue off + mgmt on"
-    [ "$(pre meta none -)" = "P= rc=0" ] && ok "every option off (none): no partition required" || nok "none: $(pre meta none -)"
-    [ "$(pre meta mgmt-container,rescue-partition abcd-2)" = "P=abcd-2 rc=0" ] && ok "desktop off + rescue on: PARTUUID taken" || nok "desktop off + rescue on"
-    [ "$(pre - '' -)" = " rc=1" ] && ok "no record at all: partition still required (old contract)" || nok "no record: $(pre - '' -)"
-    [ "$(pre etc none -)" = "P= rc=0" ] && ok "record only in /etc/cix-installer is honoured" || nok "/etc record"
-    [ "$(pre var none -)" = "P= rc=0" ] && ok "record only in /var/lib/cix-components is honoured" || nok "/var/lib record"
-    [ "$(pre meta none abcd-3)" = "P=abcd-3 rc=0" ] && ok "a ready marker is used even when not recorded as selected" || nok "marker without selection"
-    # A package hook calling the refresh mid-install, before 72 ran (all options on: the O6N/.66 log ERROR line).
-    inst() { pre meta "$full" - >/dev/null; mkdir -p "$W/sb/meta"; echo "$1" > "$W/sb/meta/INSTALL_IN_PROGRESS"
-        ( set -euo pipefail; INSTALLER_META="$W/sb/meta"; . "$W/pre-sb.sh" > "$W/pre.out" 2>&1 ); printf 'rc=%s' "$?"; }
-    [ "$(inst boot-A)" = rc=0 ] && grep  'ESP left to 70-bootloader' "$W/pre.out" >/dev/null && ! grep  ERROR "$W/pre.out" >/dev/null \
-        && ok "mid-install, rescue selected, marker not written yet: no ERROR, ESP left to 70-bootloader" || nok "mid-install deferral: $(inst boot-A) $(cat "$W/pre.out")"
-    [ "$(inst boot-B)" = rc=1 ] && ok "a left-over install marker from another boot does not defer (installed system)" || nok "stale install marker deferred"
-    # The record locations and their order are run-all.sh's (COMP_FILE chain).
-    ra=$(grep -E '^(COMP_FILE=|\[ -r "\$COMP_FILE" \] \|\| COMP_FILE=)' "$RUNALL" | sed 's/.*COMP_FILE=//' | tr '\n' ' ')
-    pf=$(grep -m1 '^for _rcf in ' "$W/pre-amd64.sh" | sed 's/^for _rcf in //; s/; do$//; s#"\$INSTALLER_META/COMPONENTS"#/usr/local/lib/cix-installer/COMPONENTS#')
-    [ "$(echo $ra)" = "$(echo $pf)" ] && ok "record lookup order matches run-all.sh ($pf)" || nok "lookup order differs: run-all [$ra] preflight [$pf]"
-    for s in "$AMD" "$ARM"; do
-        n=$(basename "$s"); pl=$(line_of "$s" 'NCZ-RESCUE-PREFLIGHT-BEGIN')
-        first=$(grep -nE '^[^#]*(rm -[rf]+ +/boot/efi|install -m 0644 "\$REFIND_SRC"|^ncz_promote_outgoing_rescue /boot/efi)' "$s" | head -1 | cut -d: -f1)
-        [ -n "$pl" ] && [ -n "$first" ] && [ "$pl" -lt "$first" ] && ok "$n: preflight (line $pl) runs before the first ESP write (line $first)" \
-            || nok "$n: preflight line ${pl:-?} is not before the first ESP write ${first:-?}"
-        # The decision runs under errexit, before the relaxed write section.
-        rl=$(grep -n '^set +e +u +o pipefail' "$s" | head -1 | cut -d: -f1)
-        [ -n "$rl" ] && [ "$pl" -lt "$rl" ] && ok "$n: preflight runs under set -euo pipefail" || nok "$n: preflight after set +e"
-    done
-else
-    nok "NCZ-RESCUE-PREFLIGHT markers missing in a refresh script"
-fi
-
-echo "=== 2. no rescue-partition entry without a rescue partition ==="
-between "$AMD" 'NCZ-DEFAULT-OPTIONS-BEGIN' 'NCZ-DEFAULT-OPTIONS-END' > "$W/amd-region.sh"
-if [ -s "$W/amd-region.sh" ]; then
-    amd_opts() { ( STABLE_AVAILABLE=1 ROOT_OPTS="root=PARTUUID=r rw" SPLASH=quiet RESCUEPART_PARTUUID="$1"
-        STABLE_CMDLINE_BASE="console=tty0"; ncz_is_t2_hardware() { return 1; }
-        . "$W/amd-region.sh" >/dev/null 2>&1; printf '%s' "$RESCUEPART_OPTIONS" ); }
-    [ -z "$(amd_opts '')" ] && ok "amd64: no PARTUUID -> no rescue-partition options" || nok "amd64: options built without a partition: $(amd_opts '')"
-    case "$(amd_opts p-1)" in "root=PARTUUID=p-1 "*) ok "amd64: PARTUUID -> rescue-partition entry boots it" ;; *) nok "amd64: $(amd_opts p-1)" ;; esac
-else
-    nok "amd64: NCZ-DEFAULT-OPTIONS markers missing"
-fi
-for s in "$AMD" "$ARM"; do
-    n=$(basename "$s")
-    awk '/^    if \[ -n "\$RESCUEPART_OPTIONS" \]; then$/ {g=1} g && /Rescue Partition/ {print "gated"; exit}' "$s" | grep >/dev/null gated \
-        && ok "$n: the Rescue Partition menuentry is written only when its options exist" || nok "$n: Rescue Partition entry not gated on RESCUEPART_OPTIONS"
-done
-awk '/^RESCUEPART_OPTIONS=""$/ {f=1} f {print} /^# Same-kernel rescue entry/ {exit}' "$ARM" > "$W/arm-region.sh"
-if grep  'NEXT_CONSOLE_EXISTING_BL' "$W/arm-region.sh" >/dev/null; then
-    arm_opts() { ( NEXT_AVAILABLE=1 RESCUEPART_PARTUUID="$1" NEXT_CONSOLE_EXISTING_BL=typec_x
-        NEXT_CONSOLE_CMDLINE_NOBL="root=PARTUUID=r console=tty0 sky1.gpu=vendor" RESCUE_ACCEL_BLACKLIST=panthor
-        . "$W/arm-region.sh" >/dev/null 2>&1; printf '%s|%s' "$RESCUE_ACCEL_BLACKLIST" "$RESCUEPART_OPTIONS" ); }
-    [ "$(arm_opts '')" = "typec_x,panthor|" ] && ok "arm64: no PARTUUID -> no entry, typec blacklist still merged for the same-kernel rescue" || nok "arm64 no partition: $(arm_opts '')"
-    case "$(arm_opts p-2)" in "typec_x,panthor|root=PARTUUID=p-2 "*"module_blacklist=typec_x,panthor "*) ok "arm64: PARTUUID -> entry with the merged blacklist" ;; *) nok "arm64 partition: $(arm_opts p-2)" ;; esac
-else
-    nok "arm64: option-assembly region not found"
-fi
 
 echo "=== 3. late.sh bootability is per architecture ==="
 between "$LATE" 'NCZ-BOOTABLE-BEGIN' 'NCZ-BOOTABLE-END' > "$W/boot.sh"
@@ -178,9 +47,8 @@ echo "=== 4. run-all.sh option skips ==="
 mg=$(sed -n "s/^_SKIP_MGMT_RE='\(.*\)'$/\1/p" "$RUNALL")
 rs=$(sed -n "s/^_SKIP_RESCUE_RE='\(.*\)'$/\1/p" "$RUNALL")
 [ -n "$mg" ] && [ -n "$rs" ] && ok "skip patterns read from run-all.sh" || nok "could not read _SKIP_MGMT_RE/_SKIP_RESCUE_RE from run-all.sh"
-for h in 37-failsafe-access.sh 38-recovery-container.sh; do
-    printf '%s\n' "$h" | grep >/dev/null -E "$mg" && ok "mgmt-container off skips $h" || nok "mgmt-container off does not skip $h"
-done
+printf '%s\n' 37-failsafe-access.sh | grep >/dev/null -E "$mg" \
+    && ok "mgmt-container off skips 37-failsafe-access.sh" || nok "missing failsafe access skip"
 printf '%s\n' 72-rescue-partition.sh | grep >/dev/null -E "$rs" && ok "rescue-partition off skips 72-rescue-partition.sh" || nok "rescue skip"
 printf '%s\n' 36-telemetry.sh 70-bootloader.sh | grep >/dev/null -E "$mg|$rs" && nok "an option skip drops 36-telemetry or 70-bootloader" || ok "telnet :23 (36) and the bootloader (70) are never option-skipped"
 
@@ -277,71 +145,30 @@ fi
 
 echo "=== 6. first-boot report records the boot target ==="
 for k in default-target greetd getty-tty1; do
-    grep -q "echo \"# $k=" "$ROOT/post-install/97-firstboot-report.sh" && ok "97-firstboot-report records $k" || nok "97-firstboot-report lacks $k"
+    grep -q "echo \"# $k=" "$ROOT/packaging/ncz-boot-fixes/root/usr/lib/ncz/ncz-firstboot-report" && ok "packaged firstboot report records $k" || nok "packaged firstboot report lacks $k"
 done
 grep -q 'FB_TARGET" = graphical.target' "$GATE" && grep -q 'FB_TARGET" = multi-user.target' "$GATE" \
     && ok "the gate checks the boot target against the desktop option" || nok "gate boot-target check missing"
 
-echo "=== 7. root PARTUUID, empty root= and old signatures ==="
-between "$AMD" 'NCZ-ROOT-PARTUUID-BEGIN' 'NCZ-ROOT-PARTUUID-END' > "$W/rp-amd64.sh"
-between "$ARM" 'NCZ-ROOT-PARTUUID-BEGIN' 'NCZ-ROOT-PARTUUID-END' > "$W/rp-arm64.sh"
-if [ -s "$W/rp-amd64.sh" ] && [ -s "$W/rp-arm64.sh" ]; then
-    cmp -s "$W/rp-amd64.sh" "$W/rp-arm64.sh" && ok "amd64 and arm64 carry the same root PARTUUID block" || nok "root PARTUUID blocks differ"
-    sed "s#/sys/class/block#$W/rp/sys#g; s#\"/dev/\$_disk\"#\"$W/rp/dev/\$_disk\"#g; s#-b \"$W/rp/dev#-e \"$W/rp/dev#" "$W/rp-amd64.sh" > "$W/rp-sb.sh"
-    mkdir -p "$W/rp/bin"
-    # stubs: BLKID_PARTUUID (blkid -s PARTUUID), BLKID_PROBE (blkid -p -o udev), SFDISK_UUID, SGDISK_UUID
-    cat > "$W/rp/bin/findmnt" <<'STUB'
-#!/bin/sh
-echo /dev/sda3
-STUB
-    cat > "$W/rp/bin/blkid" <<'STUB'
-#!/bin/sh
-case "$*" in *"-p -o udev"*) printf '%s\n' "$BLKID_PROBE"; [ -n "$BLKID_AMBI" ] && echo "blkid: /dev/sda3: ambivalent result (probably more filesystems on the device, use wipefs(8) to see more details)" >&2; exit "${BLKID_PROBE_RC:-0}" ;; esac
-printf '%s' "$BLKID_PARTUUID"
-STUB
-    cat > "$W/rp/bin/sfdisk" <<'STUB'
-#!/bin/sh
-printf '%s\n' "$SFDISK_UUID"
-STUB
-    cat > "$W/rp/bin/sgdisk" <<'STUB'
-#!/bin/sh
-[ -n "$SGDISK_UUID" ] && echo "Partition unique GUID: $SGDISK_UUID"
-STUB
-    chmod +x "$W/rp/bin/"*
-    mkdir -p "$W/rp/sys/sda/sda3" "$W/rp/dev"; echo 3 > "$W/rp/sys/sda/sda3/partition"; : > "$W/rp/dev/sda"
-    ln -sfn "$W/rp/sys/sda/sda3" "$W/rp/sys/sda3"
-    rp() {   # rp BLKID_PARTUUID BLKID_AMBI SFDISK_UUID SGDISK_UUID -> "U=<uuid> rc=<rc>"
-        ( export PATH="$W/rp/bin:$PATH" BLKID_PARTUUID="$1" BLKID_AMBI="$2" SFDISK_UUID="$3" SGDISK_UUID="$4" BLKID_PROBE="${5:-}" BLKID_PROBE_RC="${6:-0}"
-          . "$W/rp-sb.sh" > "$W/rp.out" 2>&1; printf 'U=%s' "$ROOT_PARTUUID" ); printf ' rc=%s' "$?"; }
-    [ "$(rp 11111111-2222-3333-4444-555555555555 '' '' '')" = "U=11111111-2222-3333-4444-555555555555 rc=0" ] && ok "blkid answer used" || nok "blkid answer: $(rp 11111111-2222-3333-4444-555555555555 '' '' '')"
-    [ "$(rp '' 1 EAEE905D-57A4-43D0-B926-3607DF73001D '')" = " rc=1" ] && grep  'ambivalent' "$W/rp.out" >/dev/null && grep  'eaee905d-57a4-43d0-b926-3607df73001d' "$W/rp.out" >/dev/null \
-        && ok "ambivalent probe (old ext4 under btrfs): refuses before the ESP and names the GPT GUID" || nok "ambivalent: $(rp '' 1 EAEE905D-57A4-43D0-B926-3607DF73001D '') $(cat "$W/rp.out")"
-    for _probe_rc in 2 8; do
-        [ "$(rp '' '' EAEE905D-57A4-43D0-B926-3607DF73001D '' '' "$_probe_rc")" = " rc=1" ] \
-            && grep  "blkid rc=$_probe_rc" "$W/rp.out" >/dev/null && ok "probe rc=$_probe_rc without text: refuses GPT fallback" \
-            || nok "probe rc=$_probe_rc accepted GPT fallback"
-    done
-    [ "$(rp '' '' EAEE905D-57A4-43D0-B926-3607DF73001D '' ID_FS_AMBIVALENT=ext4:btrfs 0)" = " rc=1" ] \
-        && grep  ambivalent "$W/rp.out" >/dev/null && ok "uppercase udev ambiguity marker: refuses even with rc=0" \
-        || nok "uppercase ambiguity marker accepted GPT fallback"
-    [ "$(rp '' '' EAEE905D-57A4-43D0-B926-3607DF73001D '')" = "U=eaee905d-57a4-43d0-b926-3607df73001d rc=0" ] && ok "blkid empty, probe clean: GPT GUID from sfdisk, lower case" || nok "sfdisk fallback: $(rp '' '' EAEE905D-57A4-43D0-B926-3607DF73001D '')"
-    [ "$(rp '' '' '' ae16dfe4-3ce5-4da2-b670-96642566dde2)" = "U=ae16dfe4-3ce5-4da2-b670-96642566dde2 rc=0" ] && ok "sfdisk empty: GPT GUID from sgdisk" || nok "sgdisk fallback"
-    [ "$(rp '' '' '' '')" = " rc=1" ] && grep  'empty root=PARTUUID=' "$W/rp.out" >/dev/null && ok "no PARTUUID anywhere: refuses, never writes root=PARTUUID=" || nok "empty: $(rp '' '' '' '')"
-    for sc in "$AMD" "$ARM"; do
-        n=$(basename "$sc"); bl=$(line_of "$sc" 'NCZ-ROOT-PARTUUID-BEGIN')
-        first=$(grep -nE '^[^#]*(rm -[rf]+ +/boot/efi|install -m 0644 "\$REFIND_SRC"|^ncz_promote_outgoing_rescue /boot/efi)' "$sc" | head -1 | cut -d: -f1)
-        [ -n "$bl" ] && [ -n "$first" ] && [ "$bl" -lt "$first" ] && ok "$n: root PARTUUID check (line $bl) before the first ESP write (line $first)" || nok "$n: root PARTUUID check after an ESP write"
-        grep  'ROOT_PARTUUID=$(blkid -s PARTUUID -o value "$ROOT_SRC")$' "$sc" >/dev/null && nok "$n: a bare blkid PARTUUID assignment remains" || ok "$n: no bare blkid-only root PARTUUID"
-    done
-else
-    nok "NCZ-ROOT-PARTUUID markers missing in a refresh script"
-fi
+sed "s#/target#$W/t#g" "$W/boot.sh" > "$W/boot-sb.sh"
 if [ -s "$W/boot-sb.sh" ]; then
     rm -rf "$W/t"; mkdir -p "$W/t/boot/efi/EFI/BOOT"; echo x > "$W/t/boot/efi/EFI/BOOT/BOOTX64.EFI"
     printf 'menuentry "a" {\n    options "root=PARTUUID= rootwait rootfstype=btrfs rw"\n}\n' > "$W/t/boot/efi/EFI/BOOT/refind.conf"
     NCZ_DEB_ARCH=amd64 sh -c ". '$W/boot-sb.sh'; ncz_bootable" 2>/dev/null && nok "late.sh: an empty root=PARTUUID= entry counted as bootable" || ok "late.sh: a menu with an empty root=PARTUUID= is not bootable"
     printf 'menuentry "a" {\n    options "root=PARTUUID=eaee905d-57a4-43d0-b926-3607df73001d rootwait"\n}\n' > "$W/t/boot/efi/EFI/BOOT/refind.conf"
     NCZ_DEB_ARCH=amd64 sh -c ". '$W/boot-sb.sh'; ncz_bootable" 2>/dev/null && ok "late.sh: a menu with a real root PARTUUID is bootable" || nok "late.sh rejected a good menu"
+    bootdir="$W/t/boot/efi/EFI/BOOT"
+    printf 'include ncz/a/menu.conf\ninclude ncz/b/menu.conf\n' > "$bootdir/refind.conf"
+    NCZ_DEB_ARCH=amd64 sh -c ". '$W/boot-sb.sh'; ncz_bootable" && nok "late.sh accepted a pointer with no slot" || ok "late.sh rejects a pointer with no slot"
+    mkdir -p "$bootdir/ncz/a" "$bootdir/ncz/b"
+    printf '# vacant\n' > "$bootdir/ncz/b/menu.conf"
+    printf 'menuentry "a" {\n    options "root=PARTUUID=1234 rootwait"\n}\n' > "$bootdir/ncz/a/menu.conf"
+    NCZ_DEB_ARCH=amd64 sh -c ". '$W/boot-sb.sh'; ncz_bootable" && ok "late.sh accepts slot A with a vacant B" || nok "late.sh rejected slot A with a vacant B"
+    printf '# vacant\n' > "$bootdir/ncz/a/menu.conf"
+    printf 'menuentry "b" {\n    options "root=PARTUUID=1234 rootwait"\n}\n' > "$bootdir/ncz/b/menu.conf"
+    NCZ_DEB_ARCH=amd64 sh -c ". '$W/boot-sb.sh'; ncz_bootable" && ok "late.sh accepts a pointer with a valid B menu" || nok "late.sh rejected a valid B menu"
+    printf 'menuentry "b" {\n    options "root=PARTUUID= rootwait"\n}\n' > "$bootdir/ncz/b/menu.conf"
+    NCZ_DEB_ARCH=amd64 sh -c ". '$W/boot-sb.sh'; ncz_bootable" && nok "late.sh accepted an empty root in a slot" || ok "late.sh rejects an empty root in an included menu"
 fi
 CHOOSER="$ROOT/preseed/disk-fs-chooser.sh"
 between "$CHOOSER" 'NCZ-WIPE-SIGNATURES-BEGIN' 'NCZ-WIPE-SIGNATURES-END' > "$W/wipe.sh"
@@ -390,104 +217,19 @@ fi
 grep  'NCZ_GATE_STALE_DISK' "$GATE" >/dev/null && grep -q "is not the root partition's GPT GUID" "$GATE" && grep -q 'has an empty root=' "$GATE" \
     && ok "KVM gate: stale-disk seeding, empty root= and GPT-GUID checks on the installed menu" || nok "KVM gate PARTUUID checks missing"
 
-echo "=== 8. Magnetar server menu vs desktop menus (MEDIUM_VARIANT) ==="
-# The server menu (Console + Rescue Partition only) must come from the marker
-# late.sh writes for a Magnetar medium -- at install AND on a kernel upgrade
-# (the postinst.d hook calls the refresh with no NCZ_VARIANT). A desktop
-# medium's no-desktop install records BUILD_VARIANT=server and COMPONENTS
-# without desktop, and must keep its full menu.
-HOOK="$ROOT/assets/refind/zz1-ncz-refind-refresh-amd64"
-GATE_RE='^menuentry .*(\(Default\)|7\.3 Mali|Panthor|Rescue / No Accelerators)'
-grep -F "$GATE_RE" "$GATE" >/dev/null && ok "KVM gate: the server desktop-entry pattern is the one tested here" || nok "KVM gate pattern differs from the test's"
-for s in "$AMD" "$ARM"; do
-    n=$(basename "$s" .sh)
-    between "$s" 'NCZ-MENU-VARIANT-BEGIN' 'NCZ-MENU-VARIANT-END' \
-        | sed "s#/usr/local/lib/cix-installer#$W/mv/lib#g" > "$W/mv-$n.sh"
-    awk '/^\{$/ {b=NR} /^\} > "\$REFIND_CONF"$/ {e=NR} {l[NR]=$0} END {for (i=b; i<=e; i++) print l[i]}' "$s" > "$W/menu-$n.sh"
-    if [ ! -s "$W/mv-$n.sh" ] || ! grep  'REFIND_CONF' "$W/menu-$n.sh" >/dev/null; then nok "$n: NCZ-MENU-VARIANT block or menu block not found"; continue; fi
-    # menu <marker|-> <BUILD_VARIANT> <components> [NCZ_VARIANT] -> "<variant>|<default>|<entries>|<desktop entries>"
-    menu() {
-        rm -rf "$W/mv"; mkdir -p "$W/mv/lib"
-        [ "$1" = - ] || printf '%s\n' "$1" > "$W/mv/lib/MEDIUM_VARIANT"
-        printf '%s\n' "$2" > "$W/mv/lib/BUILD_VARIANT"; printf '%s\n' "$3" > "$W/mv/lib/COMPONENTS"
-        ( set +u; unset NCZ_VARIANT; [ -n "${4:-}" ] && NCZ_VARIANT=$4
-          STABLE_AVAILABLE=1 NEXT_AVAILABLE=1 PANTHOR_ENTRY=1 KVER_STABLE=7.3.0-t2-ncz KVER_NEXT=7.3.0-sky1-ncz
-          NCZ_RELEASE_SHORT="NCZ-OS 26.10 Cygnus" RESCUEPART_OPTIONS="root=PARTUUID=p" REFIND_CONF="$W/mv/refind.conf"
-          REFIND_TIMEOUT=5 REFIND_BANNER="" REFIND_THEME="" REFIND_ICON="" BUILD_VERSION=t ROOT_FSTYPE=ext4
-          # the default the script computed before this block: console when desktop is off
-          case ",$3," in *,desktop,*) DEFAULT_TOKEN=Default ;; *) DEFAULT_TOKEN=Console ;; esac
-          . "$W/mv-$n.sh" >/dev/null; . "$W/menu-$n.sh"
-          printf '%s|%s|%s|%s' "$NCZ_MENU_VARIANT" "$DEFAULT_TOKEN" "$(grep -c '^menuentry ' "$W/mv/refind.conf")" \
-              "$(grep -cE "$GATE_RE" "$W/mv/refind.conf")" )
-    }
-    case "$n" in *amd64*) full=4 ;; *) full=5 ;; esac
-    r=$(menu - server rescue-partition)
-    case "$r" in "desktop|Console|$full|"[1-9]*) ok "$n: desktop medium, desktop off (BUILD_VARIANT=server): keeps the full $full-entry menu" ;; *) nok "$n: desktop-medium no-desktop install changed menu: $r" ;; esac
-    r=$(menu - desktop desktop,rescue-partition)
-    case "$r" in "desktop|Default|$full|"*) ok "$n: desktop medium, desktop on: full menu, default unchanged" ;; *) nok "$n: desktop install: $r" ;; esac
-    r=$(menu server server rescue-partition)
-    case "$r" in "server|"*"Console"*"|2|0") ok "$n: Magnetar medium: Console + Rescue Partition only, default Console, no desktop entry" ;; *) nok "$n: server menu: $r" ;; esac
-    grep -E '^menuentry ' "$W/mv/refind.conf" | grep  'Console' >/dev/null && grep -E '^menuentry ' "$W/mv/refind.conf" | grep  'Rescue Partition' >/dev/null \
-        && ok "$n: the two server entries are Console and Rescue Partition" || nok "$n: server entries: $(grep '^menuentry ' "$W/mv/refind.conf")"
-    r=$(menu server server rescue-partition desktop)
-    case "$r" in "desktop|"*"|$full|"*) ok "$n: an explicit NCZ_VARIANT=desktop still wins over the marker" ;; *) nok "$n: env override: $r" ;; esac
-    r=$(menu junk server rescue-partition)
-    case "$r" in "desktop|"*) ok "$n: an unknown marker value is not a server medium" ;; *) nok "$n: junk marker: $r" ;; esac
-done
 # late.sh writes the marker only from a Magnetar medium (the fetch manifest).
-awk '/^# MAGNETAR\(server\): record the MEDIUM/ {f=1} f {print} f && /^fi$/ {exit}' "$LATE" \
+# The marker block reads _ncz_online_desktop, which late.sh derives earlier
+# (the medium's MEDIUM_VARIANT + the fetch manifest); under `set -u` an
+# extracted fragment must carry that derivation too, so re-run late.sh's own
+# lines verbatim. Late.sh behaviour is untouched: this only feeds the fixture.
+awk '/^_ncz_medium_variant=""$/ {f=1} /^NCZ_ONLINE=\/target\/ncz-online\/ncz-payload$/ {exit} f' "$LATE" \
     | sed "s#/target/usr/local/lib/cix-installer#$W/lt#g" > "$W/late-mv.sh"
+awk '/^_ncz_srv_medium=0$/ {f=1} /^if \[ -f .*\/BUILD_VERSION \]; then/ {f=0} f' "$LATE" \
+    | sed "s#/target/usr/local/lib/cix-installer#$W/lt#g" >> "$W/late-mv.sh"
 lt() { rm -rf "$W/lt" "$W/src"; mkdir -p "$W/src"; [ "$1" = server ] && : > "$W/src/ncz-fetch-payload.manifest"
-    ( SRC="$W/src"; . "$W/late-mv.sh" >/dev/null ); cat "$W/lt/MEDIUM_VARIANT" 2>/dev/null || echo none; }
+    ( set -u; SRC="$W/src"; . "$W/late-mv.sh" >/dev/null ); cat "$W/lt/MEDIUM_VARIANT" 2>/dev/null || echo none; }
 [ "$(lt server)" = server ] && ok "late.sh: a Magnetar medium records MEDIUM_VARIANT=server" || nok "late.sh server medium: $(lt server)"
 [ "$(lt desktop)" = none ] && ok "late.sh: a desktop medium writes no MEDIUM_VARIANT" || nok "late.sh desktop medium: $(lt desktop)"
-# Kernel upgrade: run the real amd64 postinst.d hook in a sandbox; its refresh
-# (the menu-variant block + the menu writer) must still produce the server menu.
-rm -rf "$W/hk"; mkdir -p "$W/hk/boot" "$W/hk/lib"
-: > "$W/hk/boot/vmlinuz-7.3.0-t2-ncz"; echo x > "$W/hk/boot/initrd.img-7.3.0-t2-ncz"
-cat > "$W/hk/refresh" <<HK
-#!/bin/bash
-[ -z "\${NCZ_VARIANT:-}" ] || { echo "hook passed NCZ_VARIANT=\$NCZ_VARIANT"; exit 3; }
-STABLE_AVAILABLE=1 NCZ_RELEASE_SHORT=N RESCUEPART_OPTIONS=root=PARTUUID=p REFIND_CONF="$W/hk/refind.conf"
-REFIND_TIMEOUT=5 REFIND_BANNER="" REFIND_THEME="" REFIND_ICON="" ROOT_FSTYPE=ext4 DEFAULT_TOKEN=Console
-. "$W/hk/mv.sh"; . "$W/menu-ncz-refind-refresh-amd64.sh"
-HK
-chmod +x "$W/hk/refresh"
-sed "s#/usr/local/lib/cix-installer#$W/hk/lib#g" "$W/mv-ncz-refind-refresh-amd64.sh" | sed "s#$W/mv/lib#$W/hk/lib#g" > "$W/hk/mv.sh"
-sed -e "s#^REFRESH=.*#REFRESH=$W/hk/refresh#" -e "s#/usr/local/lib/cix-installer#$W/hk/lib#g" "$HOOK" > "$W/hk/hook"
-hook() { rm -f "$W/hk/refind.conf" "$W/hk/lib/MEDIUM_VARIANT"; [ "$1" = - ] || echo "$1" > "$W/hk/lib/MEDIUM_VARIANT"
-    env -u NCZ_VARIANT BOOTDIR="$W/hk/boot" bash "$W/hk/hook" > "$W/hk/out" 2>&1; printf 'rc=%s n=%s' "$?" "$(grep -c '^menuentry ' "$W/hk/refind.conf" 2>/dev/null)"; }
-[ "$(hook server)" = "rc=0 n=2" ] && ok "kernel upgrade (amd64 postinst.d hook): a Magnetar install keeps the server menu" || nok "hook server: $(hook server) $(cat "$W/hk/out")"
-[ "$(hook -)" = "rc=0 n=4" ] && ok "kernel upgrade (amd64 postinst.d hook): a desktop-medium install keeps the full menu" || nok "hook desktop: $(hook -) $(cat "$W/hk/out")"
-# arm64's kernel-upgrade wrapper (11-fix-cixmini-boot.sh) must not pin a variant either.
-! grep  'NCZ_VARIANT' "$ROOT/post-install/11-fix-cixmini-boot.sh" "$HOOK" >/dev/null \
-    && ok "neither kernel-upgrade caller sets NCZ_VARIANT (the refresh decides from the marker)" || nok "a kernel-upgrade caller sets NCZ_VARIANT"
-
-echo "=== 9. late.sh refreshes every boot-control script over a baked base ==="
-# A baked base keeps its own assets ("baked wins"), but the rEFInd generators
-# and the amd64 kernel hook must come from the medium, or a fix to them never
-# reaches an install (2026-10-26: the amd64 server menu stayed the desktop one).
-awk '/^        for REFIND_REFRESH in /{f=1} f{print} f && /^        done$/{exit}' "$LATE" > "$W/late-rr.sh"
-if grep  'zz1-ncz-refind-refresh-amd64' "$W/late-rr.sh" >/dev/null; then
-    rr() {  # rr <medium files...> -> rc + which DSTA copies now match the medium
-        rm -rf "$W/rr"; mkdir -p "$W/rr/src/assets/refind" "$W/rr/dst/refind"
-        for f in ncz-refind-refresh.sh ncz-refind-refresh-amd64.sh zz1-ncz-refind-refresh-amd64; do
-            echo baked > "$W/rr/dst/refind/$f"; done
-        for f in "$@"; do echo "medium $f" > "$W/rr/src/assets/refind/$f"; done
-        ( SRC="$W/rr/src"; DSTA="$W/rr/dst"; . "$W/late-rr.sh" ) > "$W/rr/out" 2>&1; rc=$?
-        printf 'rc=%s' "$rc"
-        for f in ncz-refind-refresh.sh ncz-refind-refresh-amd64.sh zz1-ncz-refind-refresh-amd64; do
-            grep  medium "$W/rr/dst/refind/$f" >/dev/null && printf ' %s' "$f"; done
-    }
-    all="ncz-refind-refresh.sh ncz-refind-refresh-amd64.sh zz1-ncz-refind-refresh-amd64"
-    [ "$(rr $all)" = "rc=0 $all" ] && ok "all three generators/hooks replace the baked copies" || nok "refresh all: $(rr $all) $(cat "$W/rr/out")"
-    [ "$(rr ncz-refind-refresh.sh)" = "rc=0 ncz-refind-refresh.sh" ] && ok "a medium without the amd64 scripts still refreshes the arm64 one" || nok "arm64-only medium: $(rr ncz-refind-refresh.sh)"
-    case "$(rr ncz-refind-refresh-amd64.sh zz1-ncz-refind-refresh-amd64)" in "rc=1"*) grep  'install media lacks refind/ncz-refind-refresh.sh' "$W/rr/out" >/dev/null \
-        && ok "a medium without the arm64 generator is still FATAL" || nok "missing arm64 generator: wrong message" ;; *) nok "missing arm64 generator not fatal" ;; esac
-else
-    nok "late.sh boot-control refresh loop not found"
-fi
-
 echo "=== 10. KVM gate reads the default entry from default_selection ==="
 awk '/^ncz_default_entry_root\(\) \{$/{f=1} f{print} f && /^\}$/{exit}' "$GATE" > "$W/defroot.sh"
 if [ -s "$W/defroot.sh" ]; then

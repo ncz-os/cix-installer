@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+root=${DPKG_ROOT:-}
+case "$1" in
+    remove|purge)
+        if [ -d "$root/etc" ]; then
+            find "$root/etc" -type l -exec sh -c '
+                for link do
+                    target=$(readlink "$link")
+                    case "$target" in
+                        /usr/share/ncz-boot-fixes/defaults/*) rm -f -- "$link" ;;
+                    esac
+                done
+            ' sh {} +
+        fi
+        if [ "$1" = purge ]; then
+            rm -f -- "$root/etc/ncz/enable-fixes" "$root/var/lib/ncz/ncz-boot-fixes-drift"
+        fi
+        ;;
+esac

@@ -83,6 +83,19 @@ gate_set_disk() {
         *)       echo "ext4 0" ;;
     esac
 }
+# How each set supplies the operator account (kvm-install-gate-gpt.sh NCZ_GATE_USER_MODE; the installed-target
+# verifier then checks the account, 2026-11-24). Spread over the existing sets so the matrix does not grow:
+#   dikey    d-i passwd/* cmdline keys      chooser  the installer's ncz_username=/ncz_password= overrides
+#   default  no username/password: the default login nczos, locked
+#   reserved ncz_username=ncz (a name the image owns): refused, nczos is installed
+gate_set_user_mode() {
+    case "$1" in
+        norescue) echo chooser ;;
+        minimal)  echo default ;;
+        nodesktop) echo reserved ;;
+        *)        echo dikey ;;
+    esac
+}
 GATE_ALL_SETS="full norescue norescue-mgmt nodesktop minimal stalefs server server-offline-negative server-medium"
 GATE_DEFAULT_SETS="norescue minimal stalefs"
 # NCZ-GATE-SETS-END
@@ -133,7 +146,7 @@ EOF_SRV
     fi
     _t0=$(date +%s)
     _rc=0
-    NCZ_GATE_COMPONENTS="$_c" NCZ_GATE_UI_CHECK="$_ui" NCZ_GATE_FS="$_fs" NCZ_GATE_STALE_DISK="$_stale" \
+    NCZ_GATE_USER_MODE="$(gate_set_user_mode "$_s")" NCZ_GATE_COMPONENTS="$_c" NCZ_GATE_UI_CHECK="$_ui" NCZ_GATE_FS="$_fs" NCZ_GATE_STALE_DISK="$_stale" \
         NCZ_GATE_SERVER="$_srv" NCZ_GATE_SERVER_OFFLINE="$_srv_off" NCZ_GATE_SERVER_MEDIUM="$_srvmd" \
         bash "$SCRIPT_DIR/kvm-install-gate-gpt.sh" "$IMG" "$_w" 2>&1 | tee "$WORKROOT/$_s.log"
     _rc="${PIPESTATUS[0]}"

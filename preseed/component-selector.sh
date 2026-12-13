@@ -103,13 +103,17 @@ if command -v ncz_ui_variant >/dev/null 2>&1; then
 else
     for _ncz_md in "${NCZ_MEDIA_DIR:-}" /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
         [ -n "$_ncz_md" ] || continue
-        [ -f "$_ncz_md/ncz-fetch-payload.manifest" ] && { NCZ_COMP_VARIANT=server; break; }
-        # A self-contained (medium) server medium has no fetch manifest; the
-        # explicit marker names the variant (the bug the operator hit: the
-        # installer offered the desktop component dialog on the server image).
-        if [ -r "$_ncz_md/MEDIUM_VARIANT" ] && [ "$(tr -d ' \t\r\n' < "$_ncz_md/MEDIUM_VARIANT" 2>/dev/null)" = server ]; then
-            NCZ_COMP_VARIANT=server; break
+        # The explicit marker names the variant and wins: a self-contained server medium has no
+        # fetch manifest, and an ONLINE DESKTOP medium has one but says MEDIUM_VARIANT=desktop
+        # (it must still offer the desktop component dialog).
+        if [ -r "$_ncz_md/MEDIUM_VARIANT" ]; then
+            case "$(tr -d ' \t\r\n' < "$_ncz_md/MEDIUM_VARIANT" 2>/dev/null)" in
+                server) NCZ_COMP_VARIANT=server; break ;;
+                desktop) NCZ_COMP_VARIANT=desktop; break ;;
+            esac
         fi
+        # Legacy: an online server medium without a marker is identified by its fetch manifest.
+        [ -f "$_ncz_md/ncz-fetch-payload.manifest" ] && { NCZ_COMP_VARIANT=server; break; }
     done
 fi
 
@@ -128,14 +132,17 @@ log() {
     done
 }
 
+# profile detection for defaults
+_PROFILE_STATE_SH="${NCZ_PROFILE_STATE_SH:-$(dirname "$0")/profile-state.sh}"
+[ -r "$_PROFILE_STATE_SH" ] && . "$_PROFILE_STATE_SH" || true
+_NCZ_PROFILE=$(ncz_get_profile 2>/dev/null || echo desktop)
 # --- curated candidate list -------------------------------------------------
 # Order here is the order shown in the multiselect AND the unique stencil for
 # the comma-separated answer / cmdline override. Add a name here + wire it
 # into the consumers (disk-fs-chooser.sh for rescue-partition, extract-rootfs.
 # sh for desktop, run-all.sh for hooks) and the toggle is real.
 COMPONENTS="\
-desktop:Full Singularity desktop (GUI labwc + greetd + branding)\
-|mgmt-container:ncz-recovery management container (nspawn)\
+mgmt-container:ncz-recovery management container (nspawn)\
 |rescue-partition:4 GiB NCZRESCUE partition (rescue rootfs + kernel)"
 
 # Optional NVIDIA driver + CUDA toolkit component. HIDDEN unless the installer
@@ -203,7 +210,7 @@ fi
 # operator reads next to each checkbox (cdebconf's newt frontend labels a
 # checkbox from Choices:, and shows "<token> <ERR>" when a token has no
 # label, the O6N 2026-09-26 photograph). Same layout as region-chooser.sh.
-# 2026-10-17 a test machine: the two lines were swapped, so Default: matched no
+# 2026-10-17 a T2 test laptop: the two lines were swapped, so Default: matched no
 # value (every box unticked) and a ticked box came back as its description,
 # which parsed as "none".
 _DEFAULT=""
@@ -217,6 +224,19 @@ for line in $COMPONENTS; do
     [ -z "$_CHOICES_C" ] && _CHOICES_C="$desc" || _CHOICES_C="$_CHOICES_C, $desc"
 done
 IFS=$_oldifs
+# mgmt-container defaults ON for Desktop, OFF for Server
+if [ "$_NCZ_PROFILE" = server ]; then
+    # robustly remove mgmt-container from comma-separated list
+    _DEFAULT=$(printf '%s' "$_DEFAULT" | awk -F',' '{
+      out=""; first=1;
+      for(i=1;i<=NF;i++){
+        gsub(/^ *| *$/,"",$i);
+        if($i=="mgmt-container") continue;
+        if(first){out=$i; first=0} else {out=out", "$i}
+      }
+      print out
+    }')
+fi
 
 # Validate the cmdline override tokens (drop unknown ones, with a warning).
 # Operator expectation: an unattended override list is a STRICT SUBSET of
@@ -401,6 +421,23 @@ _normalise() {
 }
 CHOSEN=$( _normalise "$CHOSEN" )
 
+# On converged media the profile owns the desktop compatibility bits used
+# by late.sh and the installed hooks. Preserve every independent option.
+if command -v ncz_ui_converged >/dev/null 2>&1 && ncz_ui_converged; then
+    _options=""
+    _oldifs=$IFS; IFS=','
+    for _tok in $CHOSEN; do
+        case "$_tok" in desktop|browsers|wallpaper-rotator|none) continue ;; esac
+        _options="${_options:+$_options,}$_tok"
+    done
+    IFS=$_oldifs
+    if [ "$_NCZ_PROFILE" = desktop ]; then
+        CHOSEN="desktop${_options:+,$_options}"
+    else
+        CHOSEN="${_options:-none}"
+    fi
+fi
+
 # Normalised operator record (see _normalise): the single source of truth for
 # what gets installed. Boolean presence helpers consumed by the post-install
 # peers.
@@ -487,6 +524,71 @@ if [ "$_wrote" != 1 ]; then
     exit 4
 fi
 [ "${1:-}" = "--prompt" ] && : > "$DONE"
+
+# --- remote access selection ------------------------------------------------
+# A second, independent multiselect (ssh / telnet / failsafe), kept apart from
+# ncz_components so an unattended `ncz_components=` list never changes remote
+# access: the record is only written here, and only on an interactive --prompt
+# run. Default = all three ticked = today's behaviour. Precedence in late.sh:
+# kernel cmdline ncz_ssh= / ncz_telnet= / ncz_failsafe=, then this record, then
+# the d-i preseed value, then on. The rescue partition keeps its own telnet.
+NCZ_RA_REC="$NCZ_COMP_STATE/REMOTE_ACCESS"
+_ra_unattended=0
+for _tok in $CMD; do
+    case "$_tok" in ncz_ssh=*|ncz_telnet=*|ncz_failsafe=*|ncz_components=*) _ra_unattended=1 ;; esac
+done
+if [ "${1:-}" = "--prompt" ] && [ "$_ra_unattended" = 0 ] && [ ! -s "$NCZ_RA_REC" ]; then
+    _ra_def=""
+    for _k in ssh telnet failsafe; do
+        _v=$(debconf-get "ncz_$_k" 2>/dev/null | tr -d ' \t\r')
+        case "$_v" in off) ;; *) _ra_def="${_ra_def:+$_ra_def, }$_k" ;; esac
+    done
+    cat > "$NCZ_TMP/ncz-remote-access.templates" <<TPL
+Template: ncz/remote-access
+Type: multiselect
+Choices-C: ssh, telnet, failsafe
+Choices: SSH on port 22 (encrypted login), Telnet on port 23 (PLAINTEXT - untick on shared networks), Failsafe console on port 2323 (plaintext break-glass)
+Default: ${_ra_def}
+Description: $(ncz_ui_step 5)$(ncz_ui_brand) - remote access
+ Tick the ways this system can be reached over the network. Enter keeps
+ all three on. Telnet and the failsafe console send passwords in plain
+ text: turn them off on shared or untrusted networks. You can change this
+ later with: sudo ncz-remote-access. The rescue partition keeps its own
+ telnet console, as a recovery tool.
+ .
+ $(ncz_ui_id)
+TPL
+    _ra_ok=0
+    if debconf-loadtemplate ncz "$NCZ_TMP/ncz-remote-access.templates" 2>/dev/null; then
+        _try=0
+        while [ "$_try" -lt 3 ] && [ "$_ra_ok" = 0 ]; do
+            _try=$((_try + 1))
+            db_set      ncz/remote-access "$_ra_def" 2>/dev/null || true
+            db_fset     ncz/remote-access seen false 2>/dev/null || true
+            db_settitle ncz/remote-access 2>/dev/null || true
+            if db_input critical ncz/remote-access && db_go && db_get ncz/remote-access; then
+                _ra_raw="$RET"; _ra_ok=1
+            fi
+        done
+    fi
+    if [ "$_ra_ok" = 1 ]; then
+        _ra_t=$(printf '%s' "$_ra_raw" | tr -d ' \t')
+        _ra_out=""
+        for _k in ssh telnet failsafe; do
+            case ",$_ra_t," in *,"$_k",*) _v=on ;; *) _v=off ;; esac
+            _ra_out="${_ra_out}${_k}=${_v}
+"
+        done
+        if _ncz_write "$NCZ_RA_REC" "$(printf '%s' "$_ra_out")"; then
+            _ncz_write "$NCZ_TMP/ncz-remote-access" "$(printf '%s' "$_ra_out")" || true
+            log "remote access answered: $(printf '%s' "$_ra_out" | tr '\n' ' ')"
+        else
+            log "WARNING: could not record the remote access answer; defaults (all on) apply"
+        fi
+    else
+        log "WARNING: remote access dialog was not answered; defaults (all on) apply"
+    fi
+fi
 
 # 2. in-chroot (consumed by post-install/70-bootloader.sh and
 #    post-install/run-all.sh, both run inside the target). Both paths

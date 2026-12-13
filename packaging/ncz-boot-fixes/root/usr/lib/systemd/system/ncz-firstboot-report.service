@@ -1,0 +1,17 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-firstboot-report
+Description=Record failed units after the first boot (NCZ gate evidence)
+ConditionPathExists=!/var/log/ncz-first-boot-report.txt
+
+# Type=simple on purpose: a oneshot in multi-user.target's wants would hold the target (and the
+# display manager behind it) for the 30 s sleep, and After=multi-user.target on a unit wanted by
+# multi-user.target is an ordering cycle that systemd resolves by dropping the job -- the first
+# version of this unit never ran for exactly that reason.
+[Service]
+Type=simple
+ExecStart=/usr/lib/ncz/ncz-firstboot-report
+
+[Install]
+WantedBy=multi-user.target

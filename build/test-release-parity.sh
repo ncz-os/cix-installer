@@ -760,7 +760,7 @@ if command -v zstd >/dev/null; then
   check "flavored assets and links follow canonical order" '[ "$(st "[.gh.releases[0].assets | sort_by(.id)[].name] | join(\" \")")" = "${names[*]}" ] && [ "$(st "[.gl.releases[\"$TAG\"].links[].name | split(\"/\")[-1]] | join(\" \")")" = "${names[*]}" ]'
   alias_paths=$(st "[.gl.releases[\"$TAG\"].links[].direct_asset_path | select(startswith(\"/arm64/ncz-os-\"))] | join(\" \")")
   check "flavored GitLab aliases keep the folders" '[ "$alias_paths" = "/arm64/ncz-os-arm64-desktop.img.zst.part-00 /arm64/ncz-os-arm64-server.img.zst.part-00" ]'
-  check "flavored aliases render as flat GitHub download links" 'st ".gh.releases[0].body" | grep -Fq "releases/download/$TAG/ncz-os-arm64-20261119-abcdef12-server.img.zst.part-00"'
+  check "flavored aliases render as flat GitHub download links" 'st ".gh.releases[0].body" | grep >/dev/null -F "releases/download/$TAG/ncz-os-arm64-20261119-abcdef12-server.img.zst.part-00"'
 
   partial="$T/partial"
   cp -r "$F" "$partial"

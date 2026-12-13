@@ -447,7 +447,7 @@ a = s.index('echo "[24] verifying NCZ-OS apt sources carry ncz-screensavers')
 b = s.index("\nfi\n", s.index("apt-cache not on PATH", a)) + 4
 print(s[a:b])
 PYC
-CD="$T/cdrom"; mk_repo "$CD" nclawzero forky; entry "$CD" ncz-screensavers 0.8.9; gzip -kf "$CD/Packages"
+CD="$T/cdrom"; mk_repo "$CD" NCZ forky; entry "$CD" ncz-screensavers 0.8.9; gzip -kf "$CD/Packages"
 entry "$NCZ" ncz-screensavers 0.8.10; gzip -kf -f "$NCZ/Packages"
 # Discard only this fixture cache: HTTP Last-Modified has second precision.
 find "$T/state/lists" -maxdepth 1 -type f -delete

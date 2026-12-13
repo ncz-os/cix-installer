@@ -32,7 +32,7 @@ q() { "$@" >/dev/null 2>&1; }
 
 echo "== committed pin file =="
 out="$(bash "$PINS_SH" validate 2>&1)" && ok "validate: $out" || nok "validate on the committed pin file: $out"
-for p in . subprojects/libsingularity subprojects/singularity-shell vetro singularity-boot-splash; do
+for p in . subprojects/libsingularity subprojects/singularity-shell vetro singularity-boot-splash iride; do
     s="$(bash "$PINS_SH" sha "$p" 2>/dev/null)"
     grep -qE '^[0-9a-f]{40}$' <<<"$s" && ok "pinned: $p @ ${s:0:12}" || nok "no 40-hex pin for $p"
 done
@@ -43,6 +43,102 @@ grep -q 'singularity-pins.sh checkout-tree singularity-desktop' "$B" && ok "buil
 grep -q 'singularity-pins.sh clone \. singularity-desktop' "$B" && ok "build-singularity: superproject cloned at its pin" || nok "superproject not cloned at its pin"
 grep -q 'singularity-pins.sh clone vetro vetro' "$B" && ok "build-singularity: vetro pinned" || nok "vetro not pinned"
 grep -q 'singularity-pins.sh clone singularity-boot-splash singularity-boot-splash' "$B" && ok "build-singularity: boot splash pinned" || nok "boot splash not pinned"
+if grep -q 'singularity-pins.sh clone iride "$WORK_DIR/iride"' "$B"; then ok "build-singularity: iride pinned into the build workspace"; else nok "iride not pinned"; fi
+# Ours only: the pre-existing container chdirs (the base bootstrap and the
+# harness at the tail) are not under review here, so assert on what the iride
+# step uses instead: a workspace-relative destination and a subshell cd.
+if grep -q 'clone iride "$WORK_DIR/iride"' "$B" \
+    && grep -q '( cd "$WORK_DIR/iride" && zig build' "$B"; then
+    ok "build-singularity: the iride checkout and build stay in the workspace"
+else
+    nok "the iride checkout or build does not use the workspace directory"
+fi
+if grep -q 'zig build -Doptimize=ReleaseSafe -Dcpu=baseline --prefix /usr' "$B"; then ok "build-singularity: iride built with zig at the baseline CPU"; else nok "iride zig build (baseline CPU) missing"; fi
+if grep -q 'xvfb-run -a' "$B"; then ok "build-singularity: compile/install run under xvfb-run (iride needs a display)"; else nok "no xvfb-run for iride rendering"; fi
+if grep -q 'libsingularity:iride=enabled' "$B" && grep -q 'singularity-shell:iride=enabled' "$B" && grep -q 'singularity-themes:iride=enabled' "$B"; then
+    ok "build-singularity: iride meson options enabled for lib/shell/themes"
+else
+    nok "iride meson options missing"
+fi
+# singularity-shell dropped its iride option (pin da25158); meson refuses an
+# unknown subproject option, so the shell flag must be gated on the option.
+if grep -qF 'grep -qw iride subprojects/singularity-shell/meson_options.txt' "$B" \
+   && grep -qF '${SHELL_IRIDE_OPT:+"$SHELL_IRIDE_OPT"}' "$B"; then
+    ok "build-singularity: the shell iride flag is passed only when the pinned shell defines it"
+else
+    nok "the shell iride flag is passed unconditionally (meson: unknown option)"
+fi
+# No single named icon: the staged-vs-sources count below is the fail-closed gate.
+if grep -q 'singularity-account-secure-mail.iride' "$B"; then nok "a hard-coded icon name is asserted (the themes rename icons)"; else ok "build-singularity: no hard-coded staged icon name"; fi
+# The staged-icon count is held against the build tree's iride/ .iride sources
+# (one file per icon; 248 source dirs at singularity-themes 3fa9d2e8), not
+# against a magic 100, and both counts are printed.
+if grep -qF '_iride_themes_root=subprojects/singularity-themes/iride' "$B" \
+   && grep -qF '_iride_src_count="$(_iride_count_or_die "$_iride_themes_root" themes sources)"' "$B" \
+   && grep -qF '_iride_staged_count="$(_iride_count_or_die "$STAGE_PREFIX" stage)"' "$B" \
+   && grep -qF 'iride: iride/ .iride sources: $_iride_src_count ($_iride_themes_root), .iride files staged: $_iride_staged_count ($STAGE_PREFIX)' "$B" \
+   && grep -qF '[ "$_iride_staged_count" -ge "$_iride_src_count" ]' "$B"; then
+    ok "build-singularity: staged .iride count is held against the iride/ sources (both printed)"
+else
+    nok "counted .iride gate (staged vs iride/ sources, both counts printed) missing"
+fi
+if grep -qF 'find "$1" -name "*.iride" -type f -printf' "$B"; then
+    ok "build-singularity: the iride/ source count does not assume a directory depth"
+else
+    nok "the iride/ source count is depth-bound or missing"
+fi
+# Sources are iride/<context>/<name> entries (what tools/iride-icons.py scans),
+# not .iride files: the pinned themes ship none, and a file count read 0.
+if grep -qF '_cis_listing="$(find "$1" -mindepth 2 -maxdepth 2 -printf "x\n" 2>/dev/null)" || return 1' "$B" \
+   && grep -qF '_iride_themes_srcs="$(_iride_count_or_die subprojects/singularity-themes/iride themes sources)"' "$B"; then
+    ok "build-singularity: iride sources are counted as iride/<context>/<name> entries"
+else
+    nok "the iride source count does not match the themes tool layout"
+fi
+# The counter must never turn a failed walk into "0 sources" or leave its
+# result as anything but one plain decimal for the -lt/-ge comparisons.
+if grep -qF '_cif_listing="$(find "$1" -name "*.iride" -type f -printf "x\n" 2>/dev/null)" || return 1' "$B" \
+   && grep -qF '""|*[!0-9]*) echo "ERROR: .iride count for $1 ($2) is not a number' "$B"; then
+    ok "build-singularity: a broken .iride walk fails closed and the count is checked numeric"
+else
+    nok "the .iride counter can read a failed walk as zero or a non-number"
+fi
+# xvfb/xauth are what makes the iride build able to render; name them before
+# the build rather than failing inside zig.
+if grep -qF 'for _tool in xvfb-run Xvfb xauth; do' "$B"; then
+    ok "build-singularity: xvfb-run/Xvfb/xauth are required before building iride"
+else
+    nok "the iride build does not check for its headless X tools"
+fi
+# AVX-512 gate: the opmask brace form must survive the shell, and shared
+# objects (not always executable) must be candidates, not only +x files.
+_sel="$(sed -n '/^# AVX-512 gate/,/^fi$/p' "$B")"
+if grep -qF 'grep -Eo "$_avx512_re" | wc -l' <<<"$_sel" \
+   && grep -qF "_avx512_re=\"%zmm[0-9]+|[{]%k[1-7][}]\"" <<<"$_sel"; then
+    ok "build-singularity: AVX-512 pattern matches zmm and {k\$n} opmask registers"
+else
+    nok "the AVX-512 pattern is missing or mangled"
+fi
+if grep -qF -- '-perm -u+x -o -name "*.so" -o -name "*.so.*"' <<<"$_sel"; then
+    ok "build-singularity: AVX-512 scan covers non-executable shared objects"
+else
+    nok "the AVX-512 scan skips shared objects that are not executable"
+fi
+if grep -qF 'command -v zig >/dev/null' "$B"; then
+    ok "build-singularity: zig is checked before the iride build"
+else
+    nok "the iride build runs without a zig presence check"
+fi
+# Inside the single-quoted BUILD_SCRIPT the quotes are spliced ('"'"'), so the
+# raw text carries the splice; test-build-singularity-script-quoting.sh checks
+# that the container receives the plain option('iride' pattern.
+if grep -qF "grep -qF \"option('\"'\"'iride'\"'\"'\" subprojects/singularity-themes/meson_options.txt" "$B"; then
+    ok "build-singularity: themes iride option is required, not assumed"
+else
+    nok "themes iride option is not required before -Diride=enabled"
+fi
+if grep -q 'libiride.so' "$B"; then ok "build-singularity: libiride staged into the payload lib"; else nok "libiride not staged"; fi
+if grep -q 'zmm' "$B"; then ok "build-singularity: amd64 AVX-512 (zmm) objdump gate"; else nok "AVX-512 zmm gate missing"; fi
 grep -q 'SINGULARITY_SOURCE_DIR:-}" \] && \[ "\$NCZ_SINGULARITY_TRACK_HEAD" = 1 \]' "$B" \
     && ok "build-singularity: branch-head re-pin only under NCZ_SINGULARITY_TRACK_HEAD=1" || nok "branch-head re-pin is still the default"
 grep -q 'singularity-opt.tgz.sources' "$B" && ok "build-singularity: writes the upstream provenance sidecar" || nok "no provenance sidecar"
@@ -70,6 +166,7 @@ mkrepo lib "a {" "  color: red;" "}" "b {" "  color: blue;" "}"
 mkrepo loginui "splash 16%" "bar 220"
 mkrepo vetro "vetro"
 mkrepo shell "shell"
+mkrepo iride "iride"
 LIB1="$(git -C "$U/lib" rev-parse HEAD)"
 LOG1="$(git -C "$U/loginui" rev-parse HEAD)"
 git init -q "$U/boot-splash" && echo bs > "$U/boot-splash/f" && git -C "$U/boot-splash" add -A
@@ -84,6 +181,7 @@ SD1="$(git -C "$U/sd" rev-parse HEAD)"
 SH1="$(git -C "$U/shell" rev-parse HEAD)"
 BS1="$(git -C "$U/boot-splash" rev-parse HEAD)"
 VE1="$(git -C "$U/vetro" rev-parse HEAD)"
+IR1="$(git -C "$U/iride" rev-parse HEAD)"
 # Upstream moves on AFTER the pin: the f3d0f49 shape -- the lines our patch
 # touches are rewritten on the branch head.
 sed -i.bak 's/color: red;/color: var(--accent);/' "$U/lib/file.txt" && rm -f "$U/lib/file.txt.bak"
@@ -108,6 +206,7 @@ writepins() {  # writepins <lib-sha> [extra rows...]
         printf 'subprojects/singularity-loginui\tfile://%s\t-\t%s\n' "$U/loginui" "$LOG1"
         printf 'vetro\tfile://%s\tmain\t%s\n' "$U/vetro" "$VE1"
         printf 'singularity-boot-splash\tfile://%s\tmain\t%s\n' "$U/boot-splash" "$BS1"
+        printf 'iride\tfile://%s\tmain\t%s\n' "$U/iride" "$IR1"
         shift; for r in "$@"; do printf '%s\n' "$r"; done
     } > "$T/pins.tsv"
 }
@@ -180,6 +279,11 @@ out="$(pins provenance "$W/sd" 2>&1)"
 grep -qx "subprojects/lib $LIB1" <<<"$out" && ok "provenance records the pinned commit" || nok "provenance wrong: $out"
 ( cd "$W" && pins clone singularity-boot-splash bs >/dev/null 2>&1 ) && [ -f "$W/bs/subprojects/singularity-loginui/file.txt" ] \
     && ok "boot splash cloned at its pin with its bundled loginui" || nok "boot splash pinned clone failed"
+if ( cd "$W" && pins clone iride ir >/dev/null 2>&1 ) && [ "$(git -C "$W/ir" rev-parse HEAD 2>/dev/null)" = "$IR1" ]; then
+    ok "iride cloned at its pinned commit (standalone repo)"
+else
+    nok "iride pinned clone failed"
+fi
 # Upstream adds a submodule; the pin file is not updated.
 git init -q "$U/newsub" && echo n > "$U/newsub/f" && git -C "$U/newsub" add -A && git -C "$U/newsub" commit -qm init
 q git -C "$U/sd" submodule add -b main "file://$U/newsub" subprojects/singularity-accounts
@@ -219,15 +323,28 @@ out="$(cd "$W" && pins clone singularity-boot-splash v 2>&1)"; rc=$?
     && ok "different repository at the same dest -> still refused" || nok "different repo at an occupied dest not refused (rc=$rc): $out"
 writepins "$LIB1"
 
+# Each validate case starts from a freshly written pins file (writepins
+# truncates, so the fixture is in a known state), and a "row missing" case is
+# set up with a positive assertion on a variant file rather than by stripping
+# the primary one.
 echo "== validate =="
 writepins "$LIB1"
+out="$(pins validate 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ok "the complete fixture set validates (iride row included)" \
+    || nok "the complete fixture set does not validate (rc=$rc): $out"
 mkdir -p "$P/orphan" && echo x > "$P/orphan/0001-x.patch"
 out="$(pins validate 2>&1)"; rc=$?
 [ "$rc" != 0 ] && grep -q "patches exist for 'orphan'" <<<"$out" && ok "patch queue without a pin -> refused" || nok "unpinned patch queue accepted (rc=$rc): $out"
 rm -rf "$P/orphan"
-grep -v '^vetro' "$T/pins.tsv" > "$T/p3" && mv "$T/p3" "$T/pins.tsv"
-out="$(pins validate 2>&1)"; rc=$?
-[ "$rc" != 0 ] && grep -q "no upstream pin for 'vetro'" <<<"$out" && ok "missing vetro pin -> refused" || nok "missing vetro pin accepted (rc=$rc)"
+pins_without() {  # pins_without <name> <variant-file>
+    grep -v "^$1	" "$T/pins.tsv" > "$2"
+    [ "$(wc -l < "$2")" -eq "$(( $(wc -l < "$T/pins.tsv") - 1 ))" ]
+}
+pins_without vetro "$T/p3" && out="$(NCZ_SINGULARITY_PINS="$T/p3" pins validate 2>&1)"; rc=$?
+[ "$rc" != 0 ] && grep -q "no upstream pin for 'vetro'" <<<"$out" && ok "missing vetro pin -> refused" || nok "missing vetro pin accepted (rc=$rc): $out"
+pins_without iride "$T/p3i" && out="$(NCZ_SINGULARITY_PINS="$T/p3i" pins validate 2>&1)"; rc=$?
+[ "$rc" != 0 ] && grep -q "no upstream pin for 'iride'" <<<"$out" \
+    && ok "missing iride pin -> refused" || nok "missing iride pin accepted (rc=$rc): $out"
 printf 'sub projects/y\tfile:///y\tmain\t%s\n' "$LIB1" >> "$T/pins.tsv"
 out="$(pins validate 2>&1)"; rc=$?
 [ "$rc" != 0 ] && grep -q 'empty or contains whitespace' <<<"$out" && ok "path with whitespace -> refused" || nok "whitespace path accepted (rc=$rc)"

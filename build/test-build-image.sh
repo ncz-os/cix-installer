@@ -138,7 +138,7 @@ pp="$(spos provenance-predict)"; si="$(spos stage-inputs)"
 # ...and it must be ABLE to pass there.  The index dir is per-run, so --index-dir
 # alone leaves it empty and every input fails closed with "no valid signed
 # InRelease for snapshot suite forky": the first build in a fresh --run-dir could
-# never get past stage 25 (measured on a build host, cycle 480 -- the store-staged inputs
+# never get past stage 25 (measured on an amd64 build host, cycle 480 -- the store-staged inputs
 # were fine and the gate still refused all three of them).
 pp_body="$(awk '/^stage_provenance_predict\(\)/,/^}/' "$BIN")"
 [ -n "$pp_body" ] && ok "the predict stage body is extractable" || bad "could not extract stage_provenance_predict"
@@ -151,7 +151,7 @@ grep -q 'OFFLINE" = 1 ] || args+=' <<< "$pp_body" \
 # ...and it must authorize the pinned payload deb from the reviewed record.
 # Stage 25 runs before refresh-sources writes the run receipt, but a clone that
 # already ran refresh-sources (a CI re-run: assets/cix-debs is gitignored and
-# survives) holds the pinned payload deb at stage 25.  Measured on a build host,
+# survives) holds the pinned payload deb at stage 25.  Measured on an arm64 build host,
 # 2026-11-07: that re-run failed "not recorded in the image receipt".  The stage
 # must pass the reviewed pin row (manifests/singularity-payload.tsv) and, on a
 # resume, the run receipt -- never a blanket skip of the deb dir.
@@ -256,6 +256,37 @@ if [ "$reuse_checked" = 0 ]; then
 elif [ "$stale" = 0 ] && [ "$lost" = 0 ]; then
     ok "a re-run in the same run dir replaces its stage logs ($reuse_checked logs)"
 fi
+
+# --- 2c-pf. --preflight-only never reaches a build stage (2026-11-25) --------
+echo "== 2c-pf. --preflight-only =="
+TP="$SCRATCH/pf-pass"
+NCZ_TEST_STAGE_CMD='exit 0' bash "$BIN" --arch amd64 --full --no-publish --preflight-only --run-dir "$TP" >/dev/null 2>&1
+rc=$?
+[ "$rc" = 0 ] && ok "--preflight-only with a passing preflight exits 0" || bad "--preflight-only passing preflight rc=$rc"
+if [ ! -s "$TP/stages.tsv" ]; then
+    bad "--preflight-only left no stages.tsv (nothing proven)"
+elif awk -F'\t' '$2!="preflight" && $2!="static-gates" && $3 !~ /^OFF/{f=1} END{exit !f}' "$TP/stages.tsv"; then
+    bad "--preflight-only ran a build stage"
+else
+    ok "--preflight-only ran only preflight and static-gates"
+fi
+awk -F'\t' '$2=="static-gates"{f=1} END{exit !f}' "$TP/stages.tsv" \
+    && ok "--preflight-only ran static-gates" || bad "--preflight-only skipped static-gates"
+TL="$SCRATCH/pf-lint"
+NCZ_TEST_STAGE_CMD='case "{stage}" in pre-image-lint) exit 1;; *) exit 0;; esac' \
+    bash "$BIN" --arch amd64 --full --no-publish --preflight-only --run-dir "$TL" >/dev/null 2>&1
+rc=$?
+[ "$rc" = 3 ] && ok "--preflight-only fails rc=3 on a failing image lint" || bad "--preflight-only image lint failure rc=$rc (want 3)"
+TQ="$SCRATCH/pf-fail"
+NCZ_TEST_STAGE_CMD='case "{stage}" in preflight) exit 3;; *) exit 0;; esac' \
+    bash "$BIN" --arch amd64 --full --no-publish --preflight-only --run-dir "$TQ" >/dev/null 2>&1
+rc=$?
+[ "$rc" != 0 ] && ok "--preflight-only with a failing preflight fails (rc=$rc)" || bad "--preflight-only hid a preflight failure"
+TR="$SCRATCH/pf-resume"
+NCZ_TEST_STAGE_CMD='exit 0' bash "$BIN" --arch amd64 --full --no-publish --run-dir "$TR" >/dev/null 2>&1
+NCZ_TEST_STAGE_CMD='exit 0' bash "$BIN" --arch amd64 --full --no-publish --preflight-only --resume-from layers --run-dir "$TR" >/dev/null 2>&1
+rc=$?
+[ "$rc" = 3 ] && ok "--preflight-only with preflight skipped by --resume-from fails rc=3" || bad "--preflight-only skipped preflight rc=$rc (want 3)"
 
 # --- 2c. fail-fast: a failing provenance stage stops the long stage -------
 # (uses the entrypoint's test-only NCZ_TEST_STAGE_CMD hook so no real stage runs)
@@ -461,7 +492,7 @@ sgok="$T6/pass"; mkdir -p "$sgok"
 printf '#!/bin/bash\nexit 0\n' > "$sgok/test-amd64-cuda-gates.sh"
 printf '#!/bin/bash\nexit 0\n' > "$sgok/test-greeter-console-fallback.sh"
 T6c="$T6/amd64-pass"; sgout="$(NCZ_TEST_SUITES_DIR="$sgok" NCZ_BUILD_LOCK="$T6c/lock" \
-    NCZ_TEST_STAGE_SKIP='layers,image,secret-scan,provenance-gate,kvm-gate,receipt' \
+    NCZ_TEST_STAGE_SKIP='layers,image,secret-scan,provenance-gate,sbom-gate,kvm-gate,receipt,archive' \
     bash "$BIN" --arch amd64 --full --no-publish --resume-from static-gates --run-dir "$T6c" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "both-suites-passing: the build proceeds (rc=0)" || bad "both-suites-passing: a passing run did not proceed: $sgout"
 awk -F'\t' '$2=="static-gates" && $3=="PASS"{f=1} END{exit !f}' "$T6c/stages.tsv" \

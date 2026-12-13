@@ -23,8 +23,6 @@
 set -e
 
 LOG=/target/var/log/cix-installer-late.log
-mkdir -p /target/var/log
-exec >"$LOG" 2>&1
 
 # r130.3 progress UX: preseed/late_command is a single opaque step to d-i, so
 # the main "Finishing the installation" bar parks (testers reported a "stuck at
@@ -37,15 +35,45 @@ exec >"$LOG" 2>&1
 # effort; never fatal.
 TTY=/dev/tty3
 LATE_T0=$(date +%s 2>/dev/null || echo 0)
+TIMING=/target/var/log/cix-install/timing.tsv
+LATE_PHASE=lock
+LATE_PHASE_START=$LATE_T0
+
+late_timing_record() {
+    # $4 is the end time so adjacent phases share an epoch.
+    { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$4" "$(($4 - $2))" "$3" \
+        >> "$TIMING"; } 2>/dev/null || true
+}
+
+late_phase() {
+    # shellcheck disable=SC3043 # BusyBox ash supports local.
+    local now
+    now=$(date +%s 2>/dev/null || echo "$LATE_PHASE_START")
+    late_timing_record "$LATE_PHASE" "$LATE_PHASE_START" "${2:-0}" "$now"
+    LATE_PHASE=$1
+    LATE_PHASE_START=$now
+}
+
+late_timing_finish() {
+    # shellcheck disable=SC3043 # BusyBox ash supports local.
+    local now tab
+    now=$(date +%s 2>/dev/null || echo "$LATE_PHASE_START")
+    late_timing_record "$LATE_PHASE" "$LATE_PHASE_START" "$1" "$now"
+    late_timing_record late-total "$LATE_T0" "$1" "$now"
+    tab=$(printf '\t')
+    {
+        printf '\n[late timing] Top 10 phases and hooks (seconds, rc)\n'
+        sort -t "$tab" -k4,4nr "$TIMING" |
+            awk -F '\t' '$1 != "phase_or_hook" && $1 != "late-total" && $1 != "post-install" && ++n <= 10 { printf "%5ss  %3s  %s\n", $4, $5, $1 }'
+        printf '[late timing] Total: %ss (rc=%s)\n' "$((now - LATE_T0))" "$1"
+    } 2>/dev/null || true
+}
 ttymsg() {
     _el=$(( $(date +%s 2>/dev/null || echo 0) - LATE_T0 ))
     printf '[ncz %s +%ss] %s\n' "$(date -u +%H:%M:%S)" "$_el" "$*" >"$TTY" 2>/dev/null || true
 }
 # (The first Alt+F3 lines are written right after the release identity below:
 # what they say depends on whether this is a Magnetar Server medium.)
-
-echo "=== late.sh ($(date -u)) ==="
-echo
 
 # r116: serialize concurrent late_command invocations. When the operator
 # retries a failed finish-install step, d-i re-runs late_command. A second
@@ -60,11 +88,76 @@ echo
 # leaving the installed system with no Xorg KMS pin → no GUI on first boot).
 # A blocking flock makes a retry WAIT for the in-flight pass to finish, then
 # run cleanly against a quiescent tree.
+lock_status=
 if command -v flock >/dev/null 2>&1; then
     { exec 9>/var/lock/cix-late.lock; } 2>/dev/null || exec 9>/tmp/cix-late.lock
-    echo "--- acquiring late.sh lock (serialize concurrent late_command retries) ---"
-    flock 9 || echo "WARN: flock failed; proceeding without serialization"
+    lock_status=0
+    flock 9 || lock_status=$?
 fi
+
+# --- NCZ-LATE-CLEANUP-BEGIN ---
+INSTALL_IO_CONFIG=/target/etc/dpkg/dpkg.cfg.d/ncz-install-unsafe-io
+CLAUDE_PREFETCH_PID=
+NCZ_CLAUDE_CACHE=
+LATE_CLEANED=0
+late_cleanup() {
+    # shellcheck disable=SC3043 # BusyBox ash supports local.
+    local rc="$1"
+    [ "$LATE_CLEANED" = 0 ] || return 0
+    if [ -n "$CLAUDE_PREFETCH_PID" ]; then
+        if [ ! -s "/target$NCZ_CLAUDE_CACHE/status" ]; then
+            kill "$CLAUDE_PREFETCH_PID" 2>/dev/null || true
+        fi
+        wait "$CLAUDE_PREFETCH_PID" 2>/dev/null || true
+        CLAUDE_PREFETCH_PID=
+    fi
+    rm -f "$INSTALL_IO_CONFIG" || return 1
+    if [ -n "$NCZ_CLAUDE_CACHE" ]; then
+        rm -rf "/target$NCZ_CLAUDE_CACHE" || return 1
+        NCZ_CLAUDE_CACHE=
+    fi
+    LATE_CLEANED=1
+    late_timing_finish "$rc"
+    sync || true
+}
+trap 'late_cleanup "$?" || exit 1' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# --- NCZ-LATE-CLEANUP-END ---
+
+mkdir -p /target/var/log
+exec >"$LOG" 2>&1
+echo "=== late.sh ($(date -u)) ==="
+echo
+case "$lock_status" in
+    '') ;;
+    0) echo "--- acquired late.sh lock ---" ;;
+    *) echo "WARN: flock failed; proceeding without serialization" ;;
+esac
+{ mkdir -p "${TIMING%/*}" &&
+    printf 'phase_or_hook\tstart_epoch\tend_epoch\tseconds\trc\n' > "$TIMING"; } 2>/dev/null || true
+late_phase install-options
+
+helper_dir=${0%/*}
+if [ -r "$helper_dir/install-unsafe-io.sh" ]; then
+    # shellcheck source=preseed/install-unsafe-io.sh
+    . "$helper_dir/install-unsafe-io.sh"
+    ncz_install_unsafe_io /target || echo "WARN: could not set install-only dpkg options"
+fi
+late_phase claude-prefetch-start
+# d-i has configured networking by late_command. The worker waits for a
+# sane clock before making HTTPS requests.
+claude_cache=/target/var/cache/cix-claude.$$
+if [ -r "$helper_dir/claude-prefetch.sh" ] &&
+    [ -r /target/etc/ssl/certs/ca-certificates.crt ] &&
+    { mkdir -p /target/var/cache && mkdir -m 0700 "$claude_cache"; } 2>/dev/null; then
+    NCZ_CLAUDE_CACHE=${claude_cache#/target}
+    export NCZ_CLAUDE_CACHE
+    sh "$helper_dir/claude-prefetch.sh" "$claude_cache" /target </dev/null 3>&- 9>&- &
+    CLAUDE_PREFETCH_PID=$!
+fi
+late_phase setup
 
 # Release identity is independent from BUILD_VERSION (the per-image build serial).
 # build/iso/write-usb-image.py stages release.conf as /ncz-payload/RELEASE; source it before any
@@ -137,17 +230,17 @@ if [ -n "$DEBIAN_HAS_FRONTEND" ] && [ -n "$DEBCONF_REDIR" ] \
     if [ "$NCZ_LATE_VARIANT" = server ]; then
     # Magnetar Server: same template keys, server text (no desktop, a text login).
     cat > /tmp/ncz-progress.templates <<NCZTPL
-Template: nclawzero/install-progress
+Template: ncz/install-progress
 Type: text
 Description: Installing ${NCZ_SERVER_EDITION} - this takes several minutes
  ${NCZ_SERVER_EDITION} is being installed now. Keep the network cable plugged in.
  For more detail, press Alt+F3.${NCZ_DIAG_LOGIN_LINE:+ Remote $NCZ_DIAG_LOGIN_LINE.}
 
-Template: nclawzero/install-step
+Template: ncz/install-step
 Type: text
 Description: \${STEP}
 
-Template: nclawzero/remove-media
+Template: ncz/remove-media
 Type: note
 Description: ${NCZ_SERVER_EDITION} is installed - remove the USB stick now
  The installation finished successfully.
@@ -157,7 +250,7 @@ Description: ${NCZ_SERVER_EDITION} is installed - remove the USB stick now
  .
  If the USB stick is left in, the installer may start again.
 
-Template: nclawzero/remove-media-gpu
+Template: ncz/remove-media-gpu
 Type: note
 Description: ${NCZ_SERVER_EDITION} is installed - remove the USB stick now
  The installation finished successfully.
@@ -171,18 +264,18 @@ Description: ${NCZ_SERVER_EDITION} is installed - remove the USB stick now
 NCZTPL
     else
     cat > /tmp/ncz-progress.templates <<NCZTPL
-Template: nclawzero/install-progress
+Template: ncz/install-progress
 Type: text
 Description: Installing ${NCZ_RELEASE_LABEL} - please be patient (several minutes)
  The full desktop, GPU/NPU drivers, kernels and agents are being installed.
  The status line below the bar names the step running now.
  Press Alt+F3 at any time for live, per-step detail.${NCZ_DIAG_LOGIN_LINE:+ Remote $NCZ_DIAG_LOGIN_LINE.}
 
-Template: nclawzero/install-step
+Template: ncz/install-step
 Type: text
 Description: \${STEP}
 
-Template: nclawzero/remove-media
+Template: ncz/remove-media
 Type: note
 Description: ${NCZ_RELEASE_LABEL} install complete - REMOVE THE USB STICK NOW
  The installation finished successfully.
@@ -194,7 +287,7 @@ Description: ${NCZ_RELEASE_LABEL} install complete - REMOVE THE USB STICK NOW
  desktop. If the USB stick is left inserted, the machine may boot back
  into the installer instead of your new system.
 
-Template: nclawzero/remove-media-gpu
+Template: ncz/remove-media-gpu
 Type: note
 Description: ${NCZ_RELEASE_LABEL} install complete - REMOVE THE USB STICK NOW
  The installation finished successfully.
@@ -210,7 +303,7 @@ Description: ${NCZ_RELEASE_LABEL} install complete - REMOVE THE USB STICK NOW
 NCZTPL
     fi
     if . /usr/share/debconf/confmodule 2>/dev/null; then
-        if debconf-loadtemplate nclawzero /tmp/ncz-progress.templates 2>/dev/null; then
+        if debconf-loadtemplate ncz /tmp/ncz-progress.templates 2>/dev/null; then
             DEBCONF_OK=1
         else
             echo "[late/progress] gate: confmodule sourced OK but debconf-loadtemplate FAILED"
@@ -221,8 +314,10 @@ NCZTPL
 else
     echo "[late/progress] gate: preconditions not met — progress bar will not update (see gate: lines above)"
 fi
-db_try db_subst nclawzero/install-step STEP "Preparing ${NCZ_RELEASE_LABEL} install media and target filesystem..."
-db_try db_progress INFO nclawzero/install-step
+db_try db_subst ncz/install-step STEP "Preparing ${NCZ_RELEASE_LABEL} install media and target filesystem..."
+db_try db_progress INFO ncz/install-step
+
+late_phase source-discovery
 
 echo "--- runtime context ---"
 echo "PWD: $(pwd)"
@@ -269,6 +364,8 @@ md5sum "$SRC/post-install/10-our-kernel.sh" 2>&1 || echo "md5sum unavailable"
 wc -c "$SRC/post-install/10-our-kernel.sh" 2>&1 || true
 echo
 
+late_phase media-payload
+
 echo "--- copying $SRC → /target/usr/local/lib/cix-installer ---"
 mkdir -p /target/usr/local/lib
 # 2026-05-04 review: rm -rf + cp -a so reruns don't nest ncz-payload/
@@ -286,11 +383,8 @@ if [ -f /target/usr/local/lib/cix-installer/BAKED ] || [ -f /target/etc/ncz-bake
     # post-install/ onto the medium (build-iso-di.sh:3124 did; the new
     # write-usb-image.py did not), that copy failed under `set -e` -- AFTER
     # the delete -- so the target was left with no post-install scripts at
-    # all and late.sh died on the spot. The refresh itself is deliberate
-    # (post-install fixes must be able to land without a squashfs rebuild,
-    # same reasoning as the ncz-refind-refresh.sh block below), so keep it --
-    # but only when the medium really has a tree to refresh FROM, and never
-    # destroy a working one to find that out.
+    # all and late.sh died on the spot. Refresh the scripts when the current
+    # medium carries the post-install tree.
     if [ -d "$SRC/post-install" ] && [ -f "$SRC/post-install/run-all.sh" ]; then
         rm -rf /target/usr/local/lib/cix-installer/post-install
         cp -a "$SRC/post-install" /target/usr/local/lib/cix-installer/
@@ -303,6 +397,8 @@ if [ -f /target/usr/local/lib/cix-installer/BAKED ] || [ -f /target/etc/ncz-bake
         echo "[late] FATAL: no post-install/ on the install media AND none baked into the image — nothing would configure this system" >&2
         exit 1
     fi
+    late_phase media-assets
+
     # r160: union-sync assets from the medium. The layered-squashfs base stages
     # only a SUBSET of assets (e.g. assets/refind/ holds just refind_aa64.efi
     # — no ncz.png / ncz-banner.png / icons/), so preserving the baked tree
@@ -359,41 +455,13 @@ if [ -f /target/usr/local/lib/cix-installer/BAKED ] || [ -f /target/etc/ncz-bake
           true )
         echo "[late r160] asset union-sync done (refind: $(ls "$DSTA/refind/" 2>/dev/null | tr '\n' ' '))"
 
-        # The union above deliberately preserves large baked payloads, but
-        # boot-control code must never be "baked wins": fixes to the rEFInd
-        # generator otherwise remain stale across every image that reuses the
-        # base squashfs. Refresh this small executable from the current media
-        # unconditionally and verify the copy before 70-bootloader runs it.
-        # The arm64 generator was the only one refreshed; the amd64 generator
-        # and its kernel postinst.d hook stayed at the base layer's copies, so
-        # an amd64 fix to them (2026-10-26: the Magnetar server menu) never
-        # reached an install until the layers were rebuilt. Refresh every
-        # boot-control script the medium carries; the arm64 generator stays
-        # mandatory (both arches' media carry it).
-        for REFIND_REFRESH in refind/ncz-refind-refresh.sh \
-                              refind/ncz-refind-refresh-amd64.sh \
-                              refind/zz1-ncz-refind-refresh-amd64; do
-            if [ ! -s "$SRC/assets/$REFIND_REFRESH" ]; then
-                [ "$REFIND_REFRESH" = refind/ncz-refind-refresh.sh ] || continue
-                echo "[late] FATAL: install media lacks $REFIND_REFRESH" >&2
-                exit 1
-            fi
-            cp -a "$SRC/assets/$REFIND_REFRESH" "$DSTA/$REFIND_REFRESH" || {
-                echo "[late] FATAL: could not refresh $REFIND_REFRESH from install media" >&2
-                exit 1
-            }
-            chmod 0755 "$DSTA/$REFIND_REFRESH"
-            cmp -s "$SRC/assets/$REFIND_REFRESH" "$DSTA/$REFIND_REFRESH" || {
-                echo "[late] FATAL: refreshed $REFIND_REFRESH does not match install media" >&2
-                exit 1
-            }
-            echo "[late] refreshed boot-control asset: $REFIND_REFRESH"
-        done
     fi
 else
     rm -rf /target/usr/local/lib/cix-installer
     cp -a "$SRC" /target/usr/local/lib/cix-installer
 fi
+
+late_phase online-payload
 
 # ---------------------------------------------------------------------------
 # MAGNETAR (NCZ_VARIANT=server): overlay the ONLINE payload the debootstrap
@@ -408,6 +476,23 @@ fi
 # removed: it can be a gigabyte or more and it has no business living inside
 # the installed root filesystem.
 # ---------------------------------------------------------------------------
+# The medium's own variant marker decides what an ONLINE payload must contain.
+# A Magnetar server medium fetches an asset bundle and the offline apt pool
+# next to the rootfs; a DESKTOP online medium (NCZ_DESKTOP_PAYLOAD=online)
+# fetches only its squashfs layers and keeps assets/, sqtools and the offline
+# apt closure on the medium, so it has no assets/ in the staged payload.
+_ncz_medium_variant=""
+[ -n "$SRC" ] && [ -r "$SRC/MEDIUM_VARIANT" ] && _ncz_medium_variant="$(tr -d ' \t\r\n' < "$SRC/MEDIUM_VARIANT" 2>/dev/null)"
+_ncz_online_desktop=0
+[ "$_ncz_medium_variant" = desktop ] && [ -n "$SRC" ] && [ -f "$SRC/ncz-fetch-payload.manifest" ] && _ncz_online_desktop=1
+if [ "$_ncz_medium_variant" = converged ]; then
+    _ncz_profile="$(cat /target/etc/cix-installer/PROFILE 2>/dev/null)" || exit 1
+    case "$_ncz_profile" in
+        desktop) _ncz_online_desktop=1 ;;
+        server) : ;;
+        *) echo "[late] FATAL: missing or invalid installed profile on converged medium" >&2; exit 1 ;;
+    esac
+fi
 NCZ_ONLINE=/target/ncz-online/ncz-payload
 # A server medium (it carries the pinned fetch manifest) whose stub staged
 # nothing must not go on to configure a system with no assets.
@@ -427,9 +512,14 @@ if [ -d "$NCZ_ONLINE" ]; then
         # Union, media-style: a baked layer that already carries a file wins,
         # the fetched copy only fills gaps. Same rule the r160 union above uses.
         ( cd "$NCZ_ONLINE/assets" && find . -type f ) | while read -r f; do
-            d="$(dirname "$NCZ_DST/assets/$f")"
-            mkdir -p "$d" 2>/dev/null || true
-            [ -e "$NCZ_DST/assets/$f" ] || cp -a "$NCZ_ONLINE/assets/$f" "$d/" 2>/dev/null || true
+            dest="$NCZ_DST/assets/$f"
+            [ -e "$dest" ] && continue
+            mkdir -p "${dest%/*}" 2>/dev/null || true
+            # Keep staging intact until the asset checks below. If linking
+            # crosses a filesystem or subvolume, copy as before.
+            if [ -L "$dest" ] || ! ln "$NCZ_ONLINE/assets/$f" "$dest" 2>/dev/null; then
+                cp -a "$NCZ_ONLINE/assets/$f" "${dest%/*}/" 2>/dev/null || true
+            fi
         done
         # The hooks that read these are fatal-on-missing by design; prove the
         # biggest one is really there rather than finding out at 72-rescue.
@@ -440,6 +530,10 @@ if [ -d "$NCZ_ONLINE" ]; then
             }
         done
         echo "[late] online assets delivered into $NCZ_DST/assets"
+    elif [ "$_ncz_online_desktop" = 1 ]; then
+        # Desktop online medium: assets/ rides on the medium (the r160 union
+        # above already synced it into the target); only the layers were fetched.
+        echo "[late] desktop online medium: assets come from the medium; nothing to overlay from $NCZ_ONLINE"
     else
         # Server mode with no assets/ in the staged payload: skipping the
         # overlay silently (as before 2026-10-26) leaves the kernel, rescue,
@@ -475,6 +569,8 @@ if [ -d "$NCZ_ONLINE" ]; then
         echo "[late] removed the online-fetch staging root"
     fi
 fi
+late_phase target-setup
+
 # The installer-side root of the offline apt repository: the medium, or (a
 # Magnetar server medium, option B) the fetched pool's repo under the staging
 # root. Inside the target it is always /cdrom.
@@ -490,6 +586,39 @@ if [ ! -f /target/usr/local/lib/cix-installer/post-install/run-all.sh ]; then
     exit 1
 fi
 chmod 755 /target/usr/local/lib/cix-installer/post-install/*.sh
+install -D -m 0755 /target/usr/local/lib/cix-installer/post-install/ncz-remote-access /target/usr/sbin/ncz-remote-access
+# Persist installer overrides before any network-access hooks run. Defaults are
+# deliberately on when the kernel command line omits either key.
+mkdir -p /target/etc/ncz
+# Precedence per key (ssh, telnet, failsafe): kernel command line ncz_<key>=on|off,
+# then the installer dialog's record (component-selector.sh), then a d-i preseed
+# value (d-i ncz_<key>), then on. Anything missing or not exactly on/off = on.
+_ncz_telnet=on _ncz_ssh=on _ncz_failsafe=on
+_ncz_cmdline=" $(cat /proc/cmdline 2>/dev/null) "
+for _ncz_key in ssh telnet failsafe; do
+    _ncz_val=""
+    for _ncz_arg in $_ncz_cmdline; do
+        case "$_ncz_arg" in "ncz_${_ncz_key}=on"|"ncz_${_ncz_key}=off") _ncz_val=${_ncz_arg#*=};; esac
+    done
+    if [ -z "$_ncz_val" ]; then
+        for _ncz_rec in /var/lib/ncz-components/REMOTE_ACCESS /tmp/ncz-remote-access; do
+            [ -r "$_ncz_rec" ] || continue
+            _ncz_val=$(sed -n "s/^[[:space:]]*${_ncz_key}[[:space:]]*=//p" "$_ncz_rec" | tail -1 | tr -d ' \t\r')
+            case "$_ncz_val" in on|off) break;; *) _ncz_val="";; esac
+        done
+    fi
+    if [ -z "$_ncz_val" ] && command -v debconf-get >/dev/null 2>&1; then
+        _ncz_val=$(debconf-get "ncz_${_ncz_key}" 2>/dev/null | tr -d ' \t\r' || true)
+        case "$_ncz_val" in on|off) ;; *) _ncz_val="";; esac
+    fi
+    case "${_ncz_val:-on}" in
+        off) eval "_ncz_${_ncz_key}=off";;
+        *)   eval "_ncz_${_ncz_key}=on";;
+    esac
+done
+printf 'telnet=%s\nssh=%s\nfailsafe=%s\n' "$_ncz_telnet" "$_ncz_ssh" "$_ncz_failsafe" > /target/etc/ncz/remote-access.conf
+chmod 0600 /target/etc/ncz/remote-access.conf
+echo "[late] remote access persisted (telnet=$_ncz_telnet ssh=$_ncz_ssh failsafe=$_ncz_failsafe)"
 echo "    copy ok"
 echo
 
@@ -546,7 +675,7 @@ unset _ncz_region_src
 # if the NVIDIA DKMS build ever fails nouveau loads again and must not oops.
 # The cost is that an Optimus dGPU driven by nouveau stays powered.
 # 70-bootloader.sh adds nouveau.runpm=0 to the amd64 kernel command line too
-# (assets/refind/ncz-refind-refresh-amd64.sh), for an initramfs without this
+# in the packaged boot writer for an initramfs without this
 # file.
 _ncz_late_arch=""
 [ -r "$SRC/BUILD_ARCH" ] && _ncz_late_arch=$(tr -d '[:space:]' < "$SRC/BUILD_ARCH")
@@ -644,7 +773,9 @@ if [ -n "$_ncz_comp" ]; then
         *)             _want_desktop=0 ;;
     esac
 fi
-if [ "$_want_desktop" = 0 ]; then
+if [ "${_ncz_medium_variant:-}" = converged ]; then
+    printf '%s\n' "$_ncz_profile" > /target/usr/local/lib/cix-installer/BUILD_VARIANT
+elif [ "$_want_desktop" = 0 ]; then
     echo "server" > /target/usr/local/lib/cix-installer/BUILD_VARIANT
     echo "    desktop component disabled; console/base target selected"
 else
@@ -666,10 +797,7 @@ else
 fi
 # MAGNETAR(server): record the MEDIUM this install came from. BUILD_VARIANT
 # above cannot say it: a desktop medium's install with the desktop component
-# off writes BUILD_VARIANT=server as well. The rEFInd refresh scripts read
-# this marker (at install and on every later kernel upgrade) to write the
-# server menu, Console + Rescue Partition only. A desktop medium writes
-# nothing here, so its installs are unchanged.
+# off writes BUILD_VARIANT=server as well. This marker identifies the medium's edition.
 # A Magnetar server medium identifies itself two ways (2026-11-09): an ONLINE
 # medium (NCZ_SERVER_PAYLOAD=online) carries ncz-fetch-payload.manifest; a
 # SELF-CONTAINED medium (NCZ_SERVER_PAYLOAD=medium) carries no manifest and
@@ -680,7 +808,7 @@ fi
 # kvm-gate, tip 9937de3c). Accept either signal.
 _ncz_srv_medium=0
 if [ -n "$SRC" ]; then
-    [ -f "$SRC/ncz-fetch-payload.manifest" ] && _ncz_srv_medium=1
+    [ -f "$SRC/ncz-fetch-payload.manifest" ] && [ "$_ncz_online_desktop" != 1 ] && _ncz_srv_medium=1
     [ -r "$SRC/MEDIUM_VARIANT" ] && [ "$(tr -d ' \t\r\n' < "$SRC/MEDIUM_VARIANT" 2>/dev/null)" = server ] && _ncz_srv_medium=1
 fi
 if [ "$_ncz_srv_medium" = 1 ]; then
@@ -741,6 +869,8 @@ ln -sf /etc/machine-id /target/var/lib/dbus/machine-id 2>/dev/null || \
 # fail and take down D-Bus, logind, networking, and greetd together.  The
 # target machine-id is generated and linked above before the first boot.
 echo
+
+late_phase offline-repo
 
 # review A2 CRITICAL #2 fix: Mount /cdrom inside /target so post-install
 # hooks can `apt-get install` from our offline mirror via file:///cdrom.
@@ -813,7 +943,7 @@ APT_CLOCK
     mkdir -p /target/etc/apt/preferences.d
     cat > /target/etc/apt/preferences.d/00cixmini-bootstrap-pool.pref <<'CDROM_PREF'
 Package: *
-Pin: release o=nclawzero
+Pin: release o=NCZ
 Pin-Priority: 1001
 CDROM_PREF
     echo "    /target/etc/apt/sources.list.d/cixmini-cdrom.list installed"
@@ -888,7 +1018,9 @@ CDROM_PREF
         # the package entry (tcpd + telnetd are both installed), and belt-and-
         # suspenders add a direct line if none is active, then enable inetd. This
         # mirrors post-install/36-telemetry.sh. Non-fatal.
-        if chroot /target dpkg -s inetutils-telnetd >/dev/null 2>&1; then
+        if [ "$_ncz_telnet" = off ]; then
+            echo "[late r178] telnet left off: ncz_telnet=off (recorded in /etc/ncz/remote-access.conf)"
+        elif chroot /target dpkg -s inetutils-telnetd >/dev/null 2>&1; then
             chroot /target update-inetd --enable telnet 2>/dev/null || true
             # r201: one direct line to the telnetd that EXISTS (forky ships
             # /usr/sbin/telnetd, not in.telnetd); stale or tcpd-wrapped lines
@@ -919,13 +1051,15 @@ fi
 # everything our hooks do after.
 mkdir -p /target/etc/apt/apt.conf.d/
 cat > /target/etc/apt/apt.conf.d/99retries <<'APTRETRIES'
-# nclawzero — apt resilience for transient DNS/network failures.
+# NCZ — apt resilience for transient DNS/network failures.
 # Auto-injected by preseed/late.sh.
 Acquire::Retries "5";
 Acquire::http::Timeout "60";
 Acquire::http::Pipeline-Depth "0";
 APTRETRIES
 echo "--- /target/etc/apt/apt.conf.d/99retries installed ---"
+
+late_phase target-dns
 
 # 2026-05-07 take10: replace /target/etc/resolv.conf with a STATIC file
 # containing multiple nameservers. d-i + systemd chains symlink it to
@@ -941,7 +1075,7 @@ echo "--- /target/etc/apt/apt.conf.d/99retries installed ---"
 echo "--- writing static /target/etc/resolv.conf with fallback nameservers ---"
 rm -f /target/etc/resolv.conf
 cat > /target/etc/resolv.conf <<'RESOLVCONF'
-# nclawzero install-time DNS — replaced by systemd-resolved on boot.
+# NCZ install-time DNS — replaced by systemd-resolved on boot.
 nameserver 8.8.8.8
 nameserver 1.1.1.1
 nameserver 2001:4860:4860::8888
@@ -951,11 +1085,13 @@ RESOLVCONF
 echo "    /target/etc/resolv.conf:"
 cat /target/etc/resolv.conf | sed 's/^/      /'
 
+late_phase hook-plan
+
 echo "--- running post-install in chroot ---"
 ttymsg "running post-install hooks (kernel, desktop, GPU/NPU, bootloader, rescue)…"
 db_try db_capb
-db_try db_subst nclawzero/install-step STEP "Starting NCZ-OS post-install plan..."
-db_try db_progress INFO nclawzero/install-step
+db_try db_subst ncz/install-step STEP "Starting NCZ-OS post-install plan..."
+db_try db_progress INFO ncz/install-step
 
 _ncz_comp=""
 for _ncz_log in /var/log/syslog /var/log/installer/syslog /target/var/log/installer/syslog; do
@@ -1169,7 +1305,7 @@ ncz_bar_begin() {
     set -- $_b_geo
     _b_rc=0
     db_progress START 0 "$1" finish-install/progress/title 2>/dev/null \
-        || db_progress START 0 "$1" nclawzero/install-progress 2>/dev/null \
+        || db_progress START 0 "$1" ncz/install-progress 2>/dev/null \
         || _b_rc=$?
     if [ "$_b_rc" != 0 ]; then
         echo "[late/progress] bar: START rejected (rc=$_b_rc) -- text-only"
@@ -1177,7 +1313,7 @@ ncz_bar_begin() {
     fi
     BAR_SCALE=$1; BAR_BASE=$2; BAR_END=$3
     db_progress SET "$BAR_BASE" 2>/dev/null || true
-    db_progress INFO nclawzero/install-step 2>/dev/null || true
+    db_progress INFO ncz/install-step 2>/dev/null || true
     NCZ_PROGRESS_UNITS=$((BAR_END - BAR_BASE))
     BAR_MODE=rescale
     echo "[late/progress] bar: rescaled finish-install bar to 0..$BAR_SCALE, late.sh owns $BAR_BASE..$BAR_END ($NCZ_PROGRESS_UNITS units)"
@@ -1288,8 +1424,8 @@ hb_tick() {
     # fixes.
     hb_subst_rc=0; hb_info_rc=0
     if [ "${DEBCONF_OK:-0}" = 1 ]; then
-        db_subst nclawzero/install-step STEP "$hb_status" 2>/dev/null || hb_subst_rc=$?
-        db_progress INFO nclawzero/install-step 2>/dev/null || hb_info_rc=$?
+        db_subst ncz/install-step STEP "$hb_status" 2>/dev/null || hb_subst_rc=$?
+        db_progress INFO ncz/install-step 2>/dev/null || hb_info_rc=$?
     fi
     if [ "${hb_diag_n:-0}" -lt 3 ]; then
         hb_diag_n=$(( ${hb_diag_n:-0} + 1 ))
@@ -1384,6 +1520,8 @@ if [ "${NCZ_T2_DKMS_FORCE:-}" != 1 ]; then
     unset _ncz_t2_tok
 fi
 # END t2-dkms-force-env
+late_phase post-install
+
 RUNALL_RC_FILE=/tmp/ncz-runall.rc
 rm -f "$RUNALL_RC_FILE"
 (
@@ -1469,6 +1607,8 @@ fi
 # and a false finish-install failure after an otherwise bootable install).
 RUNALL_RET="$RET"
 
+late_phase finalize "$RUNALL_RET"
+
 # 2026-08-26 round-2 defensive chmod (follow-up to 7de5ce6). The round-1
 # extract-rootfs.sh gate verified live on O6N at the gate-pass window, but
 # the fully-installed system still booted with / at 0700 — confirmed via
@@ -1516,10 +1656,8 @@ late_progress_state FINALIZE hardware npu-install-time "Applying install-time NP
 #
 #   FIX A — prepend the NPU-core SSDT (adds the CIXH4010:0[012] core _HIDs the
 #           MS-R1 BIOS omits; without it: probe -22, "failed to find NPU core
-#           device CRE0/1/2") to the initrd rEFInd actually boots. rEFInd loads
-#           the ESP copy (/boot/efi/initrd.img-$KVER), NOT btrfs /boot, and
-#           70-bootloader has already staged the ESP copies by here (EXIT trap
-#           inside run-all.sh above), so we prepend to the ESP copy directly.
+#           device CRE0/1/2") to the canonical initrd under /boot.
+#           The boot setup package publishes the updated initrd to the ESP.
 #   FIX B — install the zhouyi_v3 armchina_npu.ko into updates/ so it wins over
 #           the zhouyi-v2-only in-tree KMD ("unidentified hardware version
 #           number: 5" -> probe -22). Machine-agnostic; belt-and-suspenders to
@@ -1590,7 +1728,7 @@ ncz_npu_install_time() {
             > /target/etc/modules-load.d/ncz-npu.conf
     fi
 
-    # --- FIX A: SSDT prepend to the ESP initrd (REAL-hardware gated) ---
+    # --- FIX A: SSDT prepend to the canonical initrd (hardware gated) ---
     NPU_CPIO="$SRC/assets/npu/npu-acpi-override.cpio"
     if [ ! -f "$NPU_CPIO" ]; then
         echo "[npu] FIX A: SSDT cpio missing at $NPU_CPIO — cores may not enumerate on MS-R1"
@@ -1633,22 +1771,24 @@ ncz_npu_install_time() {
         echo "[npu] FIX A: SSDT not applied for this board"
         return 0
     fi
+    _refresh_initrd=0
     for _kv in $NPU_KVERS; do
-        _esp="/target/boot/efi/initrd.img-$_kv"
-        [ -f "$_esp" ] || { echo "[npu]   FIX A: no ESP initrd for $_kv (skip)"; continue; }
-        # Idempotent: a non-prepended NCZ initrd is compressed (gzip/zstd magic);
-        # a newc-cpio magic (070701) at the head means the SSDT is already there.
-        if head -c 6 "$_esp" 2>/dev/null | grep -q '070701'; then
-            echo "[npu]   FIX A: $_esp already SSDT-prepended"
+        _initrd="/target/boot/initrd.img-$_kv"
+        [ -f "$_initrd" ] || continue
+        if head -c 6 "$_initrd" 2>/dev/null | grep -q '070701'; then
             continue
         fi
-        if cat "$NPU_CPIO" "$_esp" > "$_esp.npu" 2>/dev/null && mv "$_esp.npu" "$_esp"; then
-            echo "[npu]   FIX A: SSDT prepended to $_esp"
+        if cat "$NPU_CPIO" "$_initrd" > "$_initrd.npu" 2>/dev/null && mv "$_initrd.npu" "$_initrd"; then
+            echo "[npu]   FIX A: SSDT prepended to $_initrd"
+            _refresh_initrd=1
         else
-            rm -f "$_esp.npu" 2>/dev/null
-            echo "[npu]   FIX A: WARN prepend failed for $_esp"
+            rm -f "$_initrd.npu" 2>/dev/null
+            echo "[npu]   FIX A: WARN prepend failed for $_initrd"
         fi
     done
+    if [ "$_refresh_initrd" = 1 ]; then
+        in-target apt-get install -y --reinstall ncz-boot-install || return 1
+    fi
     return 0
 }
 ncz_npu_install_time || echo "[npu] install-time NPU fixes returned nonzero (non-fatal)"
@@ -1689,15 +1829,25 @@ ncz_boot_binary() {
     esac
 }
 ncz_bootable() {
-    # Both refresh scripts write the arch's fallback binary and then
-    # refind.conf before any efibootmgr call, so the pair is the bootability
-    # evidence. 2026-09-15: was arm64-only, which failed every amd64 finish.
-    # 2026-10-14: the arch decides which binary counts (a refind.conf alone,
-    # or the other arch's binary, is not a bootable install) and both must be
-    # non-empty.
-    [ -s /target/boot/efi/EFI/BOOT/refind.conf ] || return 1
-    # An entry with an empty root= boots into an initramfs that waits forever.
-    if grep -E 'root=(PARTUUID=|UUID=)?([" ]|$)' /target/boot/efi/EFI/BOOT/refind.conf >/dev/null 2>&1; then
+    # BusyBox ash supports local variables.
+    # shellcheck disable=SC3043
+    local dir conf menu found
+    dir=/target/boot/efi/EFI/BOOT
+    conf="$dir/refind.conf"
+    [ -s "$conf" ] || return 1
+    if grep -Fxq 'include ncz/a/menu.conf' "$conf" &&
+       grep -Fxq 'include ncz/b/menu.conf' "$conf"; then
+        found=
+        for menu in "$dir/ncz/a/menu.conf" "$dir/ncz/b/menu.conf"; do
+            [ -e "$menu" ] || continue
+            grep -qE '^[[:space:]]*menuentry[[:space:]]' "$menu" || continue
+            if grep -Eq 'root=(PARTUUID=|UUID=)?([" ]|$)' "$menu"; then
+                return 1
+            fi
+            found=yes
+        done
+        [ "$found" = yes ] || return 1
+    elif grep -Eq 'root=(PARTUUID=|UUID=)?([" ]|$)' "$conf"; then
         echo "[late] refind.conf has a boot entry with an empty root= -> not bootable" >&2
         return 1
     fi
@@ -1739,7 +1889,6 @@ ncz_preserve_di_logs() {
     dmesg > "$_dst/dmesg-installer.log" 2>/dev/null || true
     # NOT /var/log/cix-installer-late.log: that is the d-i ramdisk copy which may
     # not exist. The real log is $LOG, already on the target, so nothing to copy.
-    sync 2>/dev/null || true
     echo "[late] preserved d-i logs to /var/log/installer on the target"
 }
 
@@ -1842,7 +1991,7 @@ ncz_force_reboot() {
     # path — an unattended install (qemu KVM-gate harness, automated runs) has
     # no one watching tty1 and must stay exactly as fast as before.
     [ "$2" = "1" ] && ncz_reboot_countdown "${NCZ_REBOOT_COUNTDOWN_SECS:-5}"
-    sync
+    late_cleanup 0 || exit 1
     # best-effort unmount of the target so the reboot is clean; ignore fails
     for _m in /target/cdrom /target/dev/pts /target/dev /target/proc /target/sys; do
         umount "$_m" 2>/dev/null || true
@@ -1912,8 +2061,8 @@ fi
 # on the success path that corrupted finish-install's accounting and bounced
 # d-i back to the preseed/menu instead of the "Installation complete" screen.
 # ncz_bar_finish already left the bar at the end of late.sh's range.
-db_try db_subst nclawzero/install-step STEP "nclawzero post-install complete - finalizing..."
-db_try db_progress INFO nclawzero/install-step
+db_try db_subst ncz/install-step STEP "NCZ post-install complete - finalizing..."
+db_try db_progress INFO ncz/install-step
 ttymsg "post-install hooks finished (rc=$RUNALL_RET); finalizing apt sources + bootloader."
 
 # review A2 fix: don't leave bind-mount around after late_command finishes
@@ -2023,11 +2172,47 @@ grep -rhsE '^[[:space:]]*deb' \
 # would still boot from the USB stick (UEFI BootOrder put it first), and
 # in QEMU the next pass of `-boot d` would re-enter d-i for a second
 # install pass on top of the just-installed system.
-if [ "$FINALIZE_OK" = "1" ]; then
+if [ "$FINALIZE_OK" = "1" ] && command -v eject >/dev/null 2>&1; then
     echo "--- ejecting install media ---"
     eject /cdrom 2>&1 || echo "eject /cdrom failed (non-fatal)"
 fi
 
+
+# NCZ-ENSURE-USER-BEGIN
+# The operator's account is created by d-i's user-setup-apply (adduser) BEFORE late_command. If that step dies the
+# install still "succeeds" and boots to a greeter with no user and no way in (first hardware install, 2026-11-24:
+# the default name "ncz" collided with the image's system group ncz, so adduser refused). The chooser stashed the
+# answer in /tmp/ncz-user (name, password); when no regular account exists in the target, create it here, with
+# primary group "users" so a name that is also a system group still works. The password goes in on stdin, never
+# on a command line, and is never logged.
+ncz_ensure_user() {   # [target] [stash file]
+    _t="${1:-/target}"; _uf="${2:-/tmp/ncz-user}"
+    [ -s "$_uf" ] || return 0
+    _eu=""; _ep=""
+    { read -r _eu; read -r _ep; } < "$_uf"
+    [ -n "$_eu" ] || return 0
+    if awk -F: '$3 >= 1000 && $3 < 65000 && $7 !~ /nologin|false/ { f = 1 } END { exit !f }' "$_t/etc/passwd" 2>/dev/null; then
+        return 0
+    fi
+    echo "[late] ERROR: user-setup left no regular account; creating '$_eu' now"
+    _g=""
+    for _cand in audio cdrom video plugdev netdev sudo dialout; do
+        grep -q "^$_cand:" "$_t/etc/group" 2>/dev/null && _g="${_g:+$_g,}$_cand"
+    done
+    if ! chroot "$_t" useradd -m -s /bin/bash -g users ${_g:+-G "$_g"} -c "$_eu" "$_eu"; then
+        echo "[late] FATAL: could not create the operator's account '$_eu'"
+        return 1
+    fi
+    if [ -n "$_ep" ]; then
+        printf '%s:%s\n' "$_eu" "$_ep" | chroot "$_t" chpasswd || { echo "[late] FATAL: could not set the password for '$_eu'"; return 1; }
+    else
+        echo "[late] WARNING: no password was chosen for '$_eu'; the account is locked"
+    fi
+    echo "[late] account '$_eu' created (password $([ -n "$_ep" ] && echo set || echo UNSET))"
+    return 0
+}
+# NCZ-ENSURE-USER-END
+if [ "$FINALIZE_OK" = "1" ]; then ncz_ensure_user /target /tmp/ncz-user || true; fi
 
 # r56: hydrate /etc/skel content into existing user homes that d-i created before late_command fired.
 # Without this, post-install hooks that populate /etc/skel/Desktop and /etc/skel/.config don't
@@ -2116,9 +2301,9 @@ if [ "$FINALIZE_OK" = "1" ]; then
         # prompt, and the TTY banner above is only visible on Alt+F3. This pops a
         # note on the same frontend d-i uses and WAITS for Continue.
         if [ "$DEBCONF_OK" = 1 ]; then
-            _ncz_rm_tpl=nclawzero/remove-media
+            _ncz_rm_tpl=ncz/remove-media
             if [ -n "$NCZ_GPU_NOTE" ]; then
-                _ncz_rm_tpl=nclawzero/remove-media-gpu
+                _ncz_rm_tpl=ncz/remove-media-gpu
                 db_try db_subst "$_ncz_rm_tpl" GPUNOTE "$NCZ_GPU_NOTE"
             fi
             db_try db_fset "$_ncz_rm_tpl" seen false

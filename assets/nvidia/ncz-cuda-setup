@@ -417,11 +417,36 @@ stage_from_deb() {
 # install attempt (newer than $DRV_MARK) that holds a compiler error ->
 # "<kernel>|<module>|<version>|<first error line>"; rc 1 when there is none.
 DRV_MARK=$STATE/.cuda-setup.driver-attempt
+# drv_mark: start a driver install attempt. The mark lists every make.log that exists NOW (content checksum, inode,
+# size, mtime to the nanosecond, path); dkms_first_error then considers only logs that are new or changed since. The
+# checksum catches a same-path rewrite that keeps inode, size and clock tick. It used to compare
+# mtimes (make.log -nt mark), but file timestamps come from the kernel's coarse clock: a build that writes its
+# make.log within the same tick as the mark (a fast host, a quick failure) was missed or attributed to the previous
+# version's log (2026-11-25: test-amd64-cuda-gates allfail failed 2 of 3 runs on an amd64 test host, records dropped).
+# make_log_sig PATH: one line that changes when the log's content or identity changes
+make_log_sig() {
+    local meta sum
+    meta=$(find "$1" -maxdepth 0 -printf '%i %s %T@' 2>/dev/null) || return 1
+    sum=$(cksum < "$1" 2>/dev/null) || return 1
+    printf '%s %s %s\n' "${sum%% *}" "$meta" "$1"
+}
+drv_mark() {
+    local f
+    : > "$DRV_MARK" 2>/dev/null || return 0
+    for f in "$DKMS_TREE"/nvidia*/*/build/make.log; do
+        [ -r "$f" ] && make_log_sig "$f" >> "$DRV_MARK"
+    done
+    return 0
+}
 dkms_first_error() {
-    local log_f newest="" k e m v
+    local log_f newest="" k e m v sig
     for log_f in "$DKMS_TREE"/nvidia*/*/build/make.log; do
         [ -r "$log_f" ] || continue
-        [ "$log_f" -nt "$DRV_MARK" ] || continue
+        # new or changed since drv_mark (a missing mark: every log counts, as -nt did)
+        if [ -e "$DRV_MARK" ]; then
+            sig=$(make_log_sig "$log_f")
+            [ -n "$sig" ] && grep -qxF -- "$sig" "$DRV_MARK" && continue
+        fi
         if [ -z "$newest" ] || [ "$log_f" -nt "$newest" ]; then newest=$log_f; fi
     done
     [ -n "$newest" ] || return 1
@@ -666,7 +691,7 @@ resolve_toolkit() {
 # (and only its own driver metapackages) when every candidate failed to build --
 # but NEVER when the driver has a built and installed module for any installed
 # kernel: deleting that module is what took the working 7.3.4 driver off a machine
-# whose new kernel simply could not build (a test machine, 2026-11-16). A half-configured
+# whose new kernel simply could not build (the ASUS test laptop, 2026-11-16). A half-configured
 # package is then re-armed on the next run instead.
 remove_unbuildable() {
     local kp st sim extra
@@ -782,7 +807,7 @@ try_driver() {
         for src in "$SRC_ROOT"/*-"$u"; do [ -r "$src/dkms.conf" ] && stage_for_src "$src"; done
     fi
     logoff=$(wc -c < "$LOG" 2>/dev/null || echo 0)
-    touch "$DRV_MARK" 2>/dev/null
+    drv_mark
     # shellcheck disable=SC2086
     if apt_run install -y --allow-downgrades --no-install-recommends $noremove $kp $DRV >>"$LOG" 2>&1; then
         tk=$(target_kernel)
@@ -790,7 +815,7 @@ try_driver() {
         # already installed at this version (apt had nothing to do) but never built for this
         # kernel, e.g. after a kernel update: build it now, the same way the kernel hook would
         log "driver $v: installed, but no nvidia module for kernel $tk; running dkms autoinstall"
-        touch "$DRV_MARK" 2>/dev/null
+        drv_mark
         dkms autoinstall -k "$tk" >>"$LOG" 2>&1
         module_ok "$tk" && return 0
         if record_dkms_failure "$kp"; then
@@ -847,7 +872,7 @@ do_run() {
             # running kernel yet: the unit is repaired after the reboot), or another kernel is
             # running and has its module. In both cases a build failure is that kernel's
             # problem alone: record it per kernel and stop -- no ladder, no userspace
-            # downgrade, no removal of a driver that still builds (a test machine 2026-11-16).
+            # downgrade, no removal of a driver that still builds (the ASUS test laptop 2026-11-16).
             local fe; fe=$(dkms_first_error) || fe=
             if [ -n "$fe" ] && [ "${fe%%|*}" = "$rk" ]; then
                 record_dkms_failure "$(conf KMOD_PKG)" >/dev/null 2>&1 || true

@@ -412,17 +412,17 @@ _acquire=$(grep -n 'ncz_t2_apt_acquire apple-firmware-script' "$HOOK" | head -1 
 # apt update is best-effort inside the function: pipe through `tail` so a
 # network-only failure does NOT propagate a non-zero exit before the staging
 # path runs. No `Acquire::Check-Date=false` -- that would be an unrelated
-# metadata date-check override.
+# metadata date-check skip.
 grep -q 'apt-get update 2>&1 | tail -5' "$HOOK" \
     && ok "apt-get update inside the function is best-effort (no -e fatal)" \
     || bad "apt-get update may be fatal in the function"
-# The date-check override string must only appear in a NEGATIVE comment (explaining
+# The date-skip string must only appear in a NEGATIVE comment (explaining
 # why it is NOT set), never in an executable line. Strip comment-only lines
 # before grepping so the explanatory comment does not trip the ban.
 if grep -vE '^[[:space:]]*#' "$HOOK" | grep -q 'Acquire::Check-Date=false'; then
-    bad "hook sets Acquire::Check-Date=false in executable code (unsolicited metadata date-check override)"
+    bad "hook sets Acquire::Check-Date=false in executable code (unsolicited metadata date-check skip)"
 else
-    ok "no Acquire::Check-Date date-check override in executable code"
+    ok "no Acquire::Check-Date date-check skip in executable code"
 fi
 # Hook does not exit before staged firmware is attempted on a key/repo miss.
 grep -q '^exit 0' "$HOOK" && grep -q 'could not fetch.*t2-ubuntu-repo KEY' "$HOOK" \

@@ -1,0 +1,3 @@
+Depends: ncz-boot-fixes (>= 1.0.1~preview05)
+Description: Sky1 USB enumeration recovery transition
+ Keeps the Sky1 boot package dependency across the USB recovery move.

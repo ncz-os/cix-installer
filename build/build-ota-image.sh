@@ -19,10 +19,10 @@ SHA=$(sha256sum "$SQUASH" | cut -d' ' -f1)
 cat > "$CTX/Dockerfile" <<EOF
 FROM scratch
 LABEL org.opencontainers.image.title="NCZ OTA APT repo"
-LABEL org.opencontainers.image.description="nclawzero OTA channel: kernel (lts/edge) + CIX drivers as a loop-mountable squashfs APT repo"
+LABEL org.opencontainers.image.description="NCZ OTA channel: kernel (lts/edge) + CIX drivers as a loop-mountable squashfs APT repo"
 LABEL org.opencontainers.image.source="https://github.com/ncz-os"
-LABEL dev.nclawzero.repo.squashfs.sha256="$SHA"
-LABEL dev.nclawzero.repo.suite="ncz"
+LABEL dev.ncz.repo.squashfs.sha256="$SHA"
+LABEL dev.ncz.repo.suite="ncz"
 COPY cix-repo.squashfs /cix-repo.squashfs
 EOF
 

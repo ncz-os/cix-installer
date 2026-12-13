@@ -1,6 +1,6 @@
 """The NPU SSDT stager gives the same medium from a fresh clone and a copy.
 
-Measured 2026-11-07 (arm64, a build host): an image assembled from a FRESH clone of
+Measured 2026-11-07 (arm64, an arm64 build host): an image assembled from a FRESH clone of
 one commit failed the shipped-secret scan with "npu-acpi-override.cpio: cpio
 entry with an empty name at 0". In a fresh clone the tracked .asl is newer
 than any copied .aml, so ensure_npu_ssdt_aml() recompiled and rewrote the

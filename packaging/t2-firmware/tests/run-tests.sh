@@ -112,18 +112,18 @@ fi
 
 echo "== T5: digest verification fail-closed (mismatch never executes) =="
 # Extract the digest-verification helper from the installed script and drive
-# it with a mocked curl that returns unexpected bytes. The helper
+# it with a mocked curl that returns untrusted bytes. The helper
 # must refuse to execute on mismatch.
 if grep -q 'verify_sha256' "$SCRIPT"; then
     # Source only the verify_sha256 function definition in a subshell.
     ( set -e
       # shellcheck disable=SC1090
       eval "$(awk '/^verify_sha256 \(\)/,/^}/' "$SCRIPT")"
-      # Mock curl: emit unexpected bytes to stdout.
-      curl() { printf 'unexpected-bytes'; }
+      # Mock curl: emit untrusted bytes to stdout.
+      curl() { printf 'UNTRUSTED-BYTES'; }
       export -f curl 2>/dev/null || true
-      tmp="$WORK/unexpected-bytes.bin"
-      printf 'unexpected-bytes' > "$tmp"
+      tmp="$WORK/untrusted.bin"
+      printf 'UNTRUSTED-BYTES' > "$tmp"
       if verify_sha256 "$tmp" "0000000000000000000000000000000000000000000000000000000000000000"; then
           echo "MISMATCH-ACCEPTED"
       else

@@ -21,7 +21,7 @@ grep -qE 'ncz_install_zeroclaw\(\) \{' "$HOOK" \
 
 # Delegates to the agent helper (not re-implementing install). The agent
 # helper is the one place that knows about /etc/containers/systemd,
-# /etc/nclawzero/agent-env, and the agent-images manifest; we want one
+# /etc/ncz/agent-env, and the agent-images manifest; we want one
 # canonical installer.
 grep -q 'ncz agent install zeroclaw' "$HOOK" \
     && ok "ncz_install_zeroclaw delegates to 'ncz agent install zeroclaw'" \

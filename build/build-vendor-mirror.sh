@@ -97,7 +97,10 @@ publish_deb() {
 # KVER alone let r292 debs pass under the r293 kernel-manifest.json.
 SKY1_KVER_FILE="${SKY1_KVER_FILE:-$REPO/assets/kernel/mainline/KVER}"
 SKY1_KERNEL_MANIFEST="${SKY1_KERNEL_MANIFEST:-$REPO/assets/kernel-manifest.json}"
-"$REPO/build/check-kernel-deb-pin.sh" --manifest "$SKY1_KERNEL_MANIFEST" "$SKY1_KVER_FILE" "$KERNEL_DEBS"
+# The two-line set (versioned linux-image/headers-<KVER> for both lines, plus the boot helper) is
+# pinned by the manifest where it lists a deb and by the reviewed package ledger otherwise.
+SKY1_PACKAGE_LEDGER="${SKY1_PACKAGE_LEDGER:-$REPO/manifests/ncz-packages.tsv}"
+"$REPO/build/check-kernel-deb-pin.sh" --manifest "$SKY1_KERNEL_MANIFEST" --ledger "$SKY1_PACKAGE_LEDGER" "$SKY1_KVER_FILE" "$KERNEL_DEBS"
 
 if compgen -G "$KERNEL_DEBS/*.deb" >/dev/null; then
     echo "== publishing kernel debs from $KERNEL_DEBS =="
@@ -171,7 +174,7 @@ fi
 
 # The pool can also hold a Sky1 kernel from an EARLIER run that this run
 # did not replace. Check what will actually be indexed.
-"$REPO/build/check-kernel-deb-pin.sh" --manifest "$SKY1_KERNEL_MANIFEST" "$SKY1_KVER_FILE" "$VENDOR/pool/main"
+"$REPO/build/check-kernel-deb-pin.sh" --manifest "$SKY1_KERNEL_MANIFEST" --ledger "$SKY1_PACKAGE_LEDGER" "$SKY1_KVER_FILE" "$VENDOR/pool/main"
 
 cd "$VENDOR"
 mkdir -p "$BINDIR"

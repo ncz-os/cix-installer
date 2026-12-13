@@ -34,11 +34,11 @@ on a working system is a no-op (or a small restart).
 ## What `ncz install mnemos` does, end to end
 
 1. **Image acquisition.** OFFLINE-FIRST. If a bundled OCI archive is present at
-   `/var/lib/nclawzero/agent-images/mnemos.oci.tar` (or under the install payload),
+   `/var/lib/ncz/agent-images/mnemos.oci.tar` (or under the install payload),
    `podman load -i` it. Otherwise, `podman pull ghcr.io/ncz-os/mnemos-enterprise:latest`
    with 3 retries and a clear offline diagnostic on failure.
 2. **MNEMOS internal-audit-token bootstrap.** Generate a per-host 256-bit token
-   (`/etc/nclawzero/mnemos-audit-token`), stamp it into the active quadlet's
+   (`/etc/ncz/mnemos-audit-token`), stamp it into the active quadlet's
    `Environment=MNEMOS_INTERNAL_AUDIT_TOKEN=…` line. Robust against quadlet
    template drift: anchors after `MNEMOS_PERSISTENCE_BACKEND=sqlite`, falls
    back to `MNEMOS_SQLITE_PATH=`, then to any `[Container]` header, then
@@ -49,15 +49,15 @@ on a working system is a no-op (or a small restart).
    restarts). The quadlet runs `Exec=mnemos-serve-api-and-mcp` (the image's
    API+MCP supervisor): the REST/OpenAI-compatible API on `:5002` and the MCP
    HTTP/SSE transport on `:5004`. The installer also provisions
-   `MNEMOS_MCP_TOKEN` (`/etc/nclawzero/mnemos-mcp-token`) into the quadlet —
+   `MNEMOS_MCP_TOKEN` (`/etc/ncz/mnemos-mcp-token`) into the quadlet —
    without it the supervisor does not start the MCP child.
 4. **Wait for `/health` (60 s)** before bootstrap.
 5. **Direct-sqlite first-run admin bootstrap.** The standard `/admin/users`
    endpoint requires bearer auth; we don't have one on a fresh install. Insert
    a `ncz-<hostname>` user (role=root, namespace=default) + a single api_key
    row directly, using parameter binding so a hostile hostname can't break
-   out of SQLite. Write the bearer token to `/etc/nclawzero/mnemos.env`
-   (mode 0640, group nclawzero). Idempotent: re-running is a no-op when the
+   out of SQLite. Write the bearer token to `/etc/ncz/mnemos.env`
+   (mode 0640, group _ncz). Idempotent: re-running is a no-op when the
    file already has a token.
 6. **Host-side embedder model pull.** `ncz models pull` downloads
    `nomic-embed-text-v1.5.Q8_0.gguf` (146 MB) from HuggingFace to
@@ -87,8 +87,8 @@ the MCP transport state, and a live `/health` line.
 Thin alias for `ncz agent install zeroclaw`, which:
 
   - Stages `/etc/containers/systemd/zeroclaw.container` (Pull=never, host
-    networking, `EnvironmentFile=/etc/nclawzero/agent-env`).
-  - Stages `/var/lib/nclawzero/zeroclaw-data` (the gateway's persistent state).
+    networking, `EnvironmentFile=/etc/ncz/agent-env`).
+  - Stages `/var/lib/ncz/zeroclaw-data` (the gateway's persistent state).
   - Loads the official `ghcr.io/zeroclaw-labs/zeroclaw:latest` image if not
     already present, or `podman pull` it from the registry as a fallback.
   - Enables + starts `zeroclaw.service`.
@@ -111,17 +111,17 @@ Downloads zoder (ZeroClaw CLI for MNEMOS work history) from the public
   - Stages `/usr/local/bin/zoder` (mode 0755).
   - Stages `/etc/zoder/manifest.json` (engine SHA + upstream SHA + run link
     for auditability).
-  - Stages `/etc/nclawzero/zoder.conf` — a PUBLIC-SAFE sample documenting
+  - Stages `/etc/ncz/zoder.conf` — a PUBLIC-SAFE sample documenting
     `MNEMOS_URL` + `MNEMOS_TOKEN` placeholders. NO site-specific model
     routes or endpoints, NO Anthropic (project ban). Operators populate
-    `MNEMOS_TOKEN` from `/etc/nclawzero/mnemos.env`.
+    `MNEMOS_TOKEN` from `/etc/ncz/mnemos.env`.
   - Smoke test: `zoder --version` must run; an install that silently leaves
     a non-runnable binary exits 1.
 
 zoder itself is a CLI — it's not a daemon. To use it:
 
 ```bash
-set -a; source /etc/nclawzero/mnemos.env; set +a
+set -a; source /etc/ncz/mnemos.env; set +a
 export MNEMOS_URL="$MNEMOS_BASE_URL"
 unset MNEMOS_USER    # zoder reads only MNEMOS_TOKEN + MNEMOS_URL
 zoder -h
@@ -208,7 +208,7 @@ sudo podman volume rm mnemos-data          # optional: drop stored memories
 sudo ncz agent uninstall <name>            # or: --all
 
 # zoder (a single binary + a sample config)
-sudo rm -f /usr/local/bin/zoder /etc/zoder/manifest.json /etc/nclawzero/zoder.conf
+sudo rm -f /usr/local/bin/zoder /etc/zoder/manifest.json /etc/ncz/zoder.conf
 ```
 
 `ncz install mnemos` and `ncz install <name>` are idempotent: re-running them on

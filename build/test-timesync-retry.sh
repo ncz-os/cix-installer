@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 FAST_RETRY=/etc/systemd/timesyncd.conf.d/10-ncz-fast-retry.conf
-SERVER_CONF=/etc/systemd/timesyncd.conf.d/10-nclawzero.conf
+SERVER_CONF=/etc/systemd/timesyncd.conf.d/10-ncz.conf
 NTP_LIST='NTP=time.cloudflare.com time.google.com'
 FALLBACK_LIST='FallbackNTP=0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org 3.pool.ntp.org'
 

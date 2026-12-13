@@ -239,11 +239,17 @@ fi
 
 # HiDPI output scale (docs/HIDPI-SCALING.md). ncz-display-scale holds the NCZ
 # density policy (>= 192 ppi -> 2, >= 144 ppi -> 1.5, else 1; no or implausible
-# EDID size -> 1). 55-greeter.sh calls it to pick the greeter mode and scale.
-# The per-login user unit is a first-login safety net only: the Singularity
-# shell derives its own default for an output with no saved setting, and the
-# helper raises an output only when it is still at 1.0 after the shell settled,
-# never once ~/.config/singularity/displays.json exists, and once per display.
+# EDID size -> 1 with a log line). policy_scale() is the ONE decision: the
+# greeter (55-greeter.sh) and the desktop session (ncz-display-scale.service
+# below, and ncz-singularity) both call it, and the helper derives the cursor
+# size and font dpi from the same scale, so a session can never run at a scale
+# the greeter does not, nor with a 24 px pointer at 1.5x.
+#
+# The unit runs on EVERY session start, not only at first login: on O6N a
+# display recorded as handled at scale 1 stayed at scale 1 forever while the
+# greeter (which always runs the policy) was correctly scaled -- the "tiny UI"
+# report. A saved setting in ~/.config/singularity/displays.json is honoured;
+# the per-display record is a log, not a gate.
 _display_root=""
 for _r in /cdrom/ncz-payload /usr/local/lib/cix-installer; do
     if [ -f "$_r/assets/display/ncz-display-scale" ]; then
@@ -256,9 +262,12 @@ if [ -n "$_display_root" ]; then
     install -d -m 0755 /usr/lib/systemd/user
     cat > /usr/lib/systemd/user/ncz-display-scale.service <<'DISPLAYSCALE'
 [Unit]
-Description=NCZ first-login HiDPI output scale (docs/HIDPI-SCALING.md)
+Description=NCZ HiDPI output scale + cursor/font dpi (docs/HIDPI-SCALING.md)
 PartOf=singularity-session.target graphical-session.target
 After=singularity-session.target graphical-session.target
+# Every session start, for every user (systemctl --global enable). The helper
+# is idempotent when the scale is already right and the user has saved one.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -270,12 +279,12 @@ WantedBy=singularity-session.target
 DISPLAYSCALE
     chmod 0644 /usr/lib/systemd/user/ncz-display-scale.service
     if systemctl --global enable ncz-display-scale.service >/dev/null 2>&1; then
-        echo "[20] ncz-display-scale installed; first-login scale unit enabled for all users"
+        echo "[20] ncz-display-scale installed; per-session scale unit enabled for all users"
     else
         echo "[20] WARN: could not globally enable ncz-display-scale.service" >&2
     fi
 else
-    echo "[20] WARN: assets/display/ncz-display-scale not found under /cdrom/ncz-payload or /usr/local/lib/cix-installer; greeter keeps its fixed 1080p mode and no first-login scale safety net" >&2
+    echo "[20] WARN: assets/display/ncz-display-scale not found under /cdrom/ncz-payload or /usr/local/lib/cix-installer; greeter keeps its fixed 1080p mode and the desktop keeps the shell scale" >&2
 fi
 
 # Removable media + bluetooth. (NO network-manager-gnome — the base-layer
@@ -944,6 +953,27 @@ if command -v singularity-leafs >/dev/null 2>&1; then
 else
     export TERMINAL=foot
 fi
+# Desktop scale, applied at every session start. This is the string
+# ncz-display-scale.service runs too; doing it here as well means the decision
+# is taken before any session client paints, not only after the systemd user
+# unit is reached, and it is the same one function the greeter calls
+# (docs/HIDPI-SCALING.md). Backgrounded + gated on the Wayland socket exactly
+# like the target/import block below: wlr-randr needs a live compositor. It
+# waits for the shell to settle on its own default first (--settle), then
+# applies the policy scale, the matching cursor size and font dpi. Never fatal.
+(
+    _wd="${WAYLAND_DISPLAY:-wayland-0}"
+    _rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    _i=0
+    while [ ! -S "$_rt/$_wd" ] && [ $_i -lt 100 ]; do sleep 0.2; _i=$((_i+1)); done
+    if [ -x /usr/local/bin/ncz-display-scale ]; then
+        _sl="${XDG_STATE_HOME:-$HOME/.local/state}"
+        mkdir -p "$_sl/ncz" 2>/dev/null || _sl=""
+        /usr/local/bin/ncz-display-scale session \
+            >>"${_sl:-/tmp}/ncz-display-scale.log" 2>&1 || true
+    fi
+) &
+
 # graphical-session.target (2026-09-15): nothing in this script ever pushed
 # the session's environment into the systemd --user manager, or told it a
 # graphical session had actually started. systemd --user starts in a bare
@@ -1027,12 +1057,20 @@ export LD_LIBRARY_PATH="/opt/singularity/lib/aarch64-linux-gnu:/opt/singularity/
 # creating a session" -> greetd crash-loop).
 LOGDIR=/var/log/singularity-greeter
 { mkdir -p "$LOGDIR" && : >>"$LOGDIR/greeter.log"; } 2>/dev/null || LOGDIR="${XDG_RUNTIME_DIR:-/tmp}"
-# The native boot splash watches this marker and drops DRM master before labwc
-# starts. Its parent is created world-writable by ncz-boot-splash, so this is
-# safe for the unprivileged _greetd account and avoids a black handoff.
+# /run/singularity/greeter-ready is the boot splash's fast handoff hint AND the
+# ncz-greeter-scanout gate's proof that THIS greeter session started and
+# reached labwc (Sky1 2026-11-25: greetd's session worker could exit 1 before
+# labwc, and a stale marker from a previous session would have made that
+# pass). The stale file is therefore removed here, before the splash is told
+# anything, so an absent marker is true evidence and never a leftover. The
+# marker is then written ONLY after the exec succeeds: writing it before labwc
+# starts (e.g. with `: >`) would make the gate's [ -e ] predicate true for a
+# session that then dies, so it must sit behind the exec -- the moment labwc
+# actually takes over. The parent is created world-writable by ncz-boot-splash,
+# so this is safe for the unprivileged _greetd account and avoids a black
+# handoff.
 if [ -d /run/singularity ] && [ -w /run/singularity ]; then
-    : > /run/singularity/greeter-ready
-    sleep 0.2
+    rm -f /run/singularity/greeter-ready
 fi
 # wlroots' libinput backend hard-refuses to initialize with ZERO input
 # devices present ("libinput initialization failed, no input devices" ->
@@ -1051,6 +1089,14 @@ fi
 # greeter compositor exits. A regular Labwc autostart leaves the compositor
 # alive after authentication, causing greetd to wait its five-second watchdog
 # and then SIGTERM it. The forced teardown exposes a blank text VT/cursor.
+# The greeter-ready marker carries a timestamp token and is written ONLY if
+# the exec succeeds: if labwc fails to start the command exits and the marker
+# stays absent, so the scanout gate never mistakes a dead worker for a greeter
+# that started. (The exec replaces the shell, so the write happens in this
+# wrapper just as labwc takes over.)
+if [ -d /run/singularity ] && [ -w /run/singularity ]; then
+    { date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null; } > /run/singularity/greeter-ready
+fi
 exec /opt/singularity/bin/labwc -C /etc/greetd/singularity-labwc \
     -S /opt/singularity/bin/singularity-greeter >>"$LOGDIR/greeter.log" 2>&1
 GRW
@@ -1115,6 +1161,16 @@ if [ -f "$SCHEMADIR/dev.sinty.desktop.gschema.xml" ]; then
         printf '[dev.sinty.desktop]\n' > "$SCHEMADIR/99-ncz-defaults.gschema.override"
     fi
     cat >> "$SCHEMADIR/99-ncz-defaults.gschema.override" <<'GSCHEMA'
+# Do NOT turn the screen off on idle by default; blanking is a user OPTION.
+# The desktop schema default blanks after 600s on AC / 300s on battery. Both
+# keys are 0 = never here, so a fresh NCZ session keeps its picture until the
+# user picks a timeout in Settings > Power. idle-dim-screen stays at its
+# schema default: the shell derives dim from the blank time
+# (dim_seconds returns 0 when the blank time is 0), so no dim fires while
+# blanking is off. The screensaver/lock timers are untouched -- they only
+# draw a surface, they do not turn the panel off.
+screen-blank-ac=0
+screen-blank-battery=0
 icon-theme='Singularity'
 background-picture-uri='file:///usr/share/backgrounds/ncz/default.jpg'
 recent-wallpapers=['file:///usr/share/backgrounds/ncz/default.jpg']
@@ -1385,7 +1441,7 @@ touch /etc/skel/.config/gnome-initial-setup-done
 # + seat (seatd). Only groups that already exist (some appear via later hooks).
 # ---------------------------------------------------------------------------
 OPERATOR_USER=$(awk -F: '$3 >= 1000 && $3 < 65000 {print $1; exit}' /etc/passwd)
-if [ -z "$OPERATOR_USER" ] && id ncz >/dev/null 2>&1; then OPERATOR_USER=ncz; fi
+if [ -z "$OPERATOR_USER" ]; then for _ou in nczos ncz; do id "$_ou" >/dev/null 2>&1 && { OPERATOR_USER=$_ou; break; }; done; fi
 if [ -n "$OPERATOR_USER" ] && id "$OPERATOR_USER" >/dev/null 2>&1; then
     for g in render video audio plugdev input seat; do
         if getent group "$g" >/dev/null 2>&1; then

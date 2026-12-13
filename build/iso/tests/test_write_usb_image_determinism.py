@@ -160,7 +160,7 @@ def test_release_date_is_rfc2822_c_locale(writer, monkeypatch):
 # --- staged-tree times -----------------------------------------------------
 #
 # Measured 2026-11-07 after the Release fix: two --only-image builds of one
-# commit (amd64 a build host pair, arm64 a build host pair) still differed in the inode
+# commit (an amd64 build host pair, an arm64 build host pair) still differed in the inode
 # mtime (and inode checksum) of 688 / 2218 files on NCZDATA; no content
 # differed. mke2fs -d only LOWERS times later than SOURCE_DATE_EPOCH, so a
 # staged file older than the epoch (a checkout moved forward to a newer

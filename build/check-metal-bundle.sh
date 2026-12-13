@@ -5,7 +5,7 @@
 # Check a bundle BEFORE it reaches a human-supervised metal test.
 #
 # The reason is 2026-11-06: the BH metal bundle from 00e262e9 carried
-# the build output directory in 76 binaries. It turned out to
+# an absolute build-tree path in 76 binaries. It turned out to
 # live only in .debug_* (proved by stripping: the string vanished), so nothing was broken -
 # but the check that established that was ad hoc, and the same class of defect (a bundle
 # that cannot run, or that ships the builder's paths) would otherwise be found by the
@@ -15,7 +15,7 @@
 #   1. every member is under --prefix (no absolute paths, no .. escapes)
 #   2. the launcher and at least --min-savers saver binaries are present
 #   3. every ELF member's e_machine matches --arch
-#   4. no member contains a build-path needle (the build output directory /Users/, or a pair of absolute
+#   4. no member contains a build-path needle (/home/, /Users/, or a pair of absolute
 #      build roots) unless --allow-build-path
 #
 # Exit: 0 pass, 1 fail, 2 usage/setup.

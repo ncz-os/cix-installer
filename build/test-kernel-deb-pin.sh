@@ -111,13 +111,15 @@ else
     echo "  PASS  nothing was published by the refused run"; PASS=$((PASS + 1))
 fi
 
-echo "=== 8 Makefile kernel-debs freshness parser strips +r<N> ==="
-sed_expr="$(grep -o "sed -nE 's/\.\*linux-image-cixmini_[^']*'" "$REPO/Makefile" | head -1 | sed "s/^sed -nE '//; s/'\$//")"
-got="$(printf '%s\n' "$W/x/linux-image-cixmini_7.2.8-sky1-ncz+r277_arm64.deb" | sed -nE "$sed_expr")"
-if [ -n "$sed_expr" ] && [ "$got" = "7.2.8-sky1-ncz" ]; then
-    echo "  PASS  freshness parser yields KVER '$got'"; PASS=$((PASS + 1))
+echo "=== 8 Makefile kernel-debs reuse decision uses versioned pairs ==="
+# The old legacy parser (sed -nE on linux-image-cixmini_*) is gone; the reuse
+# branch now checks for both pinned versioned pairs via
+# build/check-kernel-debs-versioned.sh (test-kernel-debs-versioned.sh covers
+# the fail-closed cases).
+if [ -f "$REPO/build/check-kernel-debs-versioned.sh" ] && grep -q 'check-kernel-debs-versioned.sh' "$REPO/Makefile"; then
+    echo "  PASS  Makefile kernel-debs calls check-kernel-debs-versioned.sh"; PASS=$((PASS + 1))
 else
-    echo "  FAIL  freshness parser yields '$got' (expr '$sed_expr')"; FAIL=$((FAIL + 1))
+    echo "  FAIL  Makefile does not call check-kernel-debs-versioned.sh"; FAIL=$((FAIL + 1))
 fi
 
 echo

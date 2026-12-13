@@ -1,49 +1,44 @@
-# NCZ-OS unified kernel policy, machine-readable (2026-10-05).
-# Read by build/verify-kernel-default-policy.sh. KEY=value, no spaces.
-# Human text and rationale: docs/ONE-KERNEL.md
+# NCZ-OS two-line kernel policy, machine-readable (2026-11-22).
+# Read by build/verify-kernel-default-policy.sh and build/check-default-kernel.sh.
+# KEY=value, no spaces. Human text and rationale: docs/TWO-KERNEL-LINES.md
 #
-# ONE kernel, the SAME pinned build on every architecture. It is the
-# DEFAULT boot kernel, the installer boot kernel, and the kernel the RESCUE
-# entry boots. 7.2.x, and since 2026-11-16 the whole 7.3.x series, is retired
-# everywhere: no default, no rescue, no edge, no installer, no previous-kernel
-# entry, no apt component for the image. There is no EDGE channel any more.
+# TWO kernel lines ship on EVERY image (amd64 T2 line and Sky1 line, Desktop
+# and Server). This file carries the POLICY rules only. Every kernel version,
+# per-flavour default, extra-entry label and the installer/recovery line lives
+# in ONE place: assets/kernel/KERNEL-LINES, read through build/lib/kernel-lines.sh
+# (ncz_kl_* accessors). Nothing below may restate a KVER or a flavour default.
 #
-# LINE DECISION (operator 2026-11-16, 26.10 Cygnus PR4: "release will use 7.4
-# kernel, no edge and 7.3 will be retired"): the line is 7.4.x on BOTH arches
-# and it is the ONLY line -- this supersedes the 2026-11-13 7.3.4 decision and
-# cancels the earlier 7.4 line switch (the edge-kernel lane is cancelled and
-# unmerged). The 7.4.0-rc3 base is ACCEPTED for this release; it must move to
-# the final 7.4 kernel in a later PATCH release.
+# The matrix (operator 2026-11-20/21), as derived from KERNEL-LINES:
+#   Desktop: default = next line, extra "Stable" entry = stable line.
+#   Server:  default = stable line, extra "Edge" entry = next line.
+#   Installer kernel and recovery/rescue-partition kernel = stable line on
+#   every image, independent of the flavour default.
+# "Edge" is ONLY a boot-menu label. It is never an apt channel, never a
+# package component, and no edge pointer/asset may exist (EDGE_ENABLED=0).
 #
-# The exact pinned version lives in the per-arch pins, all of which must equal
-# the single source of truth assets/kernel/default-kernel.json:
-#   arm64: assets/kernel/mainline.release (r303-7.4.0-rc3-sky1-ncz-20261115;
-#          manifest variants.mainline.kver)
-#   amd64: assets/kernel/amd64-stable/KVER + .PKGVERSION
-# amd64 is 7.4.0-rc3-t2-ncz, package revision 7.4.0-rc3-4 (the rebuild that
-# carries 7002 and the 7101-7107 AER/DPC series, replacing 9013; the earlier staged
-# -1 and -2 debs are NOT the release kernel). arm64 is 7.4.0-rc3-sky1-ncz, package version 7.4.0-rc3-sky1-ncz+r303
-# (kernel-staging/r303-7.4.0-rc3-sky1-ncz-20261115) -- MALI ONLY: the vendor
-# Mali out-of-tree modules are built against this tree, CONFIG_DRM_PANTHOR is
-# off and no panthor module or package is built.
-# Which version may be pinned (MIN_VERSION, CURRENT, RETIRED) lives in
-# assets/kernel/KERNEL-LIFECYCLE, written by the kernel-ci promotion registry.
-DEFAULT_BASE=7.4
+# Packages are VERSIONED and co-installable: linux-image-<KVER> and
+# linux-headers-<KVER> per line; there is no single shared package name.
+#
+# Promotion state (which lines are current, the version floor, the retired
+# set, the last superseded build per arch) lives in assets/kernel/KERNEL-LIFECYCLE
+# and is checked against KERNEL-LINES by build/check-kernel-lifecycle.py.
+POLICY_SCHEMA=2
+KERNEL_LINES_FILE=assets/kernel/KERNEL-LINES
 
-# An -rcN default is permitted ONLY while the pinned line version is still an
-# -rcN and RC_DEFAULT_ALLOWED=1. The verifier fails if a default is an
-# -rcN while this is 0, and also fails if this is 1 but the pinned version is
-# no longer an -rcN (a stale allowance). The accepted 7.4.0-rc3 base keeps an
-# -rcN default in play until the final 7.4 kernel ships in a PATCH release:
+# An -rcN default is permitted ONLY while the pinned default-line version is
+# still an -rcN and RC_DEFAULT_ALLOWED=1 with an expiry note. The next line is
+# an -rcN until the final 7.4 kernel ships; the verifier fails an -rcN default
+# when this is 0, and fails a stale 1 once the default is no longer an -rcN.
 RC_DEFAULT_ALLOWED=1
-RC_DEFAULT_EXPIRY_NOTE=7.4.0-rc3 accepted for 26.10 Cygnus PR4 (operator 2026-11-16); the final 7.4 kernel replaces the rc3 default in a later PATCH release
+RC_DEFAULT_EXPIRY_NOTE=the next line is 7.4.0-rc5 until the final 7.4 kernel replaces it; the allowance is removed when KERNEL-LINES next moves to a final release
 
-# RESCUE = the SAME pinned kernel as DEFAULT, not a separate series and not an
-# older kernel. Its whole difference is the accelerator drivers blacklisted on
-# the kernel command line (module_blacklist=...). RESCUE_SAME_KERNEL=1 means the
-# verifier requires the rescue entry to load the default KVER and to carry the
-# per-arch blacklist markers below.
-RESCUE_SAME_KERNEL=1
+# RESCUE is INDEPENDENT of the flavour default: the rescue entry and the
+# recovery partition boot the STABLE line (RECOVERY_LINE in KERNEL-LINES),
+# whatever the default is, with the accelerator drivers blacklisted on the
+# kernel command line (module_blacklist=...). RESCUE_SAME_KERNEL=0 rescinds
+# the one-kernel rule that forced rescue to reuse the default kernel.
+RESCUE_SAME_KERNEL=0
+RESCUE_LINE=stable
 # amd64 rescue blacklist when the target is an Apple T2 Mac: the panel is wired
 # to the AMD dGPU on these machines, so amdgpu is KEPT (blacklisting it would be
 # a black screen); only the other GPU/compute stacks are dropped.
@@ -57,58 +52,46 @@ RESCUE_AMD64_BLACKLIST_GENERIC=amdgpu,radeon,nouveau,nvidia,nvidia_drm,nvidia_mo
 # NPU and their aliases), never the display controller (linlondp).
 RESCUE_ARM64_BLACKLIST=panthor,panfrost,mali_kbase,memory_group_manager,protected_memory_allocator,amvx,aipu,armchina_npu,cix_vpu,linlon_vpu
 
-# No EDGE channel any more (since 2026-10-05).
+# Installer and recovery/rescue kernels are the STABLE line on every image.
+# These mirror INSTALLER_LINE / RECOVERY_LINE in KERNEL-LINES (the accessors
+# remain the source of truth; the verifier cross-checks the two).
+INSTALLER_LINE=stable
+RECOVERY_LINE=stable
+# Committed pin files for the installer medium and the recovery partition
+# (written by the boot/installer jobs P2a/P2b). Each holds exactly the stable
+# KVER of the arch being built; the matrix verifier fails closed when a pin is
+# absent in strict mode and WARNs in non-strict mode while the lines are staged.
+INSTALLER_KVER_FILE=assets/kernel/installer/KVER
+RECOVERY_KVER_FILE=assets/kernel/recovery/KVER
+# Per-arch builds: a KVER.<arch> sibling (e.g. installer/KVER.arm64) overrides
+# the shared pin file -- the stable KVER differs between t2 and sky1. The
+# verifiers prefer the per-arch file when present.
+
+# No EDGE apt channel (since 2026-10-05; reaffirmed by the two-line matrix:
+# "Edge" is a boot-menu label only). No edge pointer, manifest or asset may
+# exist, and no apt source may name an edge component.
 EDGE_ENABLED=0
 
 # FRESHNESS ACKNOWLEDGEMENT. build/preflight-freshness-gate.sh refuses to
 # build while assets/kernel/mainline is not the pool's newest staging build of
-# the pinned line -- unless the operator has explicitly declined that newer
-# build. Value = "<pinned-build>:<declined-newer-build>": BOTH names must match
-# the resolved mainline pin AND the pool's newest build, so repointing mainline
-# or any even-newer build still FAILs closed. Set only with explicit operator
-# direction for this build.
-#
-# 2026-11-16 (26.10 Cygnus PR4): the pin is r303-7.4.0-rc3-sky1-ncz-20261115,
-# the newest staged 7.4.0-rc3 build, so no acknowledgement is needed and the
-# former r285:r286 ACK stays cleared. Re-add a
-# MAINLINE_FRESHNESS_ACK=<pin>:<declined-newer> line only to decline a
-# genuinely newer non-shipping build, with explicit operator direction.
+# the PINNED KERNEL (same KVER) -- unless the operator has explicitly declined
+# that newer build. Value = "<pinned-build>:<declined-newer-build>": BOTH names
+# must match the resolved mainline pin AND the pool's newest same-KVER build,
+# so repointing mainline or any even-newer build still FAILs closed. Set only
+# with explicit operator direction for this build. Currently unset.
 
-# Retired kernels (<kver>+<rev>, '*' = every revision): generated from the kernel-ci
-# promotion registry; a retired kernel can never be pinned again.
-RETIRED_KERNELS_AMD64=7.3.0-t2-ncz+*,7.3.1-t2-ncz+r295,7.3.3-t2-ncz+r297-reinstate1,7.3.4-t2-ncz+r303,7.4.0-rc2-t2-ncz+*
+# Retired kernels (<kver>+<rev>, '*' = every revision): a retired kernel can
+# never be pinned again. 7.3.7 is the stable line on every amd64 image
+# (operator 2026-11-30 respin; 7.3.6 and 7.3.5 were superseded, not fallbacks).
+# 7.3.0-7.3.6 and 7.4.0-rc2 stay retired. The authoritative retired set is
+# assets/kernel/KERNEL-LIFECYCLE RETIRED; these lists mirror it per arch.
+RETIRED_KERNELS_AMD64=7.3.0-t2-ncz+*,7.3.1-t2-ncz+*,7.3.2-t2-ncz+*,7.3.3-t2-ncz+*,7.3.4-t2-ncz+*,7.3.5-t2-ncz+*,7.3.6-t2-ncz+*,7.4.0-rc2-t2-ncz+*
+RETIRED_KERNELS_ARM64=7.3.0-sky1-ncz+*,7.3.1-sky1-ncz+*,7.3.2-sky1-ncz+*,7.3.3-sky1-ncz+*,7.3.4-sky1-ncz+*,7.3.5-sky1-ncz+*,7.3.6-sky1-ncz+*,7.4.0-rc2-sky1-ncz+*
 
-# Retired kernels (<kver>+<rev>, '*' = every revision): generated from the kernel-ci
-# promotion registry; a retired kernel can never be pinned again.
-RETIRED_KERNELS_ARM64=7.3.0-sky1-ncz+r293,7.3.3-sky1-ncz+r298,7.3.4-sky1-ncz+r304,7.4.0-rc2-sky1-ncz+*
-
-## DEFAULT KERNEL (SUPERSEDED history: 2026-11-12 01:35Z 7.3.3, 2026-11-13 7.3.4)
-Both earlier decisions are superseded -- kept out of this file on purpose: the
-machine-readable keys above ARE the policy now. See the git history of this file
-for the 7.3.3/7.3.4 text.
-
-## DEFAULT KERNEL (operator 2026-11-16) -- CURRENT
-"release will use 7.4 kernel, no edge and 7.3 will be retired" (26.10 Cygnus PR4,
-desktop and server, amd64 and arm64).
-- 7.4 is the default AND ONLY kernel line on EVERY arch: amd64
-  `7.4.0-rc3-t2-ncz` (package revision `7.4.0-rc3-4`, the rebuild that carries
-  7002 and the 7101-7107 AER/DPC series, replacing 9013), arm64 `7.4.0-rc3-sky1-ncz` (package version
-  `7.4.0-rc3-sky1-ncz+r303`, staged as r303-7.4.0-rc3-sky1-ncz-20261115).
-- Single source of truth: `assets/kernel/default-kernel.json` (both arches). The
-  image build gate `build/check-default-kernel.sh` FAILS if the default kernel is
-  not 7.4 -- it is a hard fail, never a stderr note (NG2-NC-004).
-- The 7.4.0-rc3 base is ACCEPTED for this release (RC_DEFAULT_ALLOWED=1) and must
-  move to the final 7.4 kernel in a later PATCH release.
-- 7.3.x is retired: no default, no rescue, no installer, no previous-kernel
-  entry, not in any apt component for the image (RETIRED_KERNELS_*,
-  assets/kernel/KERNEL-LIFECYCLE RETIRED, MIN_VERSION=7.4.0-rc3). The rescue
-  entry keeps the unchanged mechanism: the SAME 7.4 default kernel with the
-  accelerator drivers blacklisted (RESCUE_SAME_KERNEL=1).
-- No EDGE channel: it stays retired (EDGE_ENABLED=0). The edge-kernel lane is
-  cancelled and unmerged; do not re-add edge assets, pointers or entries.
-- Sky1 stays MALI ONLY: CONFIG_DRM_PANTHOR is off in the 7.4 kernel config, no
-  panthor module or package is built or installed, and mali_kbase plus the Mali
-  userspace are required. Enforced by `build/test-mali-only-image.sh` and
-  `build/test-default-kernel-gate.sh`.
-- Enforced by `build/check-default-kernel.sh` (hard 7.4 policy line above) +
-  `build/verify-kernel-default-policy.sh` + `build/check-kernel-lifecycle.py`.
+## POLICY HISTORY (superseded, kept out of the machine keys on purpose)
+# 2026-10-05 unified one-kernel 7.3; 2026-11-12/13 default 7.3.3 then 7.3.4;
+# 2026-11-16 one-kernel 7.4-only with 7.3.x retired (26.10 Cygnus PR4).
+# 2026-11-20/21 operator matrix: TWO lines on every image; 7.3.5 un-retired as
+# the stable line; rescue/recovery/installer pinned to stable independent of
+# the flavour default. See docs/TWO-KERNEL-LINES.md and the git history of
+# this file for the earlier rules.

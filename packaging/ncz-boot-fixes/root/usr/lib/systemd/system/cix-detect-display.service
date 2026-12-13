@@ -1,0 +1,23 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/detect-primary-display
+ConditionArchitecture=arm64
+Description=NCZ Sky1 connected-display autodetect
+DefaultDependencies=no
+After=systemd-udev-settle.service
+# Do not hold basic.target: USB recovery is on greetd's critical path and can
+# run while the asynchronous DRM connector probe is resolving.  greetd itself
+# has an explicit After= dependency on this service (installed by 55-greeter),
+# so the compositor can never start before the connected DRM card is known.
+Before=display-manager.service lightdm.service
+RequiresMountsFor=/var/log
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/ncz/detect-primary-display
+RemainAfterExit=true
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

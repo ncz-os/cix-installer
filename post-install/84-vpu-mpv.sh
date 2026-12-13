@@ -68,7 +68,7 @@ MPVCONF
 # Ensure the operator can reach the V4L2 VPU nodes (video group). Best-effort;
 # 20-desktop already adds the operator to video/render.
 OPERATOR_USER=$(awk -F: '$3 >= 1000 && $3 < 65000 {print $1; exit}' /etc/passwd)
-[ -z "$OPERATOR_USER" ] && id ncz >/dev/null 2>&1 && OPERATOR_USER=ncz
+if [ -z "$OPERATOR_USER" ]; then for _ou in nczos ncz; do id "$_ou" >/dev/null 2>&1 && { OPERATOR_USER=$_ou; break; }; done; fi
 if [ -n "$OPERATOR_USER" ] && getent group video >/dev/null 2>&1; then
     usermod -aG video "$OPERATOR_USER" 2>/dev/null || true
 fi

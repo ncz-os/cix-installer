@@ -10,11 +10,12 @@
 # the gpgv check because of an inherited variable.
 #
 # Cases:
-#   1. a malformed snapshot stamp in manifests/base.pin must be REFUSED before
+#   1. an injected snapshot stamp in manifests/base.pin must be REFUSED before
 #      it reaches the digest command (no side effect is observed);
 #   2. NCZ_SUITE_DIGESTS_CMD alone must NOT replace the signed fetch -- it is
 #      honoured only with the explicit NCZ_ALLOW_SUITE_DIGESTS_CMD=1 opt-in;
-#   3. with the opt-in and a well-formed pin, the override runs the stub.
+#   3. with the opt-in AND a well-formed pin the override does run (the
+#      positive control: the gate blocks the skip, not the stub).
 #
 # The fixture is a throwaway COPY of this checkout so the real script runs
 # against a real manifests/base.pin and release.conf; the network, the ISO
@@ -57,29 +58,30 @@ run_sync() {  # repo [env...] -- runs the real script from the fixture
         bash "$d/build/refresh-substrate.sh" --sync-only ) 2>&1
 }
 
-echo "== a malformed snapshot stamp in base.pin is refused before it is run =="
-F="$T/stamp"; mk_repo "$F"
-# Use a malformed stamp.
-MARK="$T/stamp.marker"
-MALFORMED_STAMP="20300101T000000Z\$(touch $MARK)"
+echo "== an injected snapshot stamp in base.pin is refused before it is run =="
+F="$T/inject"; mk_repo "$F"
+# Substitute the stamp with a command substitution.  If the value reaches the
+# digest command's eval it executes and drops this marker.
+MARK="$T/injected.marker"
+INJ="20300101T000000Z\$(touch $MARK)"
 # BOTH rows carry the SAME payload: that keeps the pre-existing "rows disagree"
 # check satisfied, so the run reaches -- and must be stopped by -- the stamp
 # validation under test.  (A differing payload would stop it a step earlier and
 # prove nothing about this fix.)
-awk -F'\t' -v OFS='\t' -v stamp="$MALFORMED_STAMP" 'NR>1{$4=stamp} {print}' \
+awk -F'\t' -v OFS='\t' -v inj="$INJ" 'NR>1{$4=inj} {print}' \
     "$F/manifests/base.pin" > "$F/base.pin.new" && mv "$F/base.pin.new" "$F/manifests/base.pin"
 out="$(run_sync "$F" NCZ_ALLOW_SUITE_DIGESTS_CMD=1 NCZ_SUITE_DIGESTS_CMD=true)"; rc=$?
 [ "$rc" != 0 ] && ok "--sync-only fails closed on a malformed snapshot stamp (rc=$rc)" \
-    || bad "a malformed snapshot stamp was accepted (rc=$rc)" "$out"
-[ ! -e "$MARK" ] && ok "the command in the stamp did not execute" \
-    || bad "the command in the stamp was run" "$(cat "$MARK" 2>/dev/null)"
+    || bad "an injected snapshot stamp was accepted (rc=$rc)" "$out"
+[ ! -e "$MARK" ] && ok "the injected command did not execute" \
+    || bad "the injected command EXECUTED (shell injection)" "$(cat "$MARK" 2>/dev/null)"
 printf '%s\n' "$out" | grep -i 'not a YYYYMMDDTHHMMSSZ' >/dev/null \
     && ok "the refusal explains the required stamp format" \
     || bad "the refusal does not name the stamp format" "$out"
 
 echo "== NCZ_SUITE_DIGESTS_CMD alone cannot replace the signed fetch =="
-F="$T/override"; mk_repo "$F"
-MARK2="$T/override.marker"
+F="$T/skipcase"; mk_repo "$F"
+MARK2="$T/skipcase.marker"
 out="$(run_sync "$F" NCZ_SUITE_DIGESTS_CMD="touch $MARK2 --")"; rc=$?
 [ "$rc" != 0 ] && ok "without the opt-in the override is refused (rc=$rc)" \
     || bad "NCZ_SUITE_DIGESTS_CMD replaced the signed fetch without an opt-in (rc=$rc)" "$out"
@@ -93,7 +95,7 @@ echo "== with the opt-in and a valid pin the override does run (control) =="
 F="$T/control"; mk_repo "$F"
 MARK3="$T/control.marker"
 out="$(run_sync "$F" NCZ_ALLOW_SUITE_DIGESTS_CMD=1 NCZ_SUITE_DIGESTS_CMD="touch $MARK3 --")"
-[ -e "$MARK3" ] && ok "the opted-in override runs the test stub" \
+[ -e "$MARK3" ] && ok "the opt-in lets the test stub run (the gate blocks only the skip)" \
     || bad "the stub did not run even with the opt-in" "$out"
 
 echo "== the stub still receives the snapshot as a real argument =="

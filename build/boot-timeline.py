@@ -18,7 +18,7 @@ import argparse, os, re, shutil, subprocess, sys, threading, time
 def _accel_cpu(guest="x86_64"):
     """kvm when the host serves a NATIVE guest (host uname -m == guest arch) AND /dev/kvm answers
     KVM_GET_API_VERSION (a node can exist while the module is dead) AND the host page size is 4 KiB
-    (x86_64 always; an aarch64 host only with 4 KiB pages: CIX Sky1 O6N/cixmini can, Apple Silicon/Asahi a build host runs
+    (x86_64 always; an aarch64 host only with 4 KiB pages: CIX Sky1 O6N can, Apple Silicon/Asahi an arm64 build host runs
     16 KiB pages and cannot run a 4 KiB-page guest under kvm); else tcg+max. Operator 2026-11-13: O6N and cixmini
     are KVM test hosts."""
     import os, fcntl

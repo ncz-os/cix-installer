@@ -2,7 +2,7 @@
 # test-debconf-choices.sh -- every NCZ debconf select/multiselect template keeps VALUES in Choices-C: and the
 # operator-facing LABELS in Choices:. cdebconf returns the Choices-C entry from db_get and matches Default:
 # against it; swapping the two made the disk chooser reject its own answer and the component dialog record
-# "none" (2026-10-17, a test machine). Static: literal Choices-C entries must be single tokens, and variable ones must
+# "none" (2026-10-17, a T2 test laptop). Static: literal Choices-C entries must be single tokens, and variable ones must
 # not be one of the known label lists.
 set -u
 cd "$(dirname "$0")/.."

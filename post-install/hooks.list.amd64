@@ -7,7 +7,6 @@
 19-sinty-nm.sh
 20-desktop.sh
 21-flatpak-arch-filter.sh
-22-display-fix.sh
 22-locale-gen.sh
 23-base-apt-sources.sh
 23-locale-env.sh
@@ -23,10 +22,7 @@
 36-telemetry.sh
 37-failsafe-access.sh
 37-ntp-hostname.sh
-38-recovery-container.sh
-39-usb-gpt-autofix.sh
 40-claude-code.sh
-43-hw-quirks.sh
 44-apple-vbt-spoof.sh
 44-rtc-sync.sh
 45-wallpaper-rotator.sh
@@ -34,6 +30,7 @@
 47-llm-stack.sh
 48-server-variant.sh
 49-artist-pack-browser.sh
+49-flavour-marker.sh
 50-brand.sh
 50-update-manager.sh
 51-ncz-tour-slides.sh
@@ -49,7 +46,7 @@
 58-screensaver-shader.sh
 59-desktop-curate.sh
 59-ncz-screensavers-pkg.sh
-60-boot-splash.sh
+61-chromium-icon.sh
 61-ncz-console-saver.sh
 62-cygnus-screensaver-default.sh
 63-ncz-idle-lock-order.sh
@@ -60,12 +57,10 @@
 67-ncz-resume-modeset.sh
 70-bootloader.sh
 72-rescue-partition.sh
-85-power-perf-mode.sh
 91-dbus-broker.sh
+91-ncz-sinty-scheduler.sh
 92-apparmor-enable.sh
 93-zram-swap.sh
-95-console-font-autosize.sh
 96-setuid-audit.sh
-97-firstboot-report.sh
 98-gpu-health.sh
 99-diagnostics.sh

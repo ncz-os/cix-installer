@@ -7,14 +7,42 @@ physical size and the mode in use, picks the scale.
     >= 192 ppi  -> 2.0     (2 x the 96 dpi baseline: Retina laptops, 4K 15")
     >= 144 ppi  -> 1.5     (QHD 13-14" laptops, 4K 27")
     otherwise   -> 1.0
-    physical size missing or implausible -> 1.0  (projectors, TVs, KVMs,
-                                                  EDIDs that only encode an
-                                                  aspect ratio)
+    physical size missing or implausible -> 1.0  (a log line says why; a 4K
+                                                  output with no EDID size is
+                                                  the "tiny UI" case, so the
+                                                  reason is never silent)
+
+policy_scale() is the ONE decision: the greeter and the desktop session both
+call it, and so do cursor_size(), font_dpi() and text_scaling_factor() below,
+so a scale can never be applied without its matching cursor and font dpi.
+
+Sky1 (arm64) vs amd64 used to differ here. Under greeter
+<autoEnableOutputs>no</autoEnableOutputs> the greeter path is the single
+commit that lights an output, so it always ran the policy. The desktop
+session only raised an output that was still at 1.0, once per display, 8 s
+after the shell came up -- and recorded the display as done either way. On
+O6N that record (or the shell settling at its own 1.00) left DP-2 at 1 and
+the session never looked again. The session now (re-)applies the policy on
+every session start and the display record is a log, not a gate.
 
 Subcommands:
 
   policy --mode WxH --phys WxH
       Print the scale for one output and the reason. Pure; used by tests.
+
+  cursor
+      Print the pointer size in px for the policy scale of the outputs
+      the current compositor reports. Used by the greeter environment so the
+      login screen's pointer matches the session's. Prints 24 (the 1x
+      baseline) when no compositor or no EDID size is available. An output
+      without a connector name is skipped, never a crash.
+
+  apply [--mode WxH] [--phys WxH] [--scale S] [--apply]
+      Given the policy (or an explicit --scale override) print the cursor
+      size, font dpi and text-scaling-factor derived from it; with --apply
+      write the GSettings keys. Pure computation without --apply: this is
+      the seam the unit tests drive. Used by `session` for its per-session
+      GSettings step.
 
   greeter [--dry-run]
       Greeter (greetd labwc) outputs: never scan out above 1920x1200 (the
@@ -37,16 +65,22 @@ Subcommands:
       the greeter renders at the same scale as the desktop session.
 
   session [--settle SECONDS] [--dry-run]
-      Desktop session, first login only. The Singularity shell already
-      derives a default scale for an output with no saved setting; this is
-      the NCZ safety net for when it does not (older payloads, or a shell
-      that could not read the physical size). It never overrides a choice:
-        * if ~/.config/singularity/displays.json exists (the shell writes it
-          only when the user saves display settings), it does nothing;
-        * each output is handled once, keyed by make/model/serial/connector,
-          and remembered under $XDG_STATE_HOME/ncz/display-scale/;
-        * it only raises an output that is still at 1.0 after the shell has
-          settled; any other current scale is kept.
+      Desktop session, every session start. The policy scale is applied to
+      every connected output, in one wlr-randr commit each, together with
+      the cursor size and font dpi derived from it, so the desktop renders
+      at the same density the greeter does.
+        * a scale the user saved in ~/.config/singularity/displays.json is
+          kept (the shell writes that file only when display settings are
+          saved); an unusable saved value -- not a finite number in 0.5-4 --
+          is logged and falls back to 1x before it can reach wlr-randr; the
+          font dpi and cursor size are still kept in step;
+        * otherwise one canonical scale is derived for the whole desktop,
+          the lowest density-policy scale among the outputs in use, so a
+          second, lower-density monitor is not sized up against the policy;
+        * an apply that fails is not taken as the session's scale (it is
+          retried on the next session start); the per-display record under
+          $XDG_STATE_HOME/ncz/display-scale/ is written for the log only and
+          never gates a later session.
 
 Reads `wlr-randr --json`. `session` exits 0 on every failure path so a login
 never ends with a failed unit; `greeter` exits 1 when it could not read the
@@ -87,22 +121,99 @@ def log(msg: str) -> None:
 
 def policy_scale(px_w: int, px_h: int, mm_w: int, mm_h: int) -> tuple[float, str]:
     """Return (scale, reason) for a mode of px_w x px_h on an mm_w x mm_h panel."""
+    scale, why, _ppi = policy_scale_ppi(px_w, px_h, mm_w, mm_h)
+    return scale, why
+
+
+def policy_scale_ppi(
+    px_w: int, px_h: int, mm_w: int, mm_h: int
+) -> tuple[float, str, float | None]:
+    """policy_scale() plus the density it was judged by (ppp, None if unknown).
+
+    The ppi is carried to the callers that size the cursor and the font from
+    the same decision, so one display is never scaled twice by two rules.
+    """
     if px_w <= 0 or px_h <= 0:
-        return 1.0, "no mode"
+        return 1.0, "no mode", None
     if mm_w <= 0 or mm_h <= 0:
-        return 1.0, "no physical size"
+        log(
+            f"no physical size (EDID {mm_w}x{mm_h} mm) for {px_w}x{px_h}: "
+            "scale 1.0 -- check 'wlr-randr --json' physical_size on the host"
+        )
+        return 1.0, "no physical size", None
     diag_mm = math.hypot(mm_w, mm_h)
     if diag_mm < MIN_DIAG_MM:
-        return 1.0, f"implausible physical size {mm_w}x{mm_h} mm"
+        return 1.0, f"implausible physical size {mm_w}x{mm_h} mm", None
     skew = (px_w / px_h) / (mm_w / mm_h)
     if skew > MAX_ASPECT_SKEW or skew < 1.0 / MAX_ASPECT_SKEW:
-        return 1.0, f"physical size {mm_w}x{mm_h} mm does not match {px_w}x{px_h}"
+        return (
+            1.0,
+            f"physical size {mm_w}x{mm_h} mm does not match {px_w}x{px_h}",
+            None,
+        )
     ppi = math.hypot(px_w, px_h) / (diag_mm / 25.4)
     if ppi >= PPI_2X:
-        return 2.0, f"{ppi:.0f} ppi"
+        return 2.0, f"{ppi:.0f} ppi", ppi
     if ppi >= PPI_1_5X:
-        return 1.5, f"{ppi:.0f} ppi"
-    return 1.0, f"{ppi:.0f} ppi"
+        return 1.5, f"{ppi:.0f} ppi", ppi
+    return 1.0, f"{ppi:.0f} ppi", ppi
+
+
+# An output-scale change resizes everything a toolkit draws, but NOT a cursor
+# or a font dpi both set in pixels: at scale 1.5 on a 4K monitor the pointer
+# stays 24 px of a 2560-wide desktop (a sliver) unless it is sized with the
+# scale. Font dpi is the 96 dpi baseline times the scale, so text in an
+# application that sizes in pt follows too. Text scaling stays 1: the output
+# scale already enlarges text, and setting both doubles it
+# (docs/HIDPI-SCALING.md).
+BASE_CURSOR_PX = 24
+BASE_FONT_DPI = 96.0
+
+
+def cursor_size(scale: float) -> int:
+    """Pointer size in LOGICAL px for @scale: always the 24 px baseline.
+
+    The compositor multiplies this number by the output scale itself: labwc creates its xcursor manager
+    with XCURSOR_SIZE and loads the theme for every output at size * scale (wlroots), and GTK clients on
+    Wayland do the same with the gsettings cursor-size. Passing 24 * scale here made the pointer
+    scale squared times the baseline: 96 device px on a 2x panel, twice the size it should be.
+    """
+    return BASE_CURSOR_PX
+
+
+def font_dpi(scale: float) -> float:
+    """Font dpi for @scale: the 96 dpi baseline times the scale."""
+    return float(BASE_FONT_DPI) * float(scale)
+
+
+def text_scaling_factor(scale: float) -> float:
+    """GTK text-scaling-factor for @scale: always 1, see the comment above."""
+    return 1.0
+
+
+def apply_values(scale: float) -> dict:
+    """The values a scale implies, as written to GSettings / the environment.
+
+    @scale must be the policy's own output: a positive, finite number. Anything
+    else (a corrupt saved value, a future caller passing None) is not allowed
+    to propagate into cursor_size()/font_dpi() and from there into a login, so
+    it falls back to the 1x policy with a log line -- the same baseline
+    gsettings_value() uses for an unusable metric.
+    """
+    try:
+        value = float(scale)
+    except (TypeError, ValueError):
+        value = float("nan")
+    if not math.isfinite(value) or value <= 0:
+        log(f"unusable scale {scale!r}; using 1")
+        value = 1.0
+    scale = value
+    return {
+        "scale": float(scale),
+        "cursor_size": cursor_size(scale),
+        "font_dpi": font_dpi(scale),
+        "text_scaling_factor": text_scaling_factor(scale),
+    }
 
 
 def parse_wh(text: str) -> tuple[int, int]:
@@ -128,15 +239,34 @@ def read_outputs(runner=subprocess.run) -> list[dict]:
     except ValueError:
         log("wlr-randr --json returned no JSON")
         return []
-    return [o for o in data if isinstance(o, dict) and o.get("name")]
+    # An output the driver reports without a name is kept, not dropped: the
+    # session still owes it a policy scale and the desktop scale still has to
+    # account for its density. session_scale() logs it through output_name(),
+    # so neither cmd_cursor nor cmd_session crashes on it; cmd_session keeps
+    # the raw entry and never addresses the output with wlr-randr.
+    return [o for o in data if isinstance(o, dict)]
 
 
 def phys_mm(out: dict) -> tuple[int, int]:
+    """Physical panel size in mm, always exactly two ints (0, 0 when unknown).
+
+    Callers unpack this with ``*phys_mm(out)`` and pass it to a four-argument
+    policy function, so the contract is "two ints, always" -- never a bare
+    None and never a different length. 0, 0 is the documented "no EDID size"
+    signal that policy_scale() turns into scale 1 with a log line.
+    """
     ps = out.get("physical_size") or {}
-    try:
-        return int(ps.get("width") or 0), int(ps.get("height") or 0)
-    except (TypeError, ValueError):
+    if not isinstance(ps, dict):
         return 0, 0
+
+    def one(key: str) -> int:
+        try:
+            value = int(ps.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+        return value if value > 0 else 0
+
+    return one("width"), one("height")
 
 
 def modes(out: dict) -> list[dict]:
@@ -206,19 +336,45 @@ def capped(mode: dict) -> bool:
 
 
 def cmd_greeter(dry_run: bool, runner=subprocess.run) -> int:
-    outputs = read_outputs(runner)
+    # An output with no name cannot be addressed with `wlr-randr --output`:
+    # placement would fail for every later output, so the greeter ignores it.
+    outputs = [o for o in read_outputs(runner) if o.get("name")]
     if not outputs:
         return 1  # let the greeter autostart fall back to its fixed 1080p loop
+    next_x = 0  # left edge for the next output the compositor must place
     for out in outputs:
         name = out["name"]
         enabled = out.get("enabled") is not False
         cur = mode_flag(out, "current")
-        # The compositor already lit this output at an acceptable mode: do
-        # nothing. Re-setting the mode would make labwc disable and re-enable
-        # the output (one disable->enable cycle), which is the DP AUX-engine
-        # wedge trigger on trilin Sky1 boards (MS-R1, Orange Pi 6 Plus).
+        # The compositor already lit this output at an acceptable mode: never
+        # re-set the mode. That would make labwc disable and re-enable the
+        # output (one disable->enable cycle), which is the DP AUX-engine wedge
+        # trigger on trilin Sky1 boards (MS-R1, Orange Pi 6 Plus).
+        #
+        # But "enabled" is not "mapped": under greeter autoEnableOutputs=no
+        # (Sky1/arm64) the CRTC the native boot splash left lit is reported
+        # enabled by wlroots while labwc has not added it to its layout. With
+        # nothing placed there labwc has no scene output and exposes no
+        # wl_output, so the greeter never gets a surface or frame callbacks and
+        # the panel keeps showing the splash's last frame (an Orion board/MS-R1,
+        # 2026-11-22). Re-assert the placement and scale with --pos/--scale/--on
+        # and NO --mode: that maps the output without touching the link (no
+        # encoder disable was seen on the trilin DP, and where the compositor
+        # already placed it the same values are a no-op).
         if enabled and cur and capped(cur):
-            log(f"{name}: already {cur['width']}x{cur['height']}; leaving it alone")
+            mm_w, mm_h = phys_mm(out)
+            scale, why = policy_scale(cur["width"], cur["height"], mm_w, mm_h)
+            done = run_wlr(
+                ["--output", name, "--pos", f"{next_x},0", "--scale", f"{scale:g}", "--on"],
+                dry_run,
+                runner,
+            )
+            log(
+                f"{name}: already {cur['width']}x{cur['height']}; placed at "
+                f"{next_x},0 scale {scale:g} ({why}), mode untouched"
+                f"{'' if done else ' FAILED'}"
+            )
+            next_x += max(1, int(round(cur["width"] / scale)))
             continue
         mode = greeter_mode(out)
         if mode is None:
@@ -302,59 +458,513 @@ def output_key(out: dict) -> str:
     return hashlib.sha256(ident.encode()).hexdigest()[:16]
 
 
+# GSettings keys the desktop scale implies. The shell reads its scale from
+# dev.sinty.desktop:output-scale; the pointer comes from the GTK setting and
+# the environment (XCURSOR_SIZE) both, and font dpi from the GTK setting. The
+# text-scaling-factor is written as 1 on purpose: the output scale already
+# enlarged everything, and a value here would double it (docs/HIDPI-SCALING.md).
+GSETTINGS_KEYS = (
+    ("dev.sinty.desktop", "output-scale", "scale"),
+    ("org.gnome.desktop.interface", "cursor-size", "cursor_size"),
+    ("org.gnome.desktop.interface", "text-scaling-factor", "text_scaling_factor"),
+)
+# Xft/DPI for Xwayland and xsettingsd clients has no GSettings key; it is
+# written to xsettingsd.conf, the same file the first-login tour mirrors.
+# xsettingsd reads plain "Name value" lines, NOT XML: an XML document is not
+# parsed, so the dpi would never reach Xwayland clients. Xft/DPI is in 1024ths
+# of a dpi (the Xft convention): 192 dpi is `Xft/DPI 196608`, 96 dpi 98304.
+XFT_DPI_UNITS = 1024
+XSETTINGSD_CONF = "Xft/DPI {dpi}\n"
+
+
+def metric(values: dict, kind: str) -> float | None:
+    """The numeric @kind in @values, or None when absent or not a number.
+
+    One place decides what "unusable" means, so the GSettings loop and the
+    xsettingsd file cannot disagree about it. None is never a value: a
+    caller either has a number or it does not, and it says so.
+    """
+    try:
+        value = float(values[kind])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def gsettings_value(kind: str, values: dict) -> str:
+    """GSettings serialization of one apply_values() entry."""
+    value = metric(values, kind)
+    if value is None:
+        # apply_values() always yields every key, so this means a caller built
+        # @values by hand (a test, a future subcommand). Default per kind:
+        # the 1x policy, whose cursor_size() is 24 px and whose font_dpi() is
+        # 96 -- never a fixed number independent of the scale.
+        base = apply_values(1.0)
+        log(f"no usable {kind} in {sorted(values)}; using the 1x value")
+        return gsettings_value(kind, {kind: base[kind]})
+    if kind == "scale":
+        return f"{value:g}"
+    return str(int(round(value)))
+
+
+def home_dir(root: str = "") -> Path:
+    """The user's home, or @root/home/<user> when a prefix is given.
+
+    @root is a filesystem prefix (the image chroot at bake time, a temp dir in
+    the tests). With no prefix the real home is used, and the result is always
+    absolute: joining a stripped HOME onto a prefix is how a relative
+    "home/<user>" once landed in the current directory.
+    """
+    if root:
+        # The prefix is a chroot during a bake or a temp dir in a test: it is
+        # strictly the tree to write into, never the host's own home. Resolve
+        # it once so a symlinked prefix (e.g. /tmp on some hosts) is followed,
+        # then build under the RESOLVED prefix so the result cannot escape it.
+        # The user component comes from the environment, so it is sanitised to
+        # a single path component first: an absolute USER ("/abs/path") would
+        # otherwise make the join ignore the prefix entirely, and ".." would
+        # walk out of it.
+        base = Path(root).expanduser().resolve()
+        return base / "home" / _safe_component(_user_name())
+    home = os.environ.get("HOME") or ""
+    if home:
+        return Path(home).expanduser()
+    return Path("~" + _user_name()).expanduser()
+
+
+def _user_name() -> str:
+    return os.environ.get("USER") or os.environ.get("LOGNAME") or "user"
+
+
+def _safe_component(name: str) -> str:
+    """One directory name, never a path: "..", "/abs", "a/b" cannot escape.
+
+    The name comes from USER/LOGNAME, which a caller's environment controls.
+    Anything that is not a plain component ("." and "..", a separator, an
+    absolute path, an empty string) collapses to "user", the same default
+    _user_name() already uses when neither variable is set.
+    """
+    name = str(name or "")
+    if not name or name in (".", ".."):
+        return "user"
+    if os.sep in name or (os.altsep and os.altsep in name) or os.path.isabs(name):
+        return "user"
+    return name
+
+
+def scheme_search_path(found: list[str], inherited: str | None) -> str:
+    """GSETTINGS_SCHEMA_DIR: the directories found, then any inherited ones.
+
+    GLib wants ':'-separated absolute paths. The ones found under @root come
+    first so a chroot bake never resolves a host schema by accident, and any
+    inherited entries are kept behind them instead of being dropped.
+    """
+    parts = [d for d in found if os.path.isabs(d)]
+    for d in (inherited or "").split(":"):
+        if d and os.path.isabs(d) and d not in parts:
+            parts.append(d)
+    return ":".join(parts)
+
+
+def write_gsettings(values: dict, root: str = "", runner=subprocess.run) -> bool:
+    """Write @values to GSettings and xsettingsd; every step best effort.
+
+    @root is a filesystem prefix for the tests (the image chroot at bake
+    time); empty means the live home. A missing key or a missing gsettings
+    binary is logged, never fatal: a login must not fail for it.
+
+    The values are numbers produced by apply_values(), never user text, and
+    they are passed to subprocess.run as an argument list with no shell, so
+    there is no injection surface here even if a future caller passes a
+    hand-built dict.
+    """
+    schemadirs = []
+    for d in (
+        "/opt/singularity/share/glib-2.0/schemas",
+        "/usr/share/glib-2.0/schemas",
+    ):
+        if os.path.isdir(root + d):
+            schemadirs.append(root + d)
+    # Inherit the session environment: gsettings is a normal child of the
+    # session and some callers (a chroot bake, the tests) rely on variables
+    # they set. GSETTINGS_SCHEMA_DIR is only overridden when a schema dir was
+    # actually found above -- otherwise whatever the caller had (a vendor
+    # layout under a prefix this list does not know about) is left in place
+    # rather than deleted, which would silently point gsettings at the
+    # compiled-in default instead.
+    env = dict(os.environ)
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    if schemadirs:
+        env["GSETTINGS_SCHEMA_DIR"] = scheme_search_path(
+            schemadirs, env.get("GSETTINGS_SCHEMA_DIR")
+        )
+    for schema, key, kind in GSETTINGS_KEYS:
+        value = gsettings_value(kind, values)
+        try:
+            res = runner(
+                ["gsettings", "set", schema, key, value],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env=env,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log(f"gsettings {schema} {key}: {exc}")
+            continue
+        if res.returncode != 0:
+            log(f"gsettings {schema} {key} {value}: {(res.stderr or '').strip()}")
+    # Xft/DPI has no GSettings key; xsettingsd (and so Xwayland clients) reads
+    # it here, the same file the first-login tour mirrors. A values dict
+    # without a font_dpi is not an error either: the file is skipped and said
+    # so, because a login must not fail for a metric nobody supplied.
+    dpi = metric(values, "font_dpi")
+    if dpi is None:
+        log(f"no usable font_dpi in {sorted(values)}; xsettingsd.conf left alone")
+        return True
+    conf = home_dir(root) / ".config" / "xsettingsd" / "xsettingsd.conf"
+    try:
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text(
+            XSETTINGSD_CONF.format(dpi=int(round(dpi)) * XFT_DPI_UNITS),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        log(f"cannot write {conf}: {exc}")
+    return True
+
+
+def cmd_apply(
+    scale: float | None,
+    mode_wh: tuple[int, int] | None,
+    phys_wh: tuple[int, int] | None,
+    do_apply: bool,
+    root: str = "",
+    runner=subprocess.run,
+) -> int:
+    """Compute (and optionally write) the cursor/font values for one scale."""
+    if scale is None:
+        if mode_wh is None or phys_wh is None:
+            log("apply needs --scale, or both --mode and --phys")
+            return 2
+        scale, why = policy_scale(*mode_wh, *phys_wh)
+        log(f"policy {scale:g} ({why})")
+    values = apply_values(scale)
+    print(
+        f"scale={values['scale']:g} cursor={values['cursor_size']} "
+        f"font-dpi={values['font_dpi']:g} text-scaling={values['text_scaling_factor']:g}"
+    )
+    if do_apply:
+        write_gsettings(values, root=root, runner=runner)
+    return 0
+
+
+# A saved scale the shell wrote is honoured only when it is a number the
+# compositor can actually take: finite and within this range. Anything else
+# (a corrupt file, a future shell writing junk) falls back to 1 with a log
+# line BEFORE the value can enter the desktop minimum or a wlr-randr call.
+SAVED_SCALE_MIN = 0.5
+SAVED_SCALE_MAX = 4.0
+
+
+def saved_scales() -> dict[str, float]:
+    """The scales the user saved, by connector, from the shell's displays.json.
+
+    Empty when there is no saved config (or it cannot be read): then the
+    policy decides. A saved value is honoured when it is a sane number
+    (finite, SAVED_SCALE_MIN..SAVED_SCALE_MAX); an unusable one is replaced
+    with 1 and logged, so a corrupt file can never push an invalid scale to
+    wlr-randr or into the desktop minimum.
+    """
+    cfg = saved_config()
+    try:
+        data = json.loads(cfg.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        # A top level that is not an object (a list, a string, null) is a
+        # corrupt file, not a config: the policy decides, as with no file.
+        log(f"{cfg}: not a JSON object; ignoring saved display settings")
+        return {}
+    out: dict[str, float] = {}
+    for mon in data.get("monitors") or []:
+        if not isinstance(mon, dict) or not mon.get("name"):
+            continue
+        name = str(mon["name"])
+        if "scale" not in mon:
+            # Absent key: the quiet 1 default, not a corrupt value.
+            out[name] = 1.0
+            continue
+        # Read the raw value BEFORE defaulting: an explicit 0, "" or null is
+        # an unusable saved scale and must be logged as one, not silently
+        # turned into the absent-key default.
+        raw = mon["scale"]
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = float("nan")
+        if not math.isfinite(value) or not (
+            SAVED_SCALE_MIN <= value <= SAVED_SCALE_MAX
+        ):
+            log(f"{name}: unusable saved scale {raw!r}; using 1")
+            value = 1.0
+        out[name] = value
+    return out
+
+
+def session_scale(
+    outputs: list[dict], for_desktop: bool = True
+) -> tuple[float, str]:
+    """ONE scale for the desktop, from its connected outputs (docs/HIDPI).
+
+    Two different questions, both answered from the same policy_scale():
+
+    * for_desktop=True (the desktop session): the pointer and the menus live
+      on ONE screen space, so the desktop runs at the scale real estate
+      allows -- the LOWEST policy scale among the outputs in use. A 4K 27"
+      (1.5x) beside a 1080p 24" (1x) gives a 1x desktop, not a 1.5x desktop
+      whose second monitor is cropped. A high-DPI laptop panel is not made
+      tiny by that: the 1080p screen is what sets the effective size, and
+      the panel is still scaled by the compositor's own per-output scale on
+      a setup where the shell is in charge (see the saved-settings path).
+    * for_desktop=False (the greeter): the login screen renders on every
+      output and the shell shows the densest one, so the HIGHEST policy
+      scale wins -- that is what makes the login card the same size as the
+      lock screen on a HiDPI panel.
+
+    No usable output (nothing connected, no mode, missing EDID) is scale 1
+    with the reason, which is also the missing-EDID log line.
+    """
+    if not outputs:
+        return 1.0, "no connected output"
+    pick = None  # (scale, reason)
+    for out in outputs:
+        cur = mode_flag(out, "current") or mode_flag(out, "preferred")
+        if cur is None:
+            continue
+        want, why = policy_scale(cur["width"], cur["height"], *phys_mm(out))
+        # output_name(), not out["name"]: session_scale() is fed raw
+        # read_outputs() entries, which may carry no connector name.
+        name = output_name(out)
+        log(f"{name}: {cur['width']}x{cur['height']}, policy {want:g} ({why})")
+        better = pick is None or (
+            want > pick[0] if not for_desktop else want < pick[0]
+        )
+        if better:
+            pick = (want, f"{name} {why}")
+    if pick is None:
+        return 1.0, "no output with a mode"
+    which = "lowest" if for_desktop else "highest"
+    return pick[0], f"{which} of the connected outputs: {pick[1]}"
+
+
+def cmd_cursor(runner=subprocess.run) -> int:
+    """Print the pointer px for the current policy scale (greeter environment)."""
+    # A nameless output cannot be addressed and session_scale() logs the
+    # connector name, so it is skipped here exactly as cmd_greeter skips it:
+    # a partially initialized wlroots output must not make the greeter's
+    # best-effort `cursor` call crash instead of printing the 1x fallback.
+    outputs = [
+        o
+        for o in read_outputs(runner)
+        if o.get("enabled") is not False and o.get("name")
+    ]
+    scale, why = session_scale(outputs, for_desktop=False)
+    print(cursor_size(scale))
+    log(f"cursor {cursor_size(scale)} px at scale {scale:g} ({why})")
+    return 0
+
+
+def output_name(out: dict) -> str:
+    """The connector name, or a stable stand-in when the driver omits it.
+
+    A wlroots output always carries a name, but a wedged or partially torn-down
+    driver output may not. Such an output cannot be addressed with
+    `wlr-randr --output NAME`, so it is given a name that matches nothing in
+    displays.json and is skipped by the apply loop rather than crashing it.
+    session_scale() uses it too, so an unnamed output still counts toward the
+    desktop/greeter scale with a log line instead of a KeyError.
+    """
+    name = out.get("name")
+    return str(name) if name else f"<unnamed output {output_key(out)}>"
+
+
 def cmd_session(
     settle: float, dry_run: bool, runner=subprocess.run, sleep=time.sleep
 ) -> int:
-    if saved_config().exists():
-        log(f"{saved_config()} exists: display settings were saved, nothing to do")
-        return 0
-    sleep(settle)  # let the shell apply its own default first
-    if saved_config().exists():
-        return 0
-    sdir = state_dir()
+    """Apply the desktop scale, and its cursor/font dpi, to the session.
+
+    Runs on EVERY session start (ncz-display-scale.service is After= the
+    session target, not a first-login-only unit, and ncz-singularity runs the
+    same string): the O6N bug was a display recorded as handled at scale 1 on
+    first login and never looked at again. The per-display record is written
+    as a log only -- it never stops a later session from applying the policy.
+
+    ONE scale drives everything:
+
+    * No saved displays.json: session_scale(..., for_desktop=True), the lowest
+      policy scale across the outputs, because the windows share one screen
+      space. That scale is what every output is set to, and what the cursor
+      size and the font dpi are derived from.
+    * Saved displays.json: a named output keeps the scale the user chose, and
+      an output it does not name still contributes its POLICY scale. The
+      desktop scale -- the number the cursor and font follow -- is the smallest
+      of both sets. Skipping the unnamed outputs would let a newly connected
+      1080p monitor sit beside a saved 2x panel while the cursor and font were
+      sized for 2x, which is the cropping this whole rule exists to prevent.
+      Saving a setting changes a number; it does not make the other screens
+      stop counting.
+
+    An output without a connector name is never addressed by wlr-randr in
+    either branch -- the stand-in from output_name() is for the log lines
+    only -- while its density still counts toward the desktop scale
+    (docs/HIDPI-SCALING.md).
+
+    The GSettings writes happen if at all possible: a failure to set the
+    compositor scale on ONE output does not stop the cursor and font from
+    matching the desktop scale on the outputs that did take it, because a
+    half-updated session (big cursor, unscaled panel) is worse than a
+    consistently scaled one that a later start can converge.
+    """
+    sleep(settle)  # let the compositor and the shell settle the outputs first
+    outputs = []
     for out in read_outputs(runner):
         if out.get("enabled") is False:
             continue
-        name = out["name"]
-        stamp = sdir / f"{output_key(out)}.json"
-        if stamp.exists():
+        # The raw output is kept: output_name() supplies a stand-in for the
+        # log lines only. A nameless output is never addressed by wlr-randr
+        # in either branch below; it contributes its density and nothing else.
+        outputs.append(out)
+    saved = saved_scales()
+    per_output: dict[str, float] = {}
+    if saved:
+        log(f"{saved_config()} exists: keeping the saved display scales")
+        candidates: list[float] = []
+        for out in outputs:
+            name = output_name(out)
+            # A nameless output cannot be addressed, so it gets no per_output
+            # entry (the stand-in name must never reach `wlr-randr --output`);
+            # its policy density still counts toward the desktop scale.
+            kept = saved.get(name) if out.get("name") else None
+            if out.get("name"):
+                per_output[name] = kept
+            if kept is not None:
+                candidates.append(kept)
+            else:
+                # Not named by the user: the policy still says what this
+                # screen needs, and it counts toward the desktop scale.
+                cur = mode_flag(out, "current") or mode_flag(out, "preferred")
+                if cur is not None:
+                    want, why_out = policy_scale(
+                        cur["width"], cur["height"], *phys_mm(out)
+                    )
+                    log(f"{name}: no saved scale, policy {want:g} ({why_out})")
+                    candidates.append(want)
+                    # Store it too, so the apply loop actually applies this
+                    # policy scale to the screen (not just to the desktop) --
+                    # but only for a named output: the stand-in name must
+                    # never reach `wlr-randr --output`.
+                    if out.get("name"):
+                        per_output[name] = want
+                else:
+                    log(f"{name}: no saved scale and no readable mode; ignored")
+        scale = min(candidates) if candidates else 1.0
+        why = (
+            "saved settings"
+            if any(per_output.values())
+            else "saved settings, none matching an output"
+        )
+    else:
+        scale, why = session_scale(outputs, for_desktop=True)
+        for out in outputs:
+            # Same rule as the saved branch: a nameless output contributes to
+            # session_scale() above but is never addressed by wlr-randr.
+            if out.get("name"):
+                per_output[out["name"]] = scale
+    values = apply_values(scale)
+    log(
+        f"desktop scale {values['scale']:g} ({why}); cursor "
+        f"{values['cursor_size']} px, font dpi {values['font_dpi']:g}"
+    )
+    failed: list[str] = []
+    for out in outputs:
+        name = output_name(out)
+        if not out.get("name"):
+            # No connector name: `wlr-randr --output` cannot resolve the
+            # stand-in, so the output is skipped here in BOTH branches rather
+            # than addressed with a fabricated name (docs/HIDPI-SCALING.md).
+            log(f"{name}: no connector name; not addressable, leaving it alone")
             continue
         cur = mode_flag(out, "current")
         if cur is None:
+            log(f"{name}: no current mode; leaving it alone")
             continue
-        mm_w, mm_h = phys_mm(out)
-        want, why = policy_scale(cur["width"], cur["height"], mm_w, mm_h)
         have = current_scale(out)
+        want = per_output.get(name)
+        if want is None:
+            # saved settings exist but never named this output, and it has no
+            # mode to ask the policy about: leave the compositor's scale alone.
+            log(f"{name}: no saved scale; keeping {have:g}")
+            record(output_key(out), out, cur, have, have, "kept", dry_run)
+            continue
         action = "kept"
-        if abs(have - 1.0) < 0.01 and want > 1.0:
+        if abs(have - want) > 0.01:
             ok = run_wlr(["--output", name, "--scale", f"{want:g}"], dry_run, runner)
             action = "applied" if ok else "failed"
-        log(
-            f"{name}: {cur['width']}x{cur['height']} {mm_w}x{mm_h} mm, {why}: policy {want:g}, was {have:g}, {action}"
+            if not ok:
+                failed.append(name)
+        log(f"{name}: was {have:g}, {action} {want:g}")
+        record(output_key(out), out, cur, want, have, action, dry_run)
+    if dry_run:
+        print(
+            f"scale={values['scale']:g} cursor={values['cursor_size']} "
+            f"font-dpi={values['font_dpi']:g}"
         )
-        if dry_run or action == "failed":
-            continue
-        try:
-            sdir.mkdir(parents=True, exist_ok=True)
-            stamp.write_text(
-                json.dumps(
-                    {
-                        "output": name,
-                        "make": out.get("make"),
-                        "model": out.get("model"),
-                        "mode": f"{cur['width']}x{cur['height']}",
-                        "physical_mm": [mm_w, mm_h],
-                        "policy": want,
-                        "found": have,
-                        "action": action,
-                        "time": int(time.time()),
-                    }
-                )
-                + "\n"
-            )
-        except OSError as exc:
-            log(f"cannot record {stamp}: {exc}")
+        return 0
+    # Written even when some output refused: the outputs that DID take the
+    # scale must not be left with a cursor sized for another density. A
+    # failed output is logged above and recorded as "failed", so the next
+    # session start retries it.
+    if failed:
+        log(f"scale not applied on {', '.join(failed)}; cursor/font still set")
+    write_gsettings(values, runner=runner)
     return 0
+
+
+def record(
+    key: str,
+    out: dict,
+    cur: dict,
+    want: float,
+    have: float,
+    action: str,
+    dry_run: bool,
+) -> None:
+    """Write the per-display record. A log, not a gate (see cmd_session)."""
+    if dry_run:
+        return
+    sdir = state_dir()
+    try:
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / f"{key}.json").write_text(
+            json.dumps(
+                {
+                    "output": out.get("name"),
+                    "make": out.get("make"),
+                    "model": out.get("model"),
+                    "mode": f"{cur['width']}x{cur['height']}",
+                    "physical_mm": list(phys_mm(out)),
+                    "policy": want,
+                    "found": have,
+                    "action": action,
+                    "time": int(time.time()),
+                }
+            )
+            + "\n"
+        )
+    except OSError as exc:
+        log(f"cannot record {key}: {exc}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -367,9 +977,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--phys", type=parse_wh, required=True)
     g = sub.add_parser("greeter")
     g.add_argument("--dry-run", action="store_true")
+    sub.add_parser("cursor")
     s = sub.add_parser("session")
-    s.add_argument("--settle", type=float, default=8.0)
+    s.add_argument("--settle", type=float, default=2.0)
     s.add_argument("--dry-run", action="store_true")
+    ap_ = sub.add_parser("apply")
+    ap_.add_argument("--mode", type=parse_wh)
+    ap_.add_argument("--phys", type=parse_wh)
+    ap_.add_argument("--scale", type=float)
+    ap_.add_argument("--root", default="", help="filesystem prefix (tests/bake)")
+    ap_.add_argument(
+        "--apply", action="store_true", help="write GSettings, not just print"
+    )
     a = ap.parse_args(argv)
     if a.cmd == "policy":
         scale, why = policy_scale(*a.mode, *a.phys)
@@ -377,6 +996,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "greeter":
         return cmd_greeter(a.dry_run)
+    if a.cmd == "cursor":
+        return cmd_cursor()
+    if a.cmd == "apply":
+        return cmd_apply(a.scale, a.mode, a.phys, a.apply, root=a.root)
     return cmd_session(a.settle, a.dry_run)
 
 

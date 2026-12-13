@@ -26,7 +26,7 @@ export NCZ_PUBLISHED_INDEX="${NCZ_PUBLISHED_INDEX:-/dev/null}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-HOOK="$REPO/post-install/41-usb2-rescan.sh"
+HOOK="$REPO/packaging/ncz-boot-fixes/root/usr/lib/systemd/system/ncz-usb2-rescan.service"
 PKGBUILD="$REPO/build/build-usb-recovery-deb.sh"
 INV="$REPO/docs/platform-inventory.tsv"
 for f in "$HOOK" "$PKGBUILD" "$INV"; do
@@ -40,13 +40,6 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; [ -n "${2:-}" ] && printf '%s\n' "$
 COND_ARCH='ConditionArchitecture=arm64'
 COND_GLOB='ConditionPathExistsGlob=/sys/bus/platform/drivers/xhci-hcd/xhci-hcd.*.auto'
 
-extract_unit() {
-    awk '
-        $0 ~ /^cat > \/etc\/systemd\/system\/ncz-usb2-rescan\.service <<.EOF.$/ { f=1; next }
-        f && $0 == "EOF" { exit }
-        f { print }
-    ' "$1"
-}
 unit_sky1_only() {
     local body="$1"
     printf '%s\n' "$body" | grep >/dev/null -xF -- "$COND_ARCH" || return 1
@@ -65,16 +58,13 @@ grep -qxF '41-usb2-rescan.sh' "$AMD" \
     && bad "amd64 hook list does not run 41-usb2-rescan.sh" "$(grep -n '41-usb2' "$AMD")" \
     || ok "amd64 hook list does not run 41-usb2-rescan.sh"
 grep -qxF '41-usb2-rescan.sh' "$SKY" \
-    && ok "sky1-arm64 hook list still runs 41-usb2-rescan.sh" \
-    || bad "sky1-arm64 hook list still runs 41-usb2-rescan.sh" "$(cat "$SKY")"
+    && bad "sky1-arm64 hook list names the retired USB recovery hook" \
+    || ok "sky1-arm64 USB recovery comes from packages"
 if NCZ_LINT_ROOT="$REPO" bash "$REPO/build/gen-hooks-lists.sh" --check >"$TMP/gen.out" 2>&1; then
     ok "hooks.list.* are current with docs/platform-inventory.tsv"
 else
     bad "hooks.list.* are current with docs/platform-inventory.tsv" "$(cat "$TMP/gen.out")"
 fi
-[ "$(inv_class post-install/41-usb2-rescan.sh)" = sky1 ] \
-    && ok "platform-inventory classifies the rescan hook sky1" \
-    || bad "platform-inventory classifies the rescan hook sky1" "$(grep -n '^post-install/41-usb2-rescan.sh' "$INV")"
 [ "$(inv_class build/build-usb-recovery-deb.sh)" = sky1 ] \
     && ok "platform-inventory classifies the package build sky1" \
     || bad "platform-inventory classifies the package build sky1" "$(grep -n '^build/build-usb-recovery-deb.sh' "$INV")"
@@ -104,11 +94,11 @@ else
 fi
 
 echo "== 3. unit Conditions and package arch =="
-UNIT_BODY="$(extract_unit "$HOOK")"
+UNIT_BODY="$(cat "$HOOK")"
 if [ -z "$UNIT_BODY" ]; then
-    bad "ncz-usb2-rescan.service found in 41-usb2-rescan.sh" "EOF heredoc not extracted"
+    bad "ncz-usb2-rescan.service found in packaging" "EOF heredoc not extracted"
 else
-    ok "ncz-usb2-rescan.service found in 41-usb2-rescan.sh"
+    ok "ncz-usb2-rescan.service found in packaging"
 fi
 if unit_sky1_only "$UNIT_BODY"; then
     ok "unit carries both Conditions ($COND_ARCH, $COND_GLOB)"
@@ -149,8 +139,12 @@ if NCZ_USB_RECOVERY_OUT="$TMP/out" bash "$PKGBUILD" >"$TMP/build.log" 2>&1; then
             *_arm64.deb) ok "ncz-usb-recovery deb filename ends _arm64.deb" ;;
             *)           bad "ncz-usb-recovery deb filename ends _arm64.deb" "$(basename "$deb")" ;;
         esac
-        dpkg-deb -x "$deb" "$TMP/x" 2>/dev/null
-        PKG_UNIT="$TMP/x/etc/systemd/system/ncz-usb2-rescan.service"
+        [ "$(dpkg-deb -f "$deb" Depends)" = 'ncz-boot-fixes (>= 1.0.1~preview05)' ] \
+            && ok "arm64 transition depends on boot fixes" || bad "arm64 transition dependency"
+        NCZ_FIXES_OUT="$TMP/out" bash "$REPO/build/build-ncz-fixes-debs.sh" ncz-boot-fixes >/dev/null
+        bf_deb="$(ls -1 "$TMP/out"/ncz-boot-fixes_*_all.deb 2>/dev/null | head -1)"
+        dpkg-deb -x "$bf_deb" "$TMP/x"
+        PKG_UNIT="$TMP/x/usr/lib/systemd/system/ncz-usb2-rescan.service"
         [ -r "$PKG_UNIT" ] && unit_sky1_only "$(cat "$PKG_UNIT")" \
             && ok "packaged unit carries both Conditions" \
             || bad "packaged unit carries both Conditions" "$(cat "$PKG_UNIT" 2>/dev/null)"

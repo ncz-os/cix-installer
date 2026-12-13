@@ -4,10 +4,9 @@
 #   build/compare-images.sh [--arch A] [--layers DIR_A DIR_B] \
 #       [--payload DIR_A DIR_B] [--report OUT.json] [--expect FILE] IMG_A IMG_B
 #
-# --payload compares a Magnetar server build's pinned payload (the run dir's
-# payload/: base.squashfs, ncz-assets-<arch>.tar.gz, ncz-pool-<arch>.tar.gz and
-# their .sha256 sidecars). A server medium pins those by sha256, so a payload
-# difference is a medium difference; this names which artifact moved.
+# --payload compares the run's exported base, profile layers, overlay manifests,
+# server archives and their .sha256 sidecars. Optional hotfix layers are included
+# when either build exports them.
 #
 # For each artifact it compares the whole-file sha256.  Equal => IDENTICAL.
 # Different => it decomposes:
@@ -112,7 +111,8 @@ compare_file() {
     esac
     # optional diffoscope evidence
     if command -v diffoscope >/dev/null 2>&1; then
-        local ds="$ROOT/build/.compare-diffoscope-$(basename "$name").txt"
+        local ds
+        ds="$ROOT/build/.compare-diffoscope-$(basename "$name").txt"
         diffoscope --no-progress --text "$ds" "$fa" "$fb" >/dev/null 2>&1 || true
         note "    diffoscope: $ds"
     fi
@@ -153,7 +153,7 @@ if [ -n "$LAYERS_A" ] && [ -n "$LAYERS_B" ]; then
 fi
 
 if [ -n "$PAYLOAD_A" ] && [ -n "$PAYLOAD_B" ]; then
-    note "== Magnetar payload ($PAYLOAD_A vs $PAYLOAD_B) =="
+    note "== exported payload ($PAYLOAD_A vs $PAYLOAD_B) =="
     for d in "$PAYLOAD_A" "$PAYLOAD_B"; do
         [ -d "$d" ] || { note "  payload dir missing: $d"; RESULTS+=("payload	missing	$d		"); FAILS=1; }
     done
@@ -168,7 +168,7 @@ if [ -n "$PAYLOAD_A" ] && [ -n "$PAYLOAD_B" ]; then
         esac
         compare_file "payload/$f" "$PAYLOAD_A/$f" "$PAYLOAD_B/$f" "$kind"
     done < <( { ls -1 "$PAYLOAD_A" 2>/dev/null; ls -1 "$PAYLOAD_B" 2>/dev/null; } \
-              | grep -E '^(base\.squashfs|ncz-[a-z]+-[a-z0-9]+\.tar\.gz(\.sha256)?)$' | LC_ALL=C sort -u )
+              | grep -E '^(base\.squashfs|desktop(-hotfix)?\.(squashfs|overlay-manifest)|ncz-[a-z]+-[a-z0-9]+\.tar\.gz)(\.sha256)?$' | LC_ALL=C sort -u )
 fi
 
 # JSON report -- emitted by python so paths/names are properly escaped (a raw

@@ -5,7 +5,7 @@
 # on operator opt-in. No root, no hardware: /lib/modules, /etc, the installer
 # meta dir and /sys/bus/pci/devices are all fixture directories.
 #
-# Evidence: a test machine (ASUS GU502LV, non-T2) 2026-11-02 boot log
+# Evidence: the ASUS test laptop (GU502LV, non-T2) 2026-11-02 boot log
 #   "Error: Driver 'pcspkr' is already registered, aborting..."
 #   "ucsi_ccg 5-0008: probe with driver ucsi_ccg failed with error -110"
 set -uo pipefail

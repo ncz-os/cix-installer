@@ -33,6 +33,34 @@ partition** option is ticked. OpenSSH and telnetd are on every install.
 | **ncz-failsafe** | 2323 | published break-glass default (set in `post-install/37-failsafe-access.sh`), **change it** | static busybox telnetd → root recovery shell |
 | **ncz-recovery** container | 22 *(its own IP)* | published break-glass default (set in `build/build-mgmt-rootfs.sh`), **change it** | `systemd-nspawn`, MACVLAN — appears as a **separate host** on your LAN |
 
+### The nspawn entry is present on every install (and that is not a selection)
+
+The `ncz-boot-fixes` package ships a *default* machine file for the recovery
+container and links it into `/etc` when it is activated
+(`/etc/systemd/nspawn/ncz-recovery.nspawn` →
+`/usr/share/ncz-boot-fixes/defaults/systemd/nspawn/ncz-recovery.nspawn`). The
+package is on every image, so **that symlink exists on every install**,
+including the ones where the management-container option was left unticked.
+
+The link is the package's default, not the selection. What the option actually
+installs is the rest of the tier: the failsafe console on :2323
+(`/opt/ncz-failsafe`, `ncz-failsafe.service`) and the container payload itself
+(the `ncz-recovery` machine tree under `/var/lib/machines/`, prepared by
+`ncz-recovery-init.service`). The packaged units gate all of it on the
+recorded selection (`/usr/lib/ncz/ncz-recovery-selected` reads
+`/etc/cix-installer/COMPONENTS`), so an install without the option simply
+never starts the container.
+
+The installed-target verifier (`build/verify-installed-target.sh`) follows the
+same rule: for `/etc/systemd/nspawn/ncz-recovery.nspawn` it treats the
+package-default symlink as "not a signal" in either direction, and only a
+real entry (a regular file, or a link to something else) counts as the
+selection. With the option ticked the entry must still resolve to a real
+file, so a missing or dangling entry still fails the gate. The other two
+recovery paths (`ncz-failsafe.service`, `/opt/ncz-failsafe/bin/busybox`) are
+only installed by the option, so for those the plain presence check is the
+right one.
+
 ### About the default logins
 
 The installer diagnostics login and the rescue partition login are listed,
@@ -123,7 +151,44 @@ posture, and we do not pretend otherwise.
 
 ---
 
-## Turning it off
+## Changing installed access
+
+Use the installed root-only control. Choices are stored in
+`/etc/ncz/remote-access.conf` and setup hooks preserve them across reruns.
+
+```sh
+sudo ncz-remote-access telnet off
+sudo ncz-remote-access ssh off
+sudo ncz-remote-access failsafe off
+sudo ncz-remote-access status
+```
+
+Each service accepts `on`, `off`, or `status`; `--dry-run` previews changes.
+SSH refuses to disable itself from an SSH session unless `--force` is supplied.
+Turning off both SSH and telnet leaves access through the local console, the
+optional :2323 failsafe, or the recovery container. The failsafe console is
+the break-glass path; turning it off removes that lockout recovery.
+
+### Choosing at install time
+
+The interactive installer shows a **Remote access** screen right after the
+optional components. It lists SSH (port 22, encrypted), telnet (port 23) and
+the failsafe console (port 2323); all three are ticked by default, so pressing
+Enter gives exactly the behaviour described above. Telnet and the failsafe
+console send passwords as plain text: untick them on shared or untrusted
+networks. The screen only appears on interactive installs.
+
+The choice is written to `/etc/ncz/remote-access.conf` (`ssh=`, `telnet=`,
+`failsafe=`, each `on` or `off`) and the setup hooks honour it. A missing file
+or any value other than `on`/`off` means on. The rescue partition is a
+recovery tool and keeps its own telnet console regardless of this choice.
+
+Unattended installs skip the screen and use, per key, the first that is set:
+the kernel command line (`ncz_ssh=`, `ncz_telnet=`, `ncz_failsafe=`), then a
+d-i preseed value (`d-i ncz_ssh string off`, and so on), then on. An
+`ncz_components=` list never changes remote access.
+
+## Other access choices
 
 ### Everything at once
 
@@ -143,24 +208,6 @@ have worked -- confirm with the `ss` check at the end of this page, which is
 the authoritative test.
 
 Then harden SSH (see below). Verify with the checks at the end of this page.
-
-### Telnet only
-
-```bash
-sudo systemctl disable --now openbsd-inetd
-# and remove it entirely if you prefer:
-sudo apt-get purge -y inetutils-telnetd openbsd-inetd
-```
-
-### The failsafe console (:2323)
-
-```bash
-sudo systemctl disable --now ncz-failsafe.service
-sudo systemctl mask ncz-failsafe.service     # prevents re-enable by an update
-```
-
-`mask` matters here: this unit is intended to be hard to lose, so a plain
-`disable` may not be enough if a later package update re-enables it.
 
 ### The recovery container
 

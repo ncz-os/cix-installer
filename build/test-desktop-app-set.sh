@@ -124,7 +124,7 @@ fi
 echo "== 5. PipeWire plugins and mtp-probe"
 # wireplumber logged "SPA handle 'api.bluez5.enum.dbus' could not be loaded" at
 # every login and udev "Failed to find and pin callout binary
-# /usr/lib/udev/mtp-probe" for every USB device (two test machines, 2026-10-26).
+# /usr/lib/udev/mtp-probe" for every USB device (a T2 test laptop/a T2 test laptop, 2026-10-26).
 for m in desktop desktop-amd64; do
     miss=""; for p in libspa-0.2-bluetooth libspa-0.2-libcamera libcamera-ipa libmtp-runtime; do
         seeds "$ROOT/manifests/$m.pkgs" | grep -x -- "$p" >/dev/null || miss="$miss $p"

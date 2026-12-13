@@ -42,12 +42,34 @@ esac
 unset _ncz_pg_arch
 set -euo pipefail
 # Install feedback (lib/progress-msg.sh): one honest status line while this runs.
-_pm="$(dirname "$0")/lib/progress-msg.sh"; [ -r "$_pm" ] || _pm=/usr/local/lib/cix-installer/post-install/lib/progress-msg.sh
+_SELF="$(readlink -f "$0")"
+_pm="$(dirname "$_SELF")/lib/progress-msg.sh"; [ -r "$_pm" ] || _pm=/usr/local/lib/cix-installer/post-install/lib/progress-msg.sh
+# shellcheck source=lib/progress-msg.sh
 [ -r "$_pm" ] && . "$_pm"
 command -v ncz_msg >/dev/null 2>&1 && ncz_msg "Kernel: installing the NCZ kernel and building its modules (a few minutes; log: /var/log/cix-install/10-our-kernel.log)"
 
 INSTALLER_META=/usr/local/lib/cix-installer
-HERE="$(dirname "$0")"
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+KL_LIB="${NCZ_KERNEL_LINES_LIB:-}"
+[ -n "$KL_LIB" ] || KL_LIB="$HERE/lib/kernel-lines.sh"
+[ -r "$KL_LIB" ] || KL_LIB="$HERE/../build/lib/kernel-lines.sh"
+[ -r "$KL_LIB" ] || KL_LIB="$INSTALLER_META/build/lib/kernel-lines.sh"
+[ -r "$KL_LIB" ] || KL_LIB="$INSTALLER_META/lib/kernel-lines.sh"
+[ -r "$KL_LIB" ] || { echo "ERROR: kernel-lines helper is missing" >&2; exit 1; }
+# shellcheck source=../build/lib/kernel-lines.sh
+. "$KL_LIB"
+
+# ncz_kl_all_kvers prints ONE KVER PER LINE. A space-delimited membership test
+# (`case " $KERNEL_VERS " in *" $kver "*)`) never matches a newline-separated
+# list -- the adjacent delimiter is \n, not a space -- so BOTH freshly installed
+# kernels would be pruned. Match by exact line equality instead.
+ncz_kver_wanted() {  # <kver>; reads the newline-separated $KERNEL_VERS
+    local _want
+    for _want in $KERNEL_VERS; do
+        [ "$1" = "$_want" ] && return 0
+    done
+    return 1
+}
 
 # Debian-kernel blocking policy (since 2026-10-04). The apt
 # preferences pin MUST be installed before ANY apt operation -- including the
@@ -88,15 +110,31 @@ if [ -f "$INSTALLER_META/KVER_NEXT" ]; then
 fi
 
 if [ -z "$KVER_NEXT" ]; then
-    echo "ERROR: no KVER_NEXT sidecar present (the mainline kernel is the only shipping channel)"
-    exit 1
+    # /etc/ncz/flavour is written by 49-flavour-marker.sh, which runs AFTER this
+    # hook (order 49 > 10). On a fresh install it does not exist yet, so resolve
+    # the variant from the SAME source that hook uses -- BUILD_VARIANT env, then
+    # the late.sh-stamped BUILD_VARIANT file -- otherwise a fresh server install
+    # silently defaults to the desktop kernel. /etc/ncz/flavour still wins when
+    # present (re-run / already-marked systems).
+    _variant="${BUILD_VARIANT:-}"
+    if [ -z "$_variant" ] && [ -r "$INSTALLER_META/BUILD_VARIANT" ]; then
+        _variant=$(tr -d '[:space:]' < "$INSTALLER_META/BUILD_VARIANT")
+    fi
+    case "$_variant" in
+        server|headless) _flavour=server ;;
+        desktop|"")      _flavour=desktop ;;
+        *) echo "ERROR: invalid BUILD_VARIANT '$_variant'" >&2; exit 1 ;;
+    esac
+    if [ -r /etc/ncz/flavour ]; then _flavour="$(tr -d ' \t\r\n' < /etc/ncz/flavour)"; fi
+    case "$_flavour" in desktop|server) ;; *) echo "ERROR: invalid /etc/ncz/flavour '$_flavour'" >&2; exit 1 ;; esac
+    KVER_NEXT="$(ncz_kl_default_kver "$_flavour" arm64)" || { echo "ERROR: cannot resolve $_flavour default Sky1 kernel" >&2; exit 1; }
 fi
 
 # KVER_NEXT is the historical sidecar name; under the unified 7.3 policy it
 # carries the one shipping kernel KVER, packaged as linux-image-cixmini. The
 # retired KVER_EDGE sidecar (a second experimental kernel line) is gone.
 
-echo "[10] installing kernel via apt — default=$KVER_NEXT"
+echo "[10] installing both contract kernel lines; selected default=$KVER_NEXT"
 
 local_deb() {
     pattern="$1"
@@ -184,74 +222,38 @@ else
 fi
 
 INSTALLED_KERNELS=0
-
-if [ -n "$KVER_NEXT" ]; then
-    CIXBOOT_DEB=$(local_deb 'cixmini-boot_*.deb')
-    USBRECOVERY_DEB=$(local_deb 'ncz-usb-recovery_*.deb')
-    # Pinned to KVER_NEXT (the mainline sidecar), never "newest in the pool":
-    # local_deb() takes the sort -V maximum, so a leftover 7.3.0-rc5 deb in
-    # the pool would otherwise beat 7.2.8 (2026-09-28 vendor-mirror incident).
-    HEADERS_DEB=$(local_deb "linux-headers-cixmini_${KVER_NEXT}+*.deb")
-    IMAGE_DEB=$(local_deb "linux-image-cixmini_${KVER_NEXT}+*.deb")
-    echo "  [kernel] apt-get install linux-image-cixmini"
-    # r203: --force-overwrite. Edge kernel packages can transiently ship
-    # the SAME versioned /boot files (e.g. a baked edge at 7.2.0-sky1-ncz+rN
-    # and an incoming edge at 7.2.0-sky1-ncz+rN+1 both own
-    # /boot/config-7.2.0-sky1-ncz), so dpkg aborts the unpack with a
-    # cross-package overwrite error — which, under `set -e`, killed the
-    # whole hook -> REQUIRED_PHASE_OK=0 -> 70-bootloader skipped -> empty ESP
-    # -> r174 "not bootable" -> "late.sh failed". The package is first-party
-    # and the colliding file is a benign kernel config/vmlinuz whose final
-    # owner is correct once both versions settle, so force-overwrite is safe.
-    if [ -n "$CIXBOOT_DEB" ] && [ -n "$USBRECOVERY_DEB" ] && \
-       [ -n "$HEADERS_DEB" ] && [ -n "$IMAGE_DEB" ]; then
-        echo "    installing embedded kernel debs with dpkg:"
-        echo "      $(basename "$CIXBOOT_DEB")"
-        echo "      $(basename "$USBRECOVERY_DEB")"
-        echo "      $(basename "$HEADERS_DEB")"
-        echo "      $(basename "$IMAGE_DEB")"
-        dpkg -i --force-overwrite --force-depends \
-            "$USBRECOVERY_DEB" "$CIXBOOT_DEB" "$HEADERS_DEB" "$IMAGE_DEB"
+KERNEL_VERS="$(ncz_kl_all_kvers arm64)" || { echo "ERROR: cannot resolve both Sky1 kernel lines" >&2; exit 1; }
+CIXBOOT_DEB=$(local_deb 'cixmini-boot_*.deb')
+USBRECOVERY_DEB=$(local_deb 'ncz-usb-recovery_*.deb')
+_install_args=()
+[ -n "$CIXBOOT_DEB" ] && _install_args+=("$CIXBOOT_DEB")
+[ -n "$USBRECOVERY_DEB" ] && _install_args+=("$USBRECOVERY_DEB")
+for _line in stable next; do
+    _kv="$(ncz_kl_kver "$_line" arm64)" || { echo "ERROR: cannot resolve Sky1 $_line KVER" >&2; exit 1; }
+    _pkgver="$(ncz_kl_pkg "$_line" arm64)" || { echo "ERROR: cannot resolve Sky1 $_line package version" >&2; exit 1; }
+    _image_pkg="linux-image-$_kv"
+    _headers_pkg="linux-headers-$_kv"
+    _image_deb=$(local_deb "${_image_pkg}_${_pkgver}_arm64.deb")
+    _headers_deb=$(local_deb "${_headers_pkg}_${_pkgver}_arm64.deb")
+    if [ -n "$_image_deb" ] && [ -n "$_headers_deb" ]; then
+        _install_args+=("$_headers_deb" "$_image_deb")
     else
-        echo "    WARN: embedded kernel deb set incomplete — falling back to apt, pinned to $KVER_NEXT"
-        # Pinned like the embedded path: a bare package name would take the
-        # newest linux-image-cixmini any configured source offers, which is
-        # how a test rc kernel reaches a shipping install.
-        _pin_ver=$(apt-cache madison linux-image-cixmini 2>/dev/null \
-            | awk -F'|' '{gsub(/ /, "", $2); print $2}' \
-            | grep -F -- "${KVER_NEXT}+r" | sort -V | tail -1 || true)
-        if [ -n "$_pin_ver" ]; then
-            apt-get install -y --no-install-recommends \
-                -o Dpkg::Options::=--force-overwrite "linux-image-cixmini=$_pin_ver"
-        else
-            echo "    WARN: no linux-image-cixmini ${KVER_NEXT}+r* in any apt source — not installing an unpinned kernel"
-        fi
+        _install_args+=("$_headers_pkg=$_pkgver" "$_image_pkg=$_pkgver")
     fi
-    edge_ok=1
-    if [ ! -s "/boot/vmlinuz-$KVER_NEXT" ]; then
-        echo "WARN: linux-image-cixmini installed, but /boot/vmlinuz-$KVER_NEXT is missing"
-        echo "      (KVER_NEXT sidecar / Buildkite package drift). /boot contents:"; ls -la /boot 2>&1
-        edge_ok=0
-    else
-        modcount=$(find "/usr/lib/modules/$KVER_NEXT" \( -name '*.ko' -o -name '*.ko.xz' \) 2>/dev/null | wc -l)
-        [ "$modcount" -lt 50 ] && { echo "WARN: [kernel] modules dir suspiciously small (.ko=$modcount) — kernel unusable"; edge_ok=0; }
-    fi
-    if [ "$edge_ok" = 1 ]; then
-        echo "    OK: /boot/vmlinuz-$KVER_NEXT + $modcount .ko modules"
-        INSTALLED_KERNELS=$((INSTALLED_KERNELS + 1))
-    else
-        # r201: this is the only kernel. A drifted/broken kernel package
-        # must NOT abort Phase 1 (that would skip the bootloader + ALL
-        # Phase-2 software and leave an unbootable install). Drop the
-        # KVER_NEXT sidecar so 70-bootloader makes no entry pointing at a
-        # missing kernel and the post-install fails the kernel guard below.
-        echo "WARN: kernel unavailable — Phase 1 cannot continue."
-        rm -f "$INSTALLER_META/KVER_NEXT" /etc/cix-installer/KVER_NEXT 2>/dev/null || true
-        KVER_NEXT=""
-    fi
-else
-    echo "  [kernel] not present on the medium — skipping"
-fi
+done
+[ "${#_install_args[@]}" -gt 0 ] || { echo "ERROR: no kernel package inputs found" >&2; exit 1; }
+echo "  [kernel] installing both versioned Sky1 kernel pairs"
+apt-get install -y --no-install-recommends "${_install_args[@]}"
+for _kv in $KERNEL_VERS; do
+    [ -s "/boot/vmlinuz-$_kv" ] || { echo "ERROR: kernel image /boot/vmlinuz-$_kv missing after install" >&2; exit 1; }
+    [ -d "/usr/lib/modules/$_kv" ] || { echo "ERROR: module tree /usr/lib/modules/$_kv missing after install" >&2; exit 1; }
+    _modcount=$(find "/usr/lib/modules/$_kv" \( -name '*.ko' -o -name '*.ko.xz' \) 2>/dev/null | wc -l)
+    [ "$_modcount" -ge 50 ] || { echo "ERROR: module tree for $_kv is incomplete ($_modcount modules)" >&2; exit 1; }
+    [ -s "/boot/initrd.img-$_kv" ] || { echo "ERROR: initramfs /boot/initrd.img-$_kv missing after install" >&2; exit 1; }
+    INSTALLED_KERNELS=$((INSTALLED_KERNELS + 1))
+    echo "    OK: $_kv installed ($_modcount modules)"
+done
+unset _line _kv _pkgver _image_pkg _headers_pkg _image_deb _headers_deb _install_args
 
 # r201: Phase-1 kernel guard — the install needs AT LEAST ONE working kernel.
 # The kernel above may have failed (so a single drifted package
@@ -263,7 +265,7 @@ if [ "$INSTALLED_KERNELS" -eq 0 ]; then
     echo "ERROR: no kernel installed (kernel install failed) — Phase 1 cannot continue."
     exit 1
 fi
-echo "[10] kernel phase OK — kernel='${KVER_NEXT:-none}'"
+echo "[10] kernel phase OK — kernels=$KERNEL_VERS"
 
 # r196c: prune orphaned /usr/lib/modules/<ver> trees that don't match
 # the kernel this hook actually installed. Confirmed 2026-07-18 on O6N:
@@ -279,7 +281,7 @@ echo "[10] kernel phase OK — kernel='${KVER_NEXT:-none}'"
 echo "[10] pruning orphaned /usr/lib/modules/* trees (not KVER_NEXT)"
 for moddir in /usr/lib/modules/*/; do
     kver="$(basename "$moddir")"
-    [ "$kver" = "$KVER_NEXT" ] && continue
+    ncz_kver_wanted "$kver" && continue
     echo "    removing orphaned module tree: $kver"
     rm -rf "$moddir"
 done
@@ -301,22 +303,22 @@ done
 # lines away — if KVER_NEXT were ever empty, NOTHING would match and this would
 # remove every kernel payload under /boot, including the one about to boot.
 # Make the invariant local and explicit.
-if [ -z "$KVER_NEXT" ]; then
-    echo "[10] WARN: KVER_NEXT is empty — SKIPPING the /boot prune" >&2
-    echo "[10]       (refusing to delete kernel payloads with nothing to compare against)" >&2
+if [ -z "$KERNEL_VERS" ]; then
+    echo "[10] ERROR: kernel KVER list is empty — refusing to prune /boot" >&2
+    exit 1
 else
-    echo "[10] pruning orphaned /boot kernel payloads (not KVER_NEXT)"
+    echo "[10] pruning orphaned /boot kernel payloads (preserving both contract KVERs)"
     for vmlinuz in /boot/vmlinuz-*; do
         [ -e "$vmlinuz" ] || continue
         kver="${vmlinuz#/boot/vmlinuz-}"
-        [ "$kver" = "$KVER_NEXT" ] && continue
+        ncz_kver_wanted "$kver" && continue
         echo "    removing orphaned boot payload: $kver"
         rm -f "/boot/vmlinuz-$kver" "/boot/initrd.img-$kver" \
               "/boot/System.map-$kver" "/boot/config-$kver"
     done
 fi
 
-[ -n "$KVER_NEXT" ] && depmod -a "$KVER_NEXT" 2>/dev/null || true
+for _kv in $KERNEL_VERS; do depmod -a "$_kv"; done
 
 if [ "$INSTALLED_KERNELS" -eq 0 ]; then
     echo "[10] ERROR: no kernel packages were installed"
@@ -487,30 +489,23 @@ rebuild_host_tools() {
     fi
 }
 
-install_kernel_headers "$KVER_NEXT" mainline || true
+for _line in stable next; do
+    _kv="$(ncz_kl_kver "$_line" arm64)" || { echo "ERROR: cannot resolve $_line headers KVER" >&2; exit 1; }
+    install_kernel_headers "$_kv" "$_line" || { echo "ERROR: headers unavailable for $_kv" >&2; exit 1; }
+done
 
 # Kernel line policy (2026-10-05 unified 7.3; line switch to 7.4 by
 # operator 2026-11-09 22:20Z): only the 7.3/7.4 lines may ship.
 # A 7.2.x sidecar is refused here so the install fails closed rather than
 # silently booting a retired kernel. (The build-time verifier is the primary
 # gate; this is defence in depth on the target.)
-case "$KVER_NEXT" in
-    7.3.*|7.3-*|7.4.*|7.4-*) ;;
-    *)
-        echo "ERROR: KVER_NEXT='$KVER_NEXT' is not the unified 7.3/7.4 kernel line (2026-11-09 line switch)." >&2
-        echo "       Refusing to install a retired kernel." >&2
-        exit 1 ;;
-esac
-
-for kver in $KVER_NEXT; do
+for kver in $KERNEL_VERS; do
     [ -z "$kver" ] && continue
     if [ -f "/lib/modules/$kver/build/Makefile" ]; then
         echo "    headers OK for $kver (/lib/modules/$kver/build present — DKMS can rebuild)"
     else
-        echo "    WARN: no kernel headers for $kver (/lib/modules/$kver/build/Makefile absent)" \
-             "— DKMS rebuild blocked on target." >&2
-        echo "          Remediation: build/extract-kernel-headers.sh --kernel-src <tree> --kver $kver" \
-             "--output assets/kernel/mainline/headers-cixmini.tar.zst, then rebuild the image." >&2
+        echo "    ERROR: required headers tree missing for $kver (/lib/modules/$kver/build/Makefile absent)" >&2
+        exit 1
     fi
 done
 
@@ -520,8 +515,7 @@ apt-get autoremove -y --purge || true
 
 echo ""
 echo "Kernel summary:"
-[ -n "$KVER_NEXT" ] && ls -lh "/boot/vmlinuz-$KVER_NEXT" 2>/dev/null || true
+for _kv in $KERNEL_VERS; do ls -lh "/boot/vmlinuz-$_kv"; done
 echo ""
 echo "Module trees:"
-[ -n "$KVER_NEXT" ] && [ -d "/lib/modules/$KVER_NEXT" ] && \
-    { echo "  --- $KVER_NEXT ---"; ls "/lib/modules/$KVER_NEXT" | head -5; } || true
+for _kv in $KERNEL_VERS; do echo "  --- $_kv ---"; ls "/lib/modules/$_kv" | head -5 || true; done

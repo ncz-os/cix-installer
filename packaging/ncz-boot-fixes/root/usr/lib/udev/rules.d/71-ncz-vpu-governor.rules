@@ -1,0 +1,3 @@
+# Sky1 VPU devfreq -> performance. Non-blocking: tag the device, let systemd
+# start ncz-vpu-governor.service. See post-install/43-hw-quirks.sh.
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="CIXH3010:00", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ncz-vpu-governor.service"

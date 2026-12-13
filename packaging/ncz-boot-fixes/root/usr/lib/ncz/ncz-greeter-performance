@@ -1,0 +1,4 @@
+#!/bin/sh
+[ ! -e /etc/ncz/no-auto-fixes ] || exit 0
+[ "$(uname -m)" = aarch64 ] || exit 0
+exec /usr/lib/ncz/ncz-performance-mode on

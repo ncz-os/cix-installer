@@ -12,7 +12,8 @@ set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-GEN="$HERE/gen-components-registry.py"
+# NCZ_TEST_GENERATOR is the old name of this override; still honoured.
+GEN="${NCZ_COMPONENTS_GENERATOR:-${NCZ_TEST_GENERATOR:-$HERE/gen-components-registry.py}}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/components-generate.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -27,6 +28,41 @@ cp "$ROOT/manifests/"*.pkgs "$WORK/manifests/"
 cp "$ROOT/build/build-desktop-mirror.sh" "$WORK/build/"
 cp "$ROOT/build/arch-parity-allowlist.tsv" "$WORK/build/"
 cp "$GEN" "$WORK/build/"
+mkdir -p "$WORK/assets/kernel" && cp "$ROOT/assets/kernel/KERNEL-LINES" "$WORK/assets/kernel/"   # the generator derives the Sky1 kernel image rows from it
+
+# Full regeneration must match the committed registry.
+if python3 "$GEN" --root "$ROOT" --out "$WORK/components.tsv" > "$WORK/regen.log" 2>&1 &&
+   diff -u "$ROOT/manifests/components.tsv" "$WORK/components.tsv" > "$WORK/regen.diff"; then
+    pass "full registry regeneration matches committed file"
+else
+    fail "full registry regeneration matches committed file" "$(cat "$WORK/regen.log" "$WORK/regen.diff" 2>/dev/null)"
+fi
+
+# A missing fix-package version must stop generation with an actionable message.
+if python3 - "$GEN" "$ROOT" "$WORK/missing.tsv" > "$WORK/missing.log" 2>&1 <<'PYTEST'
+import importlib.util
+from pathlib import Path
+import sys
+
+spec = importlib.util.spec_from_file_location("registry_generator", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+version_file = Path(sys.argv[2]) / "packaging/ncz-boot-fixes/version"
+is_file = Path.is_file
+Path.is_file = lambda path: False if path == version_file else is_file(path)
+try:
+    module.main(["--root", sys.argv[2], "--out", sys.argv[3]])
+except SystemExit as exc:
+    message = str(exc)
+    if "ncz-boot-fixes" in message and str(version_file) in message and "missing" in message:
+        sys.exit(0)
+sys.exit(1)
+PYTEST
+then
+    pass "missing fix-package version reports the package and file"
+else
+    fail "missing fix-package version reports the package and file" "$(cat "$WORK/missing.log")"
+fi
 
 # --- pass-after: an unchanged copy regenerates byte-identical -------------
 out=$(python3 "$WORK/build/gen-components-registry.py" --root "$WORK" \

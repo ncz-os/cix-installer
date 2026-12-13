@@ -27,7 +27,7 @@ the instance that bound the socket (reported by make_listen_socket()'s "owned"
 out-parameter) unlinks it on teardown. Cleanup uses a single fail path so both
 fds are always closed and only a socket this process created is unlinked. The
 probe/unlink/bind/listen sequence is serialized with a companion lock file
-(flock) so only one instance can reclaim the socket. The headless
+(flock) so two instances cannot both reclaim a socket (a TOCTOU). The headless
 test gains case 10: two clients at once; the second yields and the first keeps
 streaming.
 ---
@@ -76,8 +76,8 @@ index 0001d0c..5161c27 100644
 + *
 + * Serialize the probe/unlink/bind/listen sequence against a concurrent lock
 + * instance with a companion lock file. Without it, two clients that both judge
-+ * a socket stale could both unlink() and bind(), replacing a live socket.
-+ * The first client's bind()..listen() window
++ * a socket stale could both unlink() and bind() (a TOCTOU), reintroducing the
++ * clobber this fix removes, and the first client's bind()..listen() window
 + * could be mistaken for a stale socket. Returns an fd to close (releasing the
 + * lock), or -1 when the lock file is unavailable -- then we proceed best-effort
 + * rather than refuse to lock. */

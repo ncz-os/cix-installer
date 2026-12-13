@@ -1,114 +1,112 @@
 {
+  "schema": 2,
   "arch": "amd64",
+  "line": "stable",
+  "kver": "7.3.8-t2-ncz",
+  "package_revision": "7.3.8-1",
+  "channel": "stable",
+  "channel_pointer": "assets/kernel/amd64-stable",
+  "artifacts_status": "staged",
   "artifacts": {
-    "BUILD-IDS.txt": {
-      "sha256": "39aa525c1564a8d67771841384fc09943f81419680019a08f4840c7ce10f07d2",
-      "size": 2167
+    "KVER": {
+      "sha256": "7f53664c41d96bfe13391deb13231e6f89d8db12d707dc420442cd6f1da1acab",
+      "size": 13
     },
-    "PROVENANCE-7.4.0-rc3-t2-ncz": {
-      "sha256": "aad01be7e26aa6228f0cc33ea62cca34b5cbf92d94596ad62af95053c0a9a5c4",
-      "size": 4457
+    "SHA256SUMS": {
+      "sha256": "51a5cd16b6e7a42b525da3a7756bb1c8c3160052ee2658427bc6a4418ebab822",
+      "size": 331
     },
-    "kernel_config_7.4.0-rc3-t2-ncz": {
-      "sha256": "a8bfedb6177bb03ef840df7f2d5c837004fcf54c22a69cd727d429531649b7e3",
-      "size": 312554
+    "kernel_config_7.3.8-t2-ncz": {
+      "sha256": "24046cc0ee3b0786f5d7d05768039e57f117add2fb73a77bed26eab90b446832",
+      "size": 309272
     },
-    "linux-headers-7.4.0-rc3-t2-ncz_7.4.0-rc3-4_amd64.deb": {
-      "sha256": "3820e8a52199d989441773dd9c623ae26f3326da51b5f2e30f512a418ec099e4",
-      "size": 10432228
+    "linux-headers-7.3.8-t2-ncz_7.3.8-1_amd64.deb": {
+      "sha256": "00b369b8ce711a2af6eca11e4e419ea402291ae1dc59225cc37e70170633e5d6",
+      "size": 10309700
     },
-    "linux-image-7.4.0-rc3-t2-ncz_7.4.0-rc3-4_amd64.deb": {
-      "sha256": "6a37db0b12ceed4e7d298303c5a0397b59578d389062bf6af4ae34e907e4c121",
-      "size": 110328692
+    "linux-image-7.3.8-t2-ncz_7.3.8-1_amd64.deb": {
+      "sha256": "443ec2a3ea10cd0cfce32cafdc0bbd9f11b84843b8523f072c022650371c5233",
+      "size": 110080084
+    },
+    "linux-libc-dev_7.3.8-1-forky_amd64.deb": {
+      "sha256": "2d3d471e905e085efd0d147fba5aeeb07938a78e3225ac2844183df7106a72ea",
+      "size": 1521012
+    },
+    "sha256-forky": {
+      "sha256": "bb8304804ae20d80e639e003a28ec43ed448d632603f9b6553709d68af813a30",
+      "size": 328
     }
   },
-  "build_evidence": "Artifact store pool kernel-staging/amd64-stable-7.4.0-rc3-4-20261118 (artifact store; SHA256SUMS verified, PROVENANCE, VERIFY.txt 26 PASS / 0 FAIL, DKMS t2smc/t2gmux/t2thunderbolt PASS, kvm-gate.out)",
-  "build_rev": "amd64-t2-7.4.0-rc3-4-20261118",
-  "channel": "default",
-  "channel_pointer": "assets/kernel/amd64-stable",
-  "gates": {
-    "hardware_gate": "Apple MacBookPro16,1 booted this exact build on 2026-11-18 (build id matches): DPC binds on root ports 00:1b.0 and 00:1c.0, amdgpu/i915/brcmfmac/t2bce/t2smc/hid_apple loaded, no failed units, GPU power cap range 20-50 W with 7002. NOT yet run: suspend/resume, Thunderbolt plug/unplug, soak. Hardware acceptance pending.",
-    "initramfs_check": "NOT built at kernel-build time (make deb-pkg carries none); the image build's dracut path builds it.",
-    "interrupt_transcript": "n/a",
-    "kvm_gate": "PASS on the -4 build (GATE-VERDICT PASS kver=7.4.0-rc3-t2-ncz, known t2bce_ave oops: 0), kvm-gate.out in the build evidence dir.",
-    "static_gate": "VERIFY.txt 26 PASS / 0 FAIL on the -4 build; series tests 48/59/15 pass; the series carries 7002 (Navi 14 lower power limits) and Lukas Wunner's AER/DPC series v2 (7101-7107); 9013 is dropped."
-  },
-  "hardware_note": "Apple MacBookPro16,1 booted this exact build on 2026-11-18 (running build id b6eb7bc6 matches): DPC binds on root ports 00:1b.0 and 00:1c.0, GPU power cap range 20-50 W, no failed units. Suspend/resume, Thunderbolt plug/unplug and a soak are not yet run: hardware acceptance pending.",
   "identity": {
-    "config_reference": "kernel_config_7.4.0-rc3-t2-ncz in the staging pool (sha256 in artifacts).",
-    "headers_data_tar_sha256": "862b316c29ba7ebf6c4c91728885c94d111c6ed71ae3cf9b1caa2b9272dd7597",
-    "headers_deb_package": "linux-headers-7.4.0-rc3-t2-ncz",
-    "headers_deb_version": "7.4.0-rc3-4",
-    "image_data_tar_sha256": "f3295370069697b93af5497a546509e076821823f5c2f1bf7b7543b80db306a6",
-    "image_deb_package": "linux-image-7.4.0-rc3-t2-ncz",
-    "image_deb_version": "7.4.0-rc3-4",
-    "kernel_release": "7.4.0-rc3-t2-ncz",
-    "module_compression": "none (0 compressed .ko of 6884)",
-    "module_count": 6884,
-    "module_vermagic": "7.4.0-rc3-t2-ncz SMP preempt mod_unload modversions",
-    "vmlinux_build_id": "b6eb7bc645770de185d86873462c3d93f0966d27",
-    "vmlinuz_sha256": "bad861543b6891d03886fa87a9b18125cbbc41cc5853c4bc36be3fceecc38934"
+    "kernel_release": "7.3.8-t2-ncz",
+    "image_deb_package": "linux-image-7.3.8-t2-ncz",
+    "headers_deb_package": "linux-headers-7.3.8-t2-ncz",
+    "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves (the pool's SHA256SUMS was checked against them, never trusted on its own). vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.3.8-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives). No BUILD-IDS.txt is staged in this pool; the running build-id e0121ad90e583f4e2a158efb008822270e3f6f9c is read from the staged vmlinux (readelf -n) and recorded only in the provenance below.",
+    "vmlinuz_sha256": "45d2a12ca1cd1c3be799a3b2d1db49b02f4e44acb88de59aae9836273f3a967d"
   },
-  "kver": "7.4.0-rc3-t2-ncz",
-  "note": "amd64 kernel repin 7.3.4-t2-ncz+r303 -> 7.4.0-rc3-t2-ncz / 7.4.0-rc3-2 (operator 2026-11-16: 'release will use 7.4 kernel, no edge and 7.3 will be retired'; 26.10 Cygnus PR4). 7.4 is the ONLY amd64 kernel line: the 7.3.x series is retired (no default, no rescue, no installer, no previous-kernel entry, no apt component for the image) and there is no edge channel. Packaging base origin/hv/lane-a-t2-9102-305b-20261116 d9d1e6b2 onto Linux v7.4-rc3 aebb7274; the release revision is 7.4.0-rc3-2, the rebuild that carries the replaced 9013 DPC patch -- the -1 debs staged 2026-11-15 are NOT the release kernel. The 7.4.0-rc3 base is accepted for this release and moves to the final 7.4 kernel in a later PATCH release. Manifest hand-authored per repo practice. Repin 7.4.0-rc3-2 -> 7.4.0-rc3-4 (operator 2026-11-18: take the Wunner AER/DPC series and the 7002 Navi 14 power-limit patch into the next image round): same v7.4-rc3 base, 32-entry series.",
-  "package_revision": "7.4.0-rc3-4",
-  "policy": "assets/kernel/default-kernel.json + assets/kernel/KERNEL-POLICY (DEFAULT_BASE=7.4, RC_DEFAULT_ALLOWED=1 for the accepted 7.4.0-rc3 base, EDGE_ENABLED=0) + assets/kernel/KERNEL-LIFECYCLE (MIN_VERSION 7.4.0-rc3; CURRENT 7.4.0-rc3-t2-ncz / 7.4.0-rc3-4)",
-  "schema": 1,
-  "source": {
-    "applied_patch_count": 32,
-    "applied_patches": [
-      "1001",
-      "1002",
-      "1003",
-      "2008",
-      "2009",
-      "2010",
-      "4001",
-      "4004",
-      "6001",
-      "6002",
-      "6003",
-      "7001",
-      "7002",
-      "7101",
-      "7102",
-      "7103",
-      "7104",
-      "7105",
-      "7106",
-      "7107",
-      "8001",
-      "8002",
-      "8003",
-      "9001",
-      "9002",
-      "9014",
-      "9101",
-      "9102",
-      "9103",
-      "9503",
-      "9006",
-      "9508"
-    ],
-    "base_commit": "aebb7274476403040d582c61478df8f4a7bf9cd3",
-    "base_tag": "v7.4-rc3",
-    "build_host": "Debian forky (kernel build container), gcc Debian 16.2.0, CONFIG=ubuntu, patch series 7.4",
-    "built_utc": "2026-11-18T19:02:30Z",
-    "held_not_applied": [],
-    "kernel_ref": "v7.4-rc3 (aebb7274)",
-    "kernel_tag_object": null,
-    "kernel_tarball_sha256": null,
-    "patch_list_sha256": "e70ab80e147c4050355efa68b16aa3e6046fb481fc1b0a0625ec3e94aa112db0",
-    "patch_queue_note": "7.4.0-rc3-4 patch queue, 32 entries, all applied by the build's patch -p1 -F0 with offsets only (0 dropped): the earlier 25-entry -2 queue (vs the retired 7.3.4 line it dropped 4003, 5001, 5002, 9504, 9506 and added 8003, 9006, 9014, 9103), plus 7002 (Navi 14 lower power limits on Apple Macs) and Lukas Wunner's PCI DPC/AER series v2 as 7101-7107; 9013 (portdrv DPC gate) is dropped because the series replaces it (it stays in the repo for the 7.3 line). Kernel base aebb7274 (v7.4-rc3); packaging base aa700c24 (hv/lane-a-t2-wunner-aer-20261118).",
-    "t2_aer_note": "9011's quirk_no_aer_anfe is upstream in v7.4-rc3 and is not in the 7.4 series; 9013 (portdrv DPC gate) is replaced by the 7101-7107 series, which makes DPC bind on AER-incapable ports (Cannon Lake root ports 00:1b.0/00:1c.0 on MacBookPro16,1)",
-    "t2_aer_patch": "patches/7.4/7101-7107 (Lukas Wunner PCI DPC/AER series v2, 2026-11-18); replaces 9013",
-    "t2_branch": "hv/lane-a-t2-wunner-aer-20261118",
-    "t2_cyclops_note": "Patch 2010 restores the upstream boot-GPU guard in vga_switcheroo_client_probe_defer() scoped to non-T2 Apple; carried in the 7.4 series (applied within the 25-entry list, offset -2,-2).",
-    "t2_cyclops_patch": "patches/2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch",
-    "t2_repo": "amd64-kernel-t2",
-    "t2_repo_commit": "aa700c24388c520782489b1e37b973b9d97384b2",
-    "t2_wifi_patch": "patches/9503-wifi-brcmfmac-handle-missing-D3-ACK-on-BCM4377-T2-Macs.patch + patches/9006-wifi-brcmfmac-keep-ARP-and-ND-offload-off-on-the-BCM4364.patch"
+  "staging_pool_relative": "yocto-shared/kernel-staging/amd64-stable-7.3.8-20261206",
+  "required_source": {
+    "t2_cyclops_patch": "2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch",
+    "t2_cyclops_patch_sha256": "74e6742a962bbac0e62fa8737770a8095da3bc00d11c98c1289e149912662f0b",
+    "skipped_patches": "<none>",
+    "patch_series": "7.3",
+    "kernel_ref": "v7.3.8",
+    "t2_repo_commit": "dc8a680",
+    "t2_repo_branch": "t2-738-port-20261206",
+    "note": "the staged 7.3.8-t2-ncz build carries the 2010 boot-GPU fix, skipped_patches=<none>, patch series 7.3; the 31-patch list (patch_list_sha256 28d3a5836702fac73555b5ad21ce1d57d2b1e7b79202d565b1ccc6857973e019) is byte-identical to the 7.3.7 build's list, so no new or 7.4-only kernel patch was introduced; no Sinty patch is present. Source: the build store amd64-kernel-t2.git branch t2-738-port-20261206 @dc8a6804765728df72a6ced00bac858fc645b2ef (kernel v7.3.8 base, 5c986616994475d0e5f56f22dfddd2fadcd2c07b)."
   },
-  "staged_utc": "2026-11-18",
-  "staging_pool_relative": "kernel-staging/amd64-stable-7.4.0-rc3-4-20261118"
+  "note": "amd64 STABLE line pin (two-line matrix; operator 2026-12-06): 7.3.8-t2-ncz, package revision 7.3.8-1, derived from assets/kernel/KERNEL-LINES (KVER_stable_amd64 / PKG_stable_amd64). 7.3.8 supersedes 7.3.7 on amd64; 7.3.7 and 7.3.6 are superseded, not fallbacks. The stable line is the Server default, the Desktop \"Stable\" extra entry, and the installer/recovery/rescue kernel on every image. ARM64 does NOT move (KVER_stable_arm64 stays 7.3.7-sky1-ncz, PKG_stable_arm64 7.3.7-sky1-ncz+r308). STAGED 2026-12-06 in yocto-shared/kernel-staging/amd64-stable-7.3.8-20261206 on the build store: artifacts{} records each staged file's sha256 and size recomputed from the pool's own files. Hardware boot validation on T2/Intel hosts is pending (per-action authorization).",
+  "previous_build": {
+    "kver": "7.3.7-t2-ncz",
+    "package_revision": "7.3.7-1",
+    "artifacts": {
+      "KVER": {
+        "sha256": "4c36afa8b782ab9abaadc37927f69cdcea1440df703d9a19e6228bec2fdee2a6",
+        "size": 12
+      },
+      "SHA256SUMS": {
+        "sha256": "35f33daadc160fe051131ff41147cf0526dc15256e93988fe3ec21c8ef7af9c6",
+        "size": 412
+      },
+      "kernel_config_7.3.7-t2-ncz": {
+        "sha256": "cf4efc10e089d768834d63cb44a99282e48e1f13d8e2307b880af407122e89c4",
+        "size": 299715
+      },
+      "linux-headers-7.3.7-t2-ncz_7.3.7-1_amd64.deb": {
+        "sha256": "493399ef8bfd4f3328f6e2a10cad1338faa3d29dc5bfca535f4c9c7305cf811f",
+        "size": 10824784
+      },
+      "linux-image-7.3.7-t2-ncz_7.3.7-1_amd64.deb": {
+        "sha256": "6d8a75e841d02b2807a1923512385a4a58dd1eceee0095fd585a5f39f4cdd9ff",
+        "size": 121511392
+      },
+      "linux-libc-dev_7.3.7-1_amd64.deb": {
+        "sha256": "074eeb8ecbe10d170b8b468133b83e129ab62f7ad22f9bcff5f0e6f39218b1c1",
+        "size": 1521128
+      },
+      "sha256": {
+        "sha256": "35f33daadc160fe051131ff41147cf0526dc15256e93988fe3ec21c8ef7af9c6",
+        "size": 412
+      }
+    },
+    "identity": {
+      "kernel_release": "7.3.7-t2-ncz",
+      "image_deb_package": "linux-image-7.3.7-t2-ncz",
+      "headers_deb_package": "linux-headers-7.3.7-t2-ncz",
+      "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves (the pool's SHA256SUMS was checked against them, never trusted on its own). vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.3.7-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives). No BUILD-IDS.txt is staged in this pool; the running build-id is recorded only in the provenance below.",
+      "vmlinuz_sha256": "4c045b327b0b1d616b4cc32d00ff983bb6ab6f619906199019d6d9a8ba07f01a"
+    },
+    "staging_pool_relative": "yocto-shared/kernel-staging/amd64-stable-7.3.7-20261130",
+    "required_source": {
+      "t2_cyclops_patch": "2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch",
+      "t2_cyclops_patch_sha256": "74e6742a962bbac0e62fa8737770a8095da3bc00d11c98c1289e149912662f0b",
+      "skipped_patches": "<none>",
+      "patch_series": "7.3",
+      "kernel_ref": "v7.3.7",
+      "t2_repo_commit": "0e725fe",
+      "t2_repo_branch": "t2-737-port-20261130",
+      "note": "the staged 7.3.7-t2-ncz build carries the 2010 boot-GPU fix, skipped_patches=<none>, patch series 7.3. Source: the build store amd64-kernel-t2.git branch t2-737-port-20261130 @0e725fe (kernel v7.3.7 base, c75c928bb4af)."
+    },
+    "note": "superseded 2026-12-06 by 7.3.8-t2-ncz; kept as read-only audit history"
+  }
 }

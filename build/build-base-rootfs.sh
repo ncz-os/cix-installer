@@ -67,7 +67,7 @@
 # Usage: bash build/build-base-rootfs.sh [chroot_dir] [out_tarball] [suite] [arch] [mirror]
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 CHROOT="${1:-$ROOT/build/base-rootfs}"
 if [ -r "$ROOT/release.conf" ]; then
@@ -113,7 +113,7 @@ case "$HOST_ARCH:$ARCH" in
         echo "[base-rootfs] cross-arch $HOST_ARCH -> $ARCH via qemu-user-static/binfmt (verified 2026-09-14, see header)"
         ;;
     aarch64:amd64)
-        echo "[base-rootfs] cross-arch $HOST_ARCH -> $ARCH via qemu-user-static/binfmt (aarch64->amd64 enabled 2026-11-11. Fedora qemu-user-static binfmt has flags:F so the interpreter is kernel-held for containers; dash-named symlink qemu-x86-64-static -> qemu-x86_64-static provided)"
+        echo "[base-rootfs] cross-arch $HOST_ARCH -> $ARCH via qemu-user-static/binfmt (aarch64->amd64 enabled 2026-11-11, an arm64 build host: Fedora qemu-user-static binfmt has flags:F so the interpreter is kernel-held for containers; dash-named symlink qemu-x86-64-static -> qemu-x86_64-static provided)"
         ;;
     *)
         echo "ERROR: unsupported host/target arch combination: $HOST_ARCH -> $ARCH" >&2

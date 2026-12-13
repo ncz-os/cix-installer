@@ -9,7 +9,7 @@
 #   T2     a 2019 MacBookPro16,1 (Apple T2 bridge [106b:1801], AMD Navi14 GPU)
 #   Arrow  an Arrow Lake desktop: Intel Core Ultra 9 285K, iGPU + Intel NPU
 #   NVIDIA an amd64 desktop with an RTX 3060 (GA106) and no NPU
-#   CIX    an O6N / a test machine: CIX Sky1 (CP8180), on-SoC Mali-G720 (a platform
+#   CIX    an O6N: CIX Sky1 (CP8180), on-SoC Mali-G720 (a platform
 #          device, not PCI; mid, MINOR-005), on-SoC NPU/VPU
 #
 # plus: ASCII-only output, the skip rules (never a dialog in an automated
@@ -66,6 +66,7 @@ run() { # NAME MODE [extra env...] -> body on stdout
     env NCZ_HW_PROC="$d/proc" NCZ_HW_SYS="$d/sys" NCZ_HW_DMI="$d/sys/class/dmi/id" \
         NCZ_HW_CMDLINE="$d/proc/cmdline" NCZ_HW_STATE="$d/state/.ncz-hwsummary-shown" \
         NCZ_TMP="$d/state" NCZ_UI_SH=/nonexistent NCZ_UI_PAYLOAD=/nonexistent NCZ_CONFMODULE=/nonexistent \
+        NCZ_SYSFS_ROOT="$d/sys" \
         ${1+"$@"} \
         sh "$HS" "$m" </dev/null 2>"$T/last.err"
 }
@@ -93,10 +94,12 @@ say() {
     env NCZ_HW_PROC="$d/proc" NCZ_HW_SYS="$d/sys" NCZ_HW_DMI="$d/sys/class/dmi/id" \
         NCZ_HW_CMDLINE="$d/proc/cmdline" NCZ_HW_STATE="$d/state/.ncz-hwsummary-shown" \
         NCZ_TMP="$d/state" NCZ_UI_SH=/nonexistent NCZ_UI_PAYLOAD=/nonexistent NCZ_CONFMODULE=/nonexistent \
+        NCZ_SYSFS_ROOT="$d/sys" \
         sh "$HS" --collect </dev/null 2>&1
     env NCZ_HW_PROC="$d/proc" NCZ_HW_SYS="$d/sys" NCZ_HW_DMI="$d/sys/class/dmi/id" \
         NCZ_HW_CMDLINE="$d/proc/cmdline" NCZ_HW_STATE="$d/state/.ncz-hwsummary-shown" \
         NCZ_TMP="$d/state" NCZ_UI_SH=/nonexistent NCZ_UI_PAYLOAD=/nonexistent NCZ_CONFMODULE=/nonexistent \
+        NCZ_SYSFS_ROOT="$d/sys" \
         sh "$HS" --dialog </dev/null 2>&1
 }
 has() { # NAME DESC NEEDLE
@@ -132,7 +135,7 @@ fx arrow >/dev/null; sysv arrow "ASUS"; prod arrow "PRIME Z890-P WIFI"; bios arr
 cpu arrow "Intel(R) Core(TM) Ultra 9 285K" 24
 mem arrow 67108864
 pci arrow 0000:00:02.0 030000 8086 46a6          # Alder Lake-P iGPU (curated)
-pci arrow 0000:00:0b.0 120000 8086 ad1d          # Intel NPU, Arrow Lake (class verified on a test machine)
+pci arrow 0000:00:0b.0 120000 8086 ad1d          # Intel NPU, Arrow Lake (class as read on an Intel test host)
 disk arrow nvme0n1 1953525168 "Samsung SSD 990 PRO 1TB"
 disk arrow sda 3907029168 "WDC WD20EZBX-00A" 1 0 # removable: not a fixed disk
 disk arrow nvme0n1p2 1953510400 "partition" 0 1   # partition: not a disk
@@ -181,8 +184,8 @@ fx gr >/dev/null; sysv gr "LENOVO"; prod gr "20UH"
 cpu gr "Intel(R) Core(TM) i7-1165G7 @ 2.80GHz" 8; mem gr 16777216
 disk gr sda 976773168 "Samsung SSD 870"; disk gr vda 41943040 "virtio disk"
 pci gr 0000:01:00.0 030000 10de 2504; pci gr 0000:02:00.0 030000 10de 2504
-has gr "SATA disk listed"                "(sda): Samsung SSD 870"
-has gr "virtio disk listed"              "(vda): virtio disk"
+has gr "SATA disk listed (full label)"   "Samsung SSD 870 500 GB /dev/sda"
+has gr "virtio disk listed (full label)" "virtio disk 21 GB /dev/vda"
 has gr "i7-1165G7 is 11th generation"    "Core i, 11th generation"
 hasnt gr "two identical cards: neither called secondary" "secondary display function"
 fx sk >/dev/null; sysv sk "CIX"; prod sk "Sky1 EVB"; cpu sk "CIX Sky1 CP8180" 12
@@ -194,7 +197,7 @@ rm -f "$T/gr/state/.ncz-hwsummary-shown"
 grep  '/usr/share/debconf/confmodule' "$HS" >/dev/null && ok "--dialog sources the debconf confmodule" || bad "--dialog sources the debconf confmodule"
 grep  'debconf-loadtemplate ncz' "$HS" >/dev/null && ok "--dialog loads its template with debconf-loadtemplate" || bad "--dialog loads its template with debconf-loadtemplate"
 
-# --- O6N / a test machine (CIX Sky1) ------------------------------------------------
+# --- O6N (CIX Sky1) ------------------------------------------------
 fx cix >/dev/null; sysv cix "CIX"; prod cix "Sky1 EVB"
 cpu cix "CIX Sky1 CP8180" 12
 mem cix 16777216
@@ -383,6 +386,7 @@ if command -v busybox >/dev/null 2>&1; then
         a=$(run "$n" --collect 2>/dev/null)
         b=$(env NCZ_HW_PROC="$d/proc" NCZ_HW_SYS="$d/sys" NCZ_HW_DMI="$d/sys/class/dmi/id" \
             NCZ_HW_CMDLINE="$d/proc/cmdline" NCZ_TMP="$d/state" NCZ_UI_SH=/nonexistent \
+            NCZ_SYSFS_ROOT="$d/sys" \
             busybox sh "$HS" --collect </dev/null 2>/dev/null)
         [ -n "$a" ] && [ "$a" = "$b" ] && ok "$n: busybox sh body matches" || bad "$n: busybox sh body matches" "sh: $a" "busybox: $b"
     done

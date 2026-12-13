@@ -45,6 +45,10 @@ for _ncz_u in "${NCZ_UI_SH:-}" /ncz/ncz-ui.sh /cdrom/ncz-payload/ncz-ui.sh "$(di
 done
 command -v ncz_ui_brand >/dev/null 2>&1 || { ncz_ui_brand() { echo "NCZ-OS"; }; ncz_ui_id() { echo ""; }; ncz_ui_step() { echo "[${1}/8] "; }; }
 command -v ncz_ui_title >/dev/null 2>&1 || ncz_ui_title() { if [ -n "$1" ]; then echo "$(ncz_ui_step "$1")$(ncz_ui_brand) - $2"; else echo "$(ncz_ui_brand) - $2"; fi; }
+# ncz_disk_label (preseed/ncz-ui.sh): the one consistent disk identity shown on
+# every page. The sourcing loop above already loaded it; if the shared file is
+# missing, fall back to the bare device path rather than crashing.
+command -v ncz_disk_label >/dev/null 2>&1 || ncz_disk_label() { printf '%s\n' "$1"; }
 
 log() {
     echo "[ncz chooser] $*"
@@ -246,6 +250,10 @@ for d in $DISK_LIST; do
     NDISK=$((NDISK+1))
 done
 [ "$NDISK" -eq 0 ] && abort "no installable disk (only the install medium is present)"
+NCZ_UI_DISK_COUNT=$NDISK
+export NCZ_UI_DISK_COUNT
+CONVERGED=0
+command -v ncz_ui_converged >/dev/null 2>&1 && ncz_ui_converged && CONVERGED=1
 
 # --- choose the target disk -------------------------------------------------
 CHOSEN_DISK=""
@@ -259,8 +267,12 @@ if [ -n "$OVR_DISK" ]; then
     [ -n "$_match" ] || abort "ncz_disk=$OVR_DISK ($_ov) is not one of the whole-disk candidates:$CANDIDATES"
     CHOSEN_DISK="$_match"
     log "cmdline override: target disk = $CHOSEN_DISK (validated against candidate list)"
+elif [ "$CONVERGED" = 1 ] && [ "$NDISK" -eq 1 ]; then
+    CHOSEN_DISK=$(echo "$CANDIDATES" | awk '{print $1}')
+    log "single eligible disk selected for review: $CHOSEN_DISK"
 else
-    # ALWAYS present the disk-selection screen (operator requirement 2026-07-04):
+    # Legacy media retain the existing disk-selection screen. Converged media
+    # show it only when the operator has more than one eligible target.
     # even with a SINGLE installable disk, show the target-disk chooser so the
     # operator sees + confirms the disk that will be ERASED *before* the fs
     # chooser. The old `elif NDISK==1` branch silently auto-picked the one disk
@@ -281,23 +293,32 @@ else
     LABELS=""
     LONG=""
     for d in $CANDIDATES; do
-        _model=$(disk_model "$d"); [ -n "$_model" ] || _model="unknown model"
-        _size=$(disk_size_h "$d")
-        desc="$_model ($_size)"
+        # ncz_disk_label: the SAME identification text (model, size, device,
+        # serial) that the erase confirmation page and progress bar show, so
+        # the list the operator picks from is the list they see again.
+        desc=$(ncz_disk_label "$d")
         [ -n "$BOOT_DISK" ] && [ "$d" = "$BOOT_DISK" ] && desc="$desc - BOOT DISK"
         [ -z "$CHOICES" ] && CHOICES="$d" || CHOICES="$CHOICES, $d"
         LABELS="${LABELS:+$LABELS, }$(printf '%s' "$desc" | sed 's/,/ /g')"   # a comma would split the cdebconf Choices-C list
         LONG="${LONG:+$LONG
- }  $d - $desc"   # continuation lines need their leading space; no trailing newline (a blank line ends a template stanza)
+  }  $d - $desc"   # continuation lines need their leading space; no trailing newline (a blank line ends a template stanza)
     done
     _first=$(echo $CANDIDATES | awk '{print $1}')
+    # With several disks the operator is told that the same identification
+    # text is repeated on the confirmation page (they must match).
+    if [ "$NDISK" -gt 1 ]; then
+        _disk_note=" ${NDISK} disks found. That same description appears on the erase confirmation page."
+    else
+        _disk_note=""
+    fi
     cat > /tmp/ncz-disk.templates <<TPL
 Template: ncz/target-disk
 Type: select
 Choices-C: ${CHOICES}
 Choices: ${LABELS}
-Description: $(ncz_ui_title 6 "select the TARGET DISK (it will be ERASED)" "Choose the disk to ERASE")
- The disk you choose will be COMPLETELY ERASED and NCZ-OS installed on it.
+Description: $(ncz_ui_title 7 "select the TARGET DISK (it will be ERASED)" "Choose the disk to ERASE")
+ Choose the disk to completely erase and install NCZ-OS on.
+ ${_disk_note}
  .
  Detected disks:
  ${LONG}
@@ -325,6 +346,13 @@ TPL
     _ok=0; for d in $CANDIDATES; do [ "$d" = "$CHOSEN_DISK" ] && _ok=1 && break; done
     [ "$_ok" = 1 ] || abort "selected disk $CHOSEN_DISK is not in the candidate set"
 fi
+# CHOSEN_DISK stays the bare device path for all programmatic use (partman-auto/disk,
+# block-device and partition checks, the wipe itself). CHOSEN_DISK_LABEL carries
+# the operator-facing identity (model, size, device, serial) shown on every page.
+# The BOOT DISK marker is added here too: the running disk is never a candidate,
+# but the label must match what the selector showed.
+CHOSEN_DISK_LABEL=$(ncz_disk_label "$CHOSEN_DISK")
+[ -n "$BOOT_DISK" ] && [ "$CHOSEN_DISK" = "$BOOT_DISK" ] && CHOSEN_DISK_LABEL="$CHOSEN_DISK_LABEL - BOOT DISK"
 [ -b "$CHOSEN_DISK" ] || abort "chosen disk $CHOSEN_DISK is not a block device"
 # It must be a WHOLE disk, not a partition (defence in depth vs override/answer).
 [ -f "/sys/class/block/${CHOSEN_DISK##*/}/partition" ] && abort "chosen $CHOSEN_DISK is a partition, not a whole disk"
@@ -336,13 +364,55 @@ if is_nonusb_media_disk "$CHOSEN_DISK"; then
     abort "the target disk $CHOSEN_DISK holds the NCZ-OS installer image; install from a USB drive instead"
 fi
 
-# --- choose the root filesystem --------------------------------------------
+# --- choose the partitioning method and root filesystem --------------------
 CHOSEN_FS=""
+PARTITION_MODE=guided
+if [ "$CONVERGED" = 1 ]; then
+    _preset=""
+    for _tok in $CMD; do case "$_tok" in ncz_partition=*) _preset=${_tok#ncz_partition=} ;; esac; done
+    case "$_preset" in
+        guided) PARTITION_MODE=guided ;;
+        advanced) PARTITION_MODE=advanced ;;
+        "")
+            cat > /tmp/ncz-method.templates <<TPL
+Template: ncz/partition-method
+Type: select
+Choices-C: guided-btrfs, guided-ext4, advanced
+Choices: Guided whole-disk btrfs (recommended), Guided whole-disk ext4, Advanced manual partitioning
+Default: guided-btrfs
+Description: $(ncz_ui_title 6 "partitioning method" "Choose a partitioning method")
+ Select how NCZ-OS should use the target disk.
+ .
+ Guided choices erase the whole target disk. Advanced lets you create the layout manually.
+ .
+ $(ncz_ui_id)
+TPL
+            debconf-loadtemplate ncz /tmp/ncz-method.templates 2>/dev/null || abort "could not load partitioning-method template"
+            db_set ncz/partition-method guided-btrfs 2>/dev/null || true
+            db_fset ncz/partition-method seen false || abort "db_fset partitioning-method seen failed"
+            db_settitle ncz/partition-method 2>/dev/null
+            db_input critical ncz/partition-method || abort "partitioning-method prompt could not be displayed"
+            db_go || abort "partitioning-method selection cancelled / backed out"
+            db_get ncz/partition-method || abort "db_get partitioning-method failed"
+            case "$RET" in guided-btrfs) CHOSEN_FS=btrfs ;; guided-ext4) CHOSEN_FS=ext4 ;; advanced) PARTITION_MODE=advanced ;; *) abort "invalid partitioning method" ;; esac
+            ;;
+        *) abort "ncz_partition must be guided or advanced" ;;
+    esac
+    if [ "$PARTITION_MODE" = advanced ]; then
+        db_set ncz/partition advanced >/dev/null 2>&1 || abort "could not save advanced partitioning choice"
+        echo advanced > "$NCZ_TMP/ncz-partition-mode" || abort "could not save advanced partitioning choice"
+        echo "$CHOSEN_DISK" > "$NCZ_TMP/ncz-target-disk" 2>/dev/null || true
+        exit 0
+    fi
+fi
 case "$OVR_FS" in
     ext4|btrfs) CHOSEN_FS="$OVR_FS"; log "cmdline override: root fs = $CHOSEN_FS" ;;
     "") : ;;
     *) abort "ncz_fs=$OVR_FS is not ext4 or btrfs" ;;
 esac
+if [ "$CONVERGED" = 1 ] && [ "$PARTITION_MODE" = guided ] && [ -z "$CHOSEN_FS" ]; then
+    CHOSEN_FS=btrfs
+fi
 if [ -z "$CHOSEN_FS" ]; then
     cat > /tmp/ncz-fs.templates <<TPL
 Template: ncz/root-fs
@@ -368,13 +438,13 @@ TPL
     CHOSEN_FS="$RET"
 fi
 case "$CHOSEN_FS" in ext4|btrfs) : ;; *) abort "invalid root fs '$CHOSEN_FS'" ;; esac
-log "TARGET DISK = $CHOSEN_DISK   ROOT FS = $CHOSEN_FS"
+log "TARGET DISK = $CHOSEN_DISK (${CHOSEN_DISK_LABEL})   ROOT FS = $CHOSEN_FS"
 
 # --- interactive only: an unmistakable review + confirmation before ANYTHING is erased -----------------------------
 # The operator picked a disk and/or filesystem in a dialog (no ncz_disk=/ncz_fs= preset), so show what is about to
 # happen and require an explicit Yes; declining stops the install with nothing touched. Presets (unattended runs, the
 # KVM gate) skip this and only log.
-if [ -z "$OVR_DISK" ] || [ -z "$OVR_FS" ]; then
+if [ "$CONVERGED" = 1 ] || [ -z "$OVR_DISK" ] || [ -z "$OVR_FS" ]; then
     _ncz_sel=$(tr -d ' \t\r\n' < /tmp/ncz-components 2>/dev/null || true)
     # Same rule as the recipe below (a readable record decides; only a missing one means "yes"), so this screen never
     # promises a rescue partition the recipe drops, or the reverse.
@@ -387,7 +457,7 @@ if [ -z "$OVR_DISK" ] || [ -z "$OVR_FS" ]; then
     # desktop,browsers,wallpaper-rotator — the latter two are desktop
     # companions, so the screen promises exactly what the desktop toggle does).
     _ncz_disp=""
-    case ",$_ncz_sel," in *",desktop,"*) _ncz_disp="Full Singularity desktop" ;; esac
+    if [ "$CONVERGED" != 1 ]; then case ",$_ncz_sel," in *",desktop,"*) _ncz_disp="Full Singularity desktop" ;; esac; fi
     case ",$_ncz_sel," in *",mgmt-container,"*) _ncz_disp="${_ncz_disp:+$_ncz_disp + }management container" ;; esac
     case ",$_ncz_sel," in *",rescue-partition,"*) _ncz_disp="${_ncz_disp:+$_ncz_disp + }rescue partition" ;; esac
     case ",$_ncz_sel," in *",cuda,"*) _ncz_disp="${_ncz_disp:+$_ncz_disp + }NVIDIA driver + CUDA" ;; esac
@@ -401,9 +471,10 @@ Template: ncz/confirm-erase
 Type: boolean
 Default: false
 Description: $(ncz_ui_title 8 "" "Erase disk and install?")
- Please review your choices:
+ Disk: ${CHOSEN_DISK_LABEL}
  .
-   Target disk:       ${CHOSEN_DISK}
+   Target disk:
+     ${CHOSEN_DISK_LABEL}
    Root filesystem:   ${CHOSEN_FS}
    Rescue partition:  ${_ncz_resc}
  .
@@ -412,7 +483,7 @@ Description: $(ncz_ui_title 8 "" "Erase disk and install?")
  fails, the disk is left erased with nothing installed on it. Restart
  from the USB stick to try again.
  .
- CONTINUING ERASES EVERYTHING ON ${CHOSEN_DISK}. This cannot be undone.
+ CONTINUING ERASES EVERYTHING ON ${CHOSEN_DISK_LABEL}. This cannot be undone.
  .
  $(ncz_ui_id)
 TPL
@@ -421,15 +492,16 @@ TPL
 Template: ncz/confirm-erase
 Type: boolean
 Default: false
-Description: $(ncz_ui_step 8)$(ncz_ui_brand) - ERASE ${CHOSEN_DISK} and install?
- Please review your choices:
+Description: $(ncz_ui_step "$(if [ "$CONVERGED" = 1 ] && [ "$NDISK" -gt 1 ]; then echo 8; else echo 7; fi)")$(ncz_ui_brand) - ERASE and install?
+ Disk: ${CHOSEN_DISK_LABEL}
  .
-   Target disk:       ${CHOSEN_DISK}
+   Target disk:
+     ${CHOSEN_DISK_LABEL}
    Root filesystem:   ${CHOSEN_FS}
    Rescue partition:  ${_ncz_resc}
    Components:        ${_ncz_disp}
  .
- CONTINUING ERASES EVERYTHING ON ${CHOSEN_DISK}. This cannot be undone.
+ CONTINUING ERASES EVERYTHING ON ${CHOSEN_DISK_LABEL}. This cannot be undone.
  .
  $(ncz_ui_id)
 TPL
@@ -442,7 +514,7 @@ TPL
     db_go || abort "erase confirmation cancelled / backed out"
     db_get ncz/confirm-erase || abort "db_get confirm-erase failed"
     [ "$RET" = true ] || abort "the operator did not confirm erasing $CHOSEN_DISK"
-    log "operator CONFIRMED erasing $CHOSEN_DISK"
+    log "operator CONFIRMED erasing $CHOSEN_DISK (${CHOSEN_DISK_LABEL})"
 elif [ "$REAPPLY" = 1 ]; then
     log "re-run: erasing $CHOSEN_DISK again (confirmed by the operator earlier this boot)"
 else
@@ -530,7 +602,11 @@ _ncz_prog=0
 cat > /tmp/ncz-erase.templates <<TPL
 Template: ncz/erase-title
 Type: text
-Description: $(ncz_ui_title "" "erasing ${CHOSEN_DISK}" "Erasing ${CHOSEN_DISK}")
+Description: $(ncz_ui_title "" "erasing disk" "Erasing disk")
+
+Template: ncz/erase-disk
+Type: text
+Description: Erasing ${CHOSEN_DISK_LABEL}
 
 Template: ncz/erase-info
 Type: text
@@ -545,11 +621,11 @@ ncz_step() {   # n text
     db_progress INFO ncz/erase-info 2>/dev/null || true
     db_progress SET "$1" 2>/dev/null || true
 }
-ncz_step 0 "ERASING $CHOSEN_DISK: stopping swap and unmounting"
+ncz_step 0 "ERASING ${CHOSEN_DISK_LABEL}: stopping swap and unmounting"
 D="$CHOSEN_DISK"; base="${D##*/}"
 awk 'NR>1{print $1}' /proc/swaps 2>/dev/null | grep "^${D}" | while read _s; do swapoff "$_s" 2>/dev/null || true; done
 awk -v dd="$D" '$1 ~ dd {print $2}' /proc/mounts 2>/dev/null | sort -r | while read _mp; do sync; umount "$_mp" 2>/dev/null || { sleep 1; umount "$_mp" 2>/dev/null || true; }; done
-ncz_step 1 "ERASING $CHOSEN_DISK: clearing old filesystem signatures and the partition table"
+ncz_step 1 "ERASING ${CHOSEN_DISK_LABEL}: clearing old filesystem signatures and the partition table"
 # NCZ-WIPE-SIGNATURES-BEGIN
 # An unsuccessful unmount/swapoff must never be followed by raw writes.
 # Match mountinfo by device number, so aliases and bind mounts are covered;
@@ -601,7 +677,7 @@ dd if=/dev/zero of="$D" bs=1M count=16 2>/dev/null
 [ -n "$SZ" ] && dd if=/dev/zero of="$D" bs=512 seek=$((SZ-2048)) count=2048 2>/dev/null
 sync; blockdev --rereadpt "$D" 2>/dev/null || true; udevadm settle 2>/dev/null || true
 log "cleared stale GPT on $D (partman pins already verified)"
-ncz_step 3 "$CHOSEN_DISK erased; the installer continues"
+ncz_step 3 "${CHOSEN_DISK_LABEL} erased; the installer continues"
 [ "$_ncz_prog" = 1 ] && db_progress STOP 2>/dev/null
 
 # stash the choices for later hooks / diagnostics
@@ -610,5 +686,5 @@ echo "$CHOSEN_FS"   > "$NCZ_TMP/ncz-root-fs" 2>/dev/null || true
 echo "$WANT_RESCUE_PART" > "$NCZ_TMP/ncz-want-rescue-partition" 2>/dev/null || true
 : > "$DONE"
 mkdir -p /target 2>/dev/null || true
-log "chooser complete: disk=$CHOSEN_DISK root-fs=$CHOSEN_FS rescue-partition=$WANT_RESCUE_PART"
+log "chooser complete: disk=$CHOSEN_DISK (${CHOSEN_DISK_LABEL}) root-fs=$CHOSEN_FS rescue-partition=$WANT_RESCUE_PART"
 exit 0

@@ -65,7 +65,7 @@ done
 grep -q '%h/' "$SVC" && ok "the unit's ExecStart carries the %h clone default" \
     || bad "the unit has no %h default for the clone path"
 # only ASSIGNMENT lines matter; the comments explain why %h is unusable here
-if grep -E '^[[:space:]]*[A-Z_]+=' "$ENVF" | grep -q '%h'; then
+if grep -E '^[[:space:]]*[A-Z_]+=' "$ENVF" | grep >/dev/null '%h'; then
     bad "an env example assignment uses %h, which EnvironmentFile does not expand"
 else
     ok "no env example assignment uses %h (only the comments mention it)"

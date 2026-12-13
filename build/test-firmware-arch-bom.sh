@@ -30,6 +30,9 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/fwbom-arch.XXXXXX")"
 trap 'rm -rf "$W"' EXIT
 
 list() { sed 's/#.*//' "$1" | awk 'NF {print $1}' | sort -u; }
+# arm64-only exclusions: published for arm64 alone, so not part of the
+# architecture-neutral firmware.pkgs (tag "arm64-only" in the reason comment).
+arm64_only() { awk -F'#' 'NF > 1 && $2 ~ /(^|[^[:alnum:]-])arm64-only([^[:alnum:]-]|$)/ { n = split($1, a, " "); if (n) print a[1] }' "$1" | sort -u; }
 
 # --- 1. the arm64 keep set and exclude list partition the full BOM ----------
 if [ -f "$AKEEP" ] && [ -f "$AALLOW" ]; then
@@ -38,11 +41,16 @@ if [ -f "$AKEEP" ] && [ -f "$AALLOW" ]; then
     else
         bad "a package is both kept and dropped on arm64"
     fi
-    if diff <(list "$FULL") <(cat <(list "$AKEEP") <(list "$AALLOW") | sort -u) >/dev/null; then
-        ok "arm64 keep U exclude == firmware.pkgs"
+    if diff <(list "$FULL") <(cat <(list "$AKEEP") <(comm -23 <(list "$AALLOW") <(arm64_only "$AALLOW")) | sort -u) >/dev/null; then
+        ok "arm64 keep U exclude (less arm64-only rows) == firmware.pkgs"
     else
-        bad "arm64 keep U exclude != firmware.pkgs"
-        diff <(list "$FULL") <(cat <(list "$AKEEP") <(list "$AALLOW") | sort -u) | sed 's/^/      /'
+        bad "arm64 keep U exclude (less arm64-only rows) != firmware.pkgs"
+        diff <(list "$FULL") <(cat <(list "$AKEEP") <(comm -23 <(list "$AALLOW") <(arm64_only "$AALLOW")) | sort -u) | sed 's/^/      /'
+    fi
+    if [ -z "$(comm -12 <(list "$FULL") <(arm64_only "$AALLOW"))" ]; then
+        ok "arm64-only exclusions are not in the architecture-neutral firmware.pkgs"
+    else
+        bad "an arm64-only exclusion is also in firmware.pkgs"
     fi
 else
     bad "manifests/firmware-arm64.pkgs or firmware-bom-arm64.allow missing"
@@ -58,7 +66,10 @@ done
 # firmware-*.deb are Architecture: all, so the arm64 and amd64 published
 # firmware name sets are identical -- one index serves both.
 { for p in $(list "$FULL"); do printf 'Package: %s\nVersion: 20260916-1\nArchitecture: all\n\n' "$p"; done; } > "$W/pub/Packages"
-for a in arm64 amd64; do cp "$W/pub/Packages" "$W/mirror/.ncz-published-packages/$a/Packages"; done
+cp "$W/pub/Packages" "$W/mirror/.ncz-published-packages/amd64/Packages"
+# arm64 also publishes its arm64-only firmware packages (excluded on Sky1).
+{ cat "$W/pub/Packages"; for p in $(arm64_only "$AALLOW"); do printf 'Package: %s\nVersion: 1\nArchitecture: arm64\n\n' "$p"; done; } \
+    > "$W/mirror/.ncz-published-packages/arm64/Packages"
 
 expect_pass() { # <arch> [label]
     local out rc
@@ -104,6 +115,25 @@ for p in $(list "$AKEEP"); do
 done
 neg "arm64 kept package missing from the pool fails" "missing published firmware" \
     --mirror "$W/short" --arch arm64
+
+# 3e. the new arm64 adapter-coverage requirement: firmware-iwlwifi must be in
+# the keep set (AX2xx/BE2xx M.2 WiFi + Intel BT blobs), and a pool missing it
+# must FAIL on arm64 exactly like firmware-realtek above.  With every kept
+# package present (the "short" mirror is that fixture) the gate PASSES, proving
+# the package is both required and accounted for.
+if list "$AKEEP" | grep -qxF firmware-iwlwifi; then
+    ok "arm64 keep set declares firmware-iwlwifi"
+else
+    bad "firmware-iwlwifi missing from manifests/firmware-arm64.pkgs"
+fi
+mkdir -p "$W/short-noiwl/pool/main" "$W/short-noiwl/.ncz-published-packages"
+cp -a "$W/mirror/.ncz-published-packages/." "$W/short-noiwl/.ncz-published-packages/"
+for p in $(list "$AKEEP"); do
+    [ "$p" = firmware-iwlwifi ] && continue
+    cp "$W/mirror/pool/main/${p}_"*_all.deb "$W/short-noiwl/pool/main/"
+done
+neg "arm64 missing firmware-iwlwifi fails" "missing published firmware" \
+    --mirror "$W/short-noiwl" --arch arm64
 
 # --- 4. wiring: every builder/verifier honours the arch-scoped BOM ----------
 grep -q '_seed_for firmware' "$ROOT/build/build-forky-mirror.sh" \

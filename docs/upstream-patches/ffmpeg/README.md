@@ -49,3 +49,21 @@ the same fourcc in `media/gpu/v4l2/v4l2_utils.cc`. The `fftools` auto-selection
 hunk is more opinionated and would likely be split out or dropped.
 
 Not submitted. It is someone else's work, and that decision is the operator's.
+
+## What ncz-ffmpeg ships (9.1-ncz2 and later)
+
+`ncz-ffmpeg 9.1-ncz2` does NOT apply the cumulative patch above. It applies two
+smaller patches, kept in `chromium-ncz-sky1` under
+`ncz-packaging/packaging/ffmpeg/patches/` (main `0399c8b5b`):
+
+- `0001-v4l2_m2m-write-each-component-plane-into-its-own-V4L2-plane.patch`,
+  byte-identical to [`../ffmpeg-v4l2-multiplane.patch`](../ffmpeg-v4l2-multiplane.patch)
+  (`patch -p0`);
+- [`0002-v4l2_m2m-add-AV1-decoder-wrapper.patch`](0002-v4l2_m2m-add-AV1-decoder-wrapper.patch)
+  (`patch -p1`): the `av1_v4l2m2m` decoder wrapper, the `V4L2_PIX_FMT_AV1`
+  format map entry and its configure check, wired like VP9. No `fftools`
+  auto-selection: callers ask for `av1_v4l2m2m` by name (mpv
+  `--hwdec=v4l2m2m-copy` does).
+
+Recipe: `ncz-packaging/packaging/ffmpeg/run-ffmpeg91.sh` + `build-ffmpeg91.sh`
+in the same repo.

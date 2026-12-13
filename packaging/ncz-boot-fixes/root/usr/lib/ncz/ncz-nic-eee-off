@@ -1,0 +1,5 @@
+#!/bin/sh
+# Disable Energy-Efficient Ethernet on a NIC (RTL8125 2.5G link-flap fix).
+IF="${1:?}"
+command -v ethtool >/dev/null 2>&1 || exit 0
+ethtool --set-eee "$IF" eee off 2>/dev/null || true

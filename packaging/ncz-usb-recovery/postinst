@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+[ "$1" = configure ] || exit 0
+root=${DPKG_ROOT:-}
+state="$root/var/lib/ncz/ncz-usb-recovery-saved"
+if [ -d "$state" ]; then
+    find "$state" \( -type f -o -type l \) -print | while IFS= read -r saved; do
+        path=${saved#"$state"}
+        old="$root$path"
+        if [ ! -e "$old" ] && [ ! -L "$old" ]; then
+            mkdir -p "${old%/*}"
+            cp -a -- "$saved" "$old"
+        fi
+        rm -f -- "$saved"
+    done
+    find "$state" -depth -type d -empty -delete
+fi
+if [ -f "$root/etc/ncz/enable-fixes" ]; then
+    exec "$root/usr/lib/ncz-boot-fixes/activate"
+fi

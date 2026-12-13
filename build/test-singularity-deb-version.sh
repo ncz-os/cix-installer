@@ -71,10 +71,16 @@ for cand in /usr/bin/dpkg-deb /usr/bin/ls /usr/bin/tar; do
 done
 [ -n "$SYS_ELF" ] || skip "no system ELF with a non-libc DT_NEEDED found"
 P="$T/payload/opt/singularity"
-mkdir -p "$P/bin" "$P/share"
+mkdir -p "$P/bin" "$P/lib" "$P/share"
 cp "$SYS_ELF" "$P/bin/singularity-desktop"
 printf '#!/bin/sh\nexec /opt/singularity/bin/singularity-desktop "$@"\n' > "$P/bin/singularity-labwc-session"
 chmod 0755 "$P/bin/singularity-desktop" "$P/bin/singularity-labwc-session"
+# iride runtime: build-singularity-deb.sh fail-closes when opt/singularity/lib
+# lacks libiride.so*, so the fixture payload must stage a plausible shared
+# object (build-singularity.sh copies the zig-built /usr/lib/libiride.so*).
+printf '\x7fELF\x02\x01\x01' > "$P/lib/libiride.so.0.9.0"
+cp "$P/lib/libiride.so.0.9.0" "$P/lib/libiride.so"
+chmod 0755 "$P/lib/libiride.so" "$P/lib/libiride.so.0.9.0"
 
 # Deterministic tarball (no gzip/tar timestamps) so the content hash is a pure
 # function of the variant number.

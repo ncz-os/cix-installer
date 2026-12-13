@@ -140,7 +140,7 @@ grep -q 'rec T19 FAIL "the prompt timed out after' "$R" && grep -q 'rec T20 PASS
 grep -q 'renderer_states' "$R" && grep -q 'frame source paused' "$R" && ok "T6b checks that the renderer is suspended" || bad "T6b does not check suspension"
 grep -q "grep -q 'freeze=prompt'" "$R" && grep -q "grep -q 'lock_fps=30'" "$R" && ! grep -q "grep -q 'freeze=always'" "$R" && ok "T15 expects freeze mode prompt (no timer freeze)" || bad "T15 still expects a timer freeze"
 # The pause-aware cases must be XSKIP-pending (recorded as SKIP with a 'pending'
-# note) on a staged 0.8.15 saver, so a pre-rebuild a workstation reports them as
+# note) on a staged 0.8.15 saver, so a pre-rebuild studio reports them as
 # pending rather than as new regressions.
 grep -q 'saver_pause_capable()' "$R" && grep -q 'weak_lock_fps=' "$R" && ok "pause capability is probed from --print-policy" || bad "no pause-capability probe"
 for _c in T6b T15 T19 T20; do

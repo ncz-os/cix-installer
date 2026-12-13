@@ -19,7 +19,15 @@ bad() { fail=$((fail + 1)); echo "FAIL $1"; }
 missing=""
 for s in 16 22 24 32 48 64 128 256 512; do [ -s "$ASSETS/$s.png" ] || missing="$missing $s"; done
 [ -s "$ASSETS/chromium-ncz-sky1.svg" ] || missing="$missing svg"
-if [ -z "$missing" ]; then ok "all 9 PNG sizes and the scalable SVG are present"; else bad "missing assets:$missing"; fi
+for b in chrome-ncz vivaldi-ncz; do
+    f="$ROOT/assets/branding/icons/$b/$b.iride"
+    [ -s "$ROOT/assets/branding/icons/$b/$b.svg" ] && [ "$(head -c 5 "$f" 2>/dev/null)" = IRIDE ] \
+        && [ "$(od -An -tu2 -j6 -N2 "$f" 2>/dev/null | tr -d " ")" = 3 ] || missing="$missing $b"
+done
+if [ -z "$missing" ]; then ok "all 9 PNG sizes, the scalable SVG and the Chrome/Vivaldi assets are present"; else bad "missing assets:$missing"; fi
+# animated Iride icon: present, IRIDE magic, format version 3 (with motion)
+if [ -s "$ASSETS/chromium-ncz-sky1.iride" ] && [ "$(head -c 6 "$ASSETS/chromium-ncz-sky1.iride" | od -An -c | tr -d " ")" = "IRIDE\0" ] \
+   && [ "$(od -An -tu2 -j6 -N2 "$ASSETS/chromium-ncz-sky1.iride" | tr -d " ")" = 3 ]; then ok "Iride icon present (IRIDE magic, version 3 with motion)"; else bad "Iride icon missing or not a version 3 file"; fi
 
 python3 - "$ASSETS" <<'PY' > "$T/py.out" 2>&1
 import colorsys, sys
@@ -119,6 +127,11 @@ if [ "$diverted" = 10 ]; then ok "all 10 package files (9 hicolor + pixmaps) div
 if [ "$(cat "$H/48x48/apps/chromium-ncz-sky1.png.maximilian-orig")" = "ORANGE" ] && [ "$(cat "$P/chromium-ncz-sky1.png.maximilian-orig")" = "ORANGE" ]; then ok "original package files preserved at the divert names"; else bad "original not preserved"; fi
 if all_cygnus "$H" "$P"; then ok "Cygnus icons installed at every package path, pixmaps included"; else bad "installed icons differ from assets"; fi
 if cmp -s "$H/scalable/apps/chromium-ncz-sky1.svg" "$ASSETS/chromium-ncz-sky1.svg"; then ok "scalable SVG installed"; else bad "SVG not installed"; fi
+if cmp -s "$H/scalable/apps/chromium-ncz-sky1.iride" "$ASSETS/chromium-ncz-sky1.iride"; then ok "Iride icon installed beside the SVG"; else bad "Iride icon not installed"; fi
+CH="$ROOT/assets/branding/icons/chrome-ncz"
+if cmp -s "$H/scalable/apps/google-chrome.svg" "$CH/chrome-ncz.svg" && cmp -s "$H/scalable/apps/google-chrome.iride" "$CH/chrome-ncz.iride"; then ok "Chrome-palette icon (SVG + Iride) installed as google-chrome"; else bad "Chrome-palette icon not installed"; fi
+VI="$ROOT/assets/branding/icons/vivaldi-ncz"
+if cmp -s "$H/scalable/apps/vivaldi.svg" "$VI/vivaldi-ncz.svg" && cmp -s "$H/scalable/apps/vivaldi.iride" "$VI/vivaldi-ncz.iride"; then ok "Vivaldi-palette icon (SVG + Iride) installed as vivaldi"; else bad "Vivaldi-palette icon not installed"; fi
 rc=$(run_hook "$H" "$P" 1)
 if [ "$rc" = 0 ] && [ "$(wc -l < "$T_DIVERTS" | tr -d ' ')" = 10 ] && all_cygnus "$H" "$P"; then ok "second run is idempotent (no further diversions)"; else bad "second run not idempotent"; fi
 pkg_unpack "$H" "$P" ORANGE-UPGRADE
@@ -138,17 +151,33 @@ pkg_unpack "$H3" "$P3" ORANGE-LATE
 if all_cygnus "$H3" "$P3" && [ "$(cat "$H3/16x16/apps/chromium-ncz-sky1.png.maximilian-orig")" = "ORANGE-LATE" ]; then ok "package installed after the hook cannot overwrite the Cygnus icons"; else bad "late package install overwrote the Cygnus icons"; fi
 export T_DIVERTS="$T/diverts"
 
+# the Chrome and Vivaldi icons do not depend on the chromium assets being present
+HB="$T/browser-only"; mkdir -p "$HB"
+rc=$(NCZ_TARGET_ARCH=arm64 NCZ_ICON_ROOT="$HB" NCZ_ICON_PIXMAPS="$T/pb" NCZ_ICON_ASSETS="$T/nonexistent" NCZ_ICON_BROWSER_ASSETS="$ROOT/assets/branding/icons" NCZ_ICON_PACKAGE_PRESENT=0 PATH="$T/bin:$PATH" bash "$HOOK" >"$T/browser-only.out" 2>&1; echo $?)
+if [ "$rc" = 0 ] && cmp -s "$HB/scalable/apps/google-chrome.iride" "$ROOT/assets/branding/icons/chrome-ncz/chrome-ncz.iride" \
+   && cmp -s "$HB/scalable/apps/vivaldi.svg" "$ROOT/assets/branding/icons/vivaldi-ncz/vivaldi-ncz.svg"; then ok "Chrome/Vivaldi icons install even when the chromium assets are absent"; else bad "browser icons not installed without the chromium assets (rc=$rc)" "$(tail -3 "$T/browser-only.out")"; fi
+# a missing browser asset warns and keeps going
+mkdir -p "$T/ba/chrome-ncz"
+rc=$(NCZ_TARGET_ARCH=arm64 NCZ_ICON_ROOT="$T/hw" NCZ_ICON_PIXMAPS="$T/pw" NCZ_ICON_ASSETS="$T/nonexistent" NCZ_ICON_BROWSER_ASSETS="$T/ba" NCZ_ICON_PACKAGE_PRESENT=0 PATH="$T/bin:$PATH" bash "$HOOK" >"$T/warn.out" 2>&1; echo $?)
+if [ "$rc" = 0 ] && grep -q "WARN: missing .*chrome-ncz.iride" "$T/warn.out"; then ok "a missing browser asset only warns (exit 0)"; else bad "missing browser asset not warned (rc=$rc)" "$(tail -3 "$T/warn.out")"; fi
 rc=$(NCZ_TARGET_ARCH=arm64 NCZ_ICON_ROOT="$H" NCZ_ICON_PIXMAPS="$P" NCZ_ICON_ASSETS="$T/nonexistent" NCZ_ICON_PACKAGE_PRESENT=1 PATH="$T/bin:$PATH" bash "$HOOK" >/dev/null 2>&1; echo $?)
 if [ "$rc" = 0 ]; then ok "missing assets only warns (exit 0)"; else bad "missing assets exit $rc"; fi
 
 rc=$(NCZ_TARGET_ARCH=amd64 T_DIVERTS="$T/diverts2" NCZ_ICON_ROOT="$T/h2" NCZ_ICON_PIXMAPS="$T/p2" NCZ_ICON_ASSETS="$ASSETS" NCZ_ICON_PACKAGE_PRESENT=1 PATH="$T/bin:$PATH" bash "$HOOK" >"$T/amd.out" 2>&1; echo $?)
-if [ "$rc" = 0 ] && grep -q "platform guard" "$T/amd.out" && [ ! -e "$T/h2" ] && [ ! -e "$T/p2" ]; then ok "hook skips on amd64 (platform guard)"; else bad "amd64 guard (rc=$rc)"; fi
-
-# 3. registration: Sky1 only, and on the baked allowlist (else --mode full never runs it)
-if grep -q "^61-chromium-icon.sh$" "$ROOT/post-install/hooks.list.sky1-arm64" && ! grep -q "^61-chromium-icon.sh$" "$ROOT/post-install/hooks.list.amd64"; then
-    ok "hook listed for sky1-arm64 and not amd64"
+# amd64 (2026-11-24): the Chrome and Vivaldi Iride icons are installed, nothing of chromium-ncz-sky1 and no diversion
+if [ "$rc" = 0 ] && [ -s "$T/h2/scalable/apps/google-chrome.iride" ] && [ -s "$T/h2/scalable/apps/vivaldi.iride" ] \
+   && [ -s "$T/h2/scalable/apps/google-chrome.svg" ] && [ -s "$T/h2/scalable/apps/vivaldi.svg" ] \
+   && ! ls "$T/h2"/*/apps/chromium-ncz-sky1.* >/dev/null 2>&1 && [ ! -e "$T/p2" ] && [ ! -s "$T/diverts2" ]; then
+    ok "amd64: Chrome and Vivaldi Iride icons, no chromium-ncz-sky1 icon or diversion"
 else
-    bad "hook registration (sky1 yes / amd64 no)"
+    bad "amd64 browser icons (rc=$rc)" "$(tail -3 "$T/amd.out")"
+fi
+
+# 3. registration: both platforms (mixed hook), and on the baked allowlist (else --mode full never runs it)
+if grep -q "^61-chromium-icon.sh$" "$ROOT/post-install/hooks.list.sky1-arm64" && grep -q "^61-chromium-icon.sh$" "$ROOT/post-install/hooks.list.amd64"; then
+    ok "hook listed for sky1-arm64 and amd64"
+else
+    bad "hook registration (sky1 yes / amd64 yes)"
 fi
 re=$(sed -n 's/^MACHINE_HOOKS_RE="\(.*\)"$/\1/p' "$ROOT/post-install/run-all.sh")
 if [ -n "$re" ] && printf '%s\n' 61-chromium-icon.sh | grep -qE "$re"; then

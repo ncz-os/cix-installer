@@ -545,9 +545,9 @@ HOOK_ONLY_ROWS = [
         "kind": "debian", "source": "debian-forky",
         "arch": "all", "variant": "desktop,installer,mgmt,rescue,server",
         "required": "yes", "version_floor": "",
-        "installed_by": "post-install/38-recovery-container.sh (apt-get install)",
+        "installed_by": "packaging/ncz-boot-fixes/control (package dependency)",
         "verified_by": "build/verify-installed-target.sh",
-        "provenance": "post-install/38-recovery-container.sh",
+        "provenance": "packaging/ncz-boot-fixes/control",
         "notes": "Host nspawn runtime for the recovery container (offline from the embedded server-mirror).",
     },
     {
@@ -675,6 +675,36 @@ HOOK_ONLY_ROWS = [
 ]
 
 # Vendor staged .debs that no manifest seeds and that are NOT in NCZ_LOCAL_DEBS.
+def _sky1_image_rows():
+    """One staged-deb row per Sky1 kernel line (stable, next), from assets/kernel/KERNEL-LINES.
+
+    Two-line packaging: the kernel images are the versioned linux-image-<KVER> packages; the
+    one-kernel name linux-image-cixmini no longer exists."""
+    kvers = {}
+    lines_file = ROOT / "assets" / "kernel" / "KERNEL-LINES"
+    if not lines_file.is_file():
+        raise SystemExit("gen-components-registry: %s is missing (the Sky1 kernel rows come from it)" % lines_file)
+    for raw in lines_file.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^KVER_(stable|next)_arm64=(\S+)\s*$", raw)
+        if m:
+            kvers[m.group(1)] = m.group(2)
+    rows = []
+    for line in ("stable", "next"):
+        kver = kvers[line]
+        rows.append({
+            "name": "linux-image-" + kver,
+            "kind": "staged-deb",
+            "source": "staged:kernel-staging/<kver>/debs/linux-image-" + kver + "_*_arm64.deb",
+            "arch": "arm64", "variant": "installer,desktop,mgmt,rescue,server",
+            "required": "yes", "version_floor": "",
+            "installed_by": "manifest (installer-base.pkgs) resolved via build/build-vendor-mirror.sh pool",
+            "verified_by": "build/verify-offline-mirror-seeds.sh",
+            "provenance": "manifests/installer-base.pkgs; build/build-vendor-mirror.sh (KERNEL_DEBS publish); assets/kernel/KERNEL-LINES (" + line + " line); assets/kernel/sky1-manifest.json",
+            "notes": "Sky1 " + line + "-line kernel image deb (versioned two-line package); the sky1-mainline-kernel row carries the version floor.",
+        })
+    return rows
+
+
 VENDOR_DEB_ROWS = [
     {
         "name": "vivaldi-stable",
@@ -709,17 +739,7 @@ VENDOR_DEB_ROWS = [
         "provenance": "manifests/installer-base.pkgs; build/build-vendor-mirror.sh (KERNEL_DEBS publish); assets/kernel/sky1-manifest.json (debs/cixmini-boot)",
         "notes": "Sky1 bootloader glue; built per kernel release; Depends: ncz-usb-recovery.",
     },
-    {
-        "name": "linux-image-cixmini",
-        "kind": "staged-deb",
-        "source": "staged:kernel-staging/<kver>/debs/linux-image-cixmini_*_arm64.deb",
-        "arch": "arm64", "variant": "installer,desktop,mgmt,rescue,server",
-        "required": "yes", "version_floor": "",
-        "installed_by": "manifest (installer-base.pkgs) resolved via build/build-vendor-mirror.sh pool",
-        "verified_by": "build/verify-offline-mirror-seeds.sh",
-        "provenance": "manifests/installer-base.pkgs; build/build-vendor-mirror.sh (KERNEL_DEBS publish); assets/kernel/sky1-manifest.json (debs/linux-image-cixmini)",
-        "notes": "Sky1 kernel image deb; the sky1-mainline-kernel row carries the version floor.",
-    },
+    *_sky1_image_rows(),
 ]
 
 VENDOR_DEB_ROW_NAMES = {r["name"] for r in VENDOR_DEB_ROWS}
@@ -821,6 +841,12 @@ def main(argv=None):
             for pkg in parse_pkgs(mpath):
                 manifest_by_name.setdefault(pkg, []).append(fname)
 
+    apt_policy_version = root / "packaging/ncz-apt-policy/version"
+    apt_policy_floor = (
+        apt_policy_version.read_text(encoding="utf-8").strip()
+        if apt_policy_version.is_file() else "1.0.5"
+    )
+
     # 1. plain apt packages per manifest.
     for fname, (arch, variant) in sorted(MANIFEST_ARCH_VARIANT.items()):
         path = root / "manifests" / fname
@@ -858,7 +884,7 @@ def main(argv=None):
                     )
             else:
                 kind, source = "debian", "debian-forky"
-                notes = ""
+                notes = "Recovery container runtime." if pkg == "systemd-container" else ""
             if fname == "install-extra.pkgs" and pkg in INSTALL_EXTRA_DEBIAN:
                 kind, source, notes = "debian", "debian-forky", (
                     "Offline install-mirror seed; a post-install hook installs it "
@@ -881,7 +907,10 @@ def main(argv=None):
                 "arch": arch,
                 "variant": variant,
                 "required": required,
-                "version_floor": ss_floor if pkg == "ncz-screensavers" else ("1.0.5" if pkg == "ncz-apt-policy" else ""),
+                "version_floor": {
+                    "ncz-screensavers": ss_floor,
+                    "ncz-apt-policy": apt_policy_floor,
+                }.get(pkg, ""),
                 "installed_by": "manifest",
                 "verified_by": verified_by,
                 "provenance": f"manifests/{fname}" + ("; NCZ apt repo" if kind == "ncz-apt" else ""),
@@ -892,6 +921,7 @@ def main(argv=None):
     #    Kind is staged-deb for every pool row: the component reaches the
     #    image from a staged .deb, regardless of whether the same name also
     #    has an ncz-apt/buildkite-packages row (one row per install path).
+    fix_packages = {"ncz-boot-fixes", "ncz-fixes", "ncz-usb-recovery"}
     for row in ncz_deb_rows:
         name = row["name"]
         required = "yes" if row["req"] == "required" else "no"
@@ -903,8 +933,7 @@ def main(argv=None):
                 "The settings plugin is its own row (pinned medium deb)."
             ),
             "ncz-usb-recovery": (
-                "41-usb2-rescan.sh (apt from the offline vendor-mirror pool); "
-                "arm64-only (never published to an amd64 mirror); cixmini-boot Depends on it."
+                "Arm64 transition to ncz-boot-fixes; required by cixmini-boot."
             ),
         }.get(name, "")
         libdrm_note = (
@@ -920,12 +949,19 @@ def main(argv=None):
         installed_by = {
             "ncz-singularity-desktop": "post-install/20-desktop.sh",
             "ncz-screensavers": "post-install/59-ncz-screensavers-pkg.sh",
-            "ncz-usb-recovery": "post-install/41-usb2-rescan.sh",
         }.get(name, "build/build-desktop-mirror.sh (pool staging; apt resolver installs)")
         verified_by = {
             "ncz-usb-recovery": "build/verify-installed-target.sh",
         }.get(name, "build/verify-desktop-mirror-seeds.sh")
         provenance = "build/build-desktop-mirror.sh (NCZ_LOCAL_DEBS)"
+        version_floor = ""
+        if name in fix_packages:
+            package_dir = root / "packaging" / name
+            version_file = package_dir / "version"
+            if not version_file.is_file():
+                raise SystemExit(f"{name}: missing version file {version_file}")
+            version_floor = version_file.read_text(encoding="utf-8").strip()
+            provenance += f"; packaging/{name}/control"
         if name in manifest_by_name:
             provenance += "; " + "; ".join(f"manifests/{m}" for m in manifest_by_name[name])
         all_rows.append({
@@ -937,7 +973,7 @@ def main(argv=None):
             "required": required,
             "version_floor": (
                 "2.4.134-3+ncz" if name.startswith("libdrm")
-                else (ss_floor if name == "ncz-screensavers" else "")
+                else (ss_floor if name == "ncz-screensavers" else version_floor)
             ),
             "installed_by": installed_by,
             "verified_by": verified_by,

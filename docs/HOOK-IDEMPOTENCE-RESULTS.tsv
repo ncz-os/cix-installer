@@ -1,0 +1,115 @@
+hook	ran	second_run_diff	reason
+post-install/05-time-sync.sh	yes	no	offline fixture
+post-install/10-amd64-kernel.sh	no	-	image package pool and real dpkg transactions
+post-install/10-our-kernel.sh	no	-	image package pool and real dpkg transactions
+post-install/11-fix-cixmini-boot.sh	no	-	no-op stub; boot refresh is installed by the kernel package dependency (packaging/ncz-boot-refresh/refresh)
+post-install/12-sky1-firmware.sh	no	-	image package pool and real dpkg transactions
+post-install/13-firmware-bom.sh	yes	no	offline fixture
+post-install/15-mesa-sky1-pin.sh	yes	no	offline fixture
+post-install/16-mesa-gpu-2613.sh	no	-	built image payload, runtime assets and package integration
+post-install/19-sinty-nm.sh	no	-	image package pool and real dpkg transactions
+post-install/20-desktop.sh	no	-	image package pool and real dpkg transactions
+post-install/21-flatpak-arch-filter.sh	yes	no	offline fixture
+post-install/22-display-fix.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/systemd/system/cix-detect-display.service
+post-install/22-locale-gen.sh	no	-	installer answers or initialized local identity
+post-install/23-base-apt-sources.sh	yes	no	offline fixture
+post-install/23-locale-env.sh	yes	no	offline fixture
+post-install/24-apt-sources.sh	no	-	release snapshot and apt source transition
+post-install/25-cix-proprietary.sh	no	-	image package pool and real dpkg transactions
+post-install/26-gpu-default-mali.sh	no	-	built image payload, runtime assets and package integration
+post-install/27-net-caps.sh	yes	no	offline fixture
+post-install/31-remote-access.sh	yes	no	offline fixture
+post-install/32-quadlet-shim.sh	yes	no	offline fixture
+post-install/33-network.sh	yes	no	offline fixture
+post-install/34-firewall.sh	yes	no	offline fixture
+post-install/34-fstab.sh	yes	yes	stdout; stub calls
+post-install/35-fstrim-fix.sh	yes	no	offline fixture
+post-install/35-ssh.sh	yes	no	offline fixture
+post-install/36-telemetry.sh	no	-	installer answers or initialized local identity
+post-install/37-failsafe-access.sh	no	-	installer answers or initialized local identity
+post-install/37-ntp-hostname.sh	no	-	installer answers or initialized local identity
+post-install/38-recovery-container.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/systemd/system/ncz-recovery-init.service
+post-install/39-usb-gpt-autofix.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/ncz/ncz-usb-gpt-autofix.sh
+post-install/40-claude-code.sh	yes	no	offline fixture
+post-install/41-usb2-rescan.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/systemd/system/ncz-usb2-rescan.service
+post-install/43-hw-quirks.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/udev/rules.d/70-r8169-eee-off.rules
+post-install/44-apple-vbt-spoof.sh	no	-	selected disk layout, mounted ESP or EFI variables
+post-install/44-rtc-sync.sh	yes	no	offline fixture
+post-install/45-wallpaper-rotator.sh	no	-	built image payload, runtime assets and package integration
+post-install/46-ncz-cli.sh	no	-	installer answers or initialized local identity
+post-install/46-python311.sh	no	-	pinned downloads, installed language runtime or wheel payload
+post-install/47-embedkit.sh	no	-	pinned downloads, installed language runtime or wheel payload
+post-install/47-llm-stack.sh	no	-	image package pool and real dpkg transactions
+post-install/48-server-variant.sh	yes	no	offline fixture
+post-install/49-artist-pack-browser.sh	no	-	built image payload, runtime assets and package integration
+post-install/50-brand.sh	no	-	installer answers or initialized local identity
+post-install/50-update-manager.sh	yes	no	offline fixture
+post-install/51-ncz-tour-slides.sh	yes	no	offline fixture
+post-install/52-vivaldi.sh	no	-	image package pool and real dpkg transactions
+post-install/53-chrome.sh	no	-	image package pool and real dpkg transactions
+post-install/54-gpu-accel.sh	no	-	target kernel, drivers or physical device state
+post-install/55-greeter.sh	no	-	built image payload, runtime assets and package integration
+post-install/55-t2-firmware.sh	no	-	target kernel, drivers or physical device state
+post-install/56-icon-theme.sh	yes	no	offline fixture
+post-install/56-t2-dkms.sh	no	-	target kernel, drivers or physical device state
+post-install/57-qotd.sh	yes	no	offline fixture
+post-install/58-boot-hygiene.sh	no	-	target kernel, drivers or physical device state
+post-install/58-screensaver-shader.sh	no	-	built image payload, runtime assets and package integration
+post-install/59-desktop-curate.sh	no	-	image package pool and real dpkg transactions
+post-install/59-ncz-screensavers-pkg.sh	no	-	image package pool and real dpkg transactions
+post-install/60-boot-splash.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/systemd/system/singularity-boot-splash.service
+post-install/61-chromium-icon.sh	yes	no	offline fixture
+post-install/61-ncz-console-saver.sh	yes	yes	stdout
+post-install/62-cygnus-screensaver-default.sh	yes	no	offline fixture
+post-install/63-ncz-idle-lock-order.sh	yes	no	offline fixture
+post-install/64-ncz-lock-saver-plan.sh	yes	yes	stdout
+post-install/64-t2-power-cap.sh	no	-	target kernel, drivers or physical device state
+post-install/65-ncz-titlebar-buttons.sh	yes	no	offline fixture
+post-install/66-ncz-lite-profile.sh	yes	no	offline fixture
+post-install/67-ncz-resume-modeset.sh	yes	no	offline fixture
+post-install/70-bootloader.sh	no	-	selected disk layout, mounted ESP or EFI variables
+post-install/72-rescue-partition.sh	no	-	selected disk layout, mounted ESP or EFI variables
+post-install/79-dkms-prep.sh	no	-	image package pool and real dpkg transactions
+post-install/80-npu.sh	no	-	target kernel, drivers or physical device state
+post-install/81-vpu.sh	no	-	target kernel, drivers or physical device state
+post-install/82-mali-gpu.sh	no	-	target kernel, drivers or physical device state
+post-install/83-panthor-gpu.sh	no	-	target kernel, drivers or physical device state
+post-install/83-vpu-ffmpeg.sh	no	-	built image payload, runtime assets and package integration
+post-install/84-vpu-mpv.sh	yes	no	offline fixture
+post-install/84-vpu-vaapi.sh	yes	no	offline fixture
+post-install/85-power-perf-mode.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/systemd/system/ncz-perf-activity.service
+post-install/86-cix-dkms-register.sh	no	-	target kernel, drivers or physical device state
+post-install/87-mpam-cache-partition.sh	no	-	target kernel, drivers or physical device state
+post-install/88-noe-umd-venv.sh	no	-	pinned downloads, installed language runtime or wheel payload
+post-install/89-npu-embed-server.sh	no	-	built image payload, runtime assets and package integration
+post-install/91-dbus-broker.sh	no	-	image package pool and real dpkg transactions
+post-install/92-apparmor-enable.sh	yes	no	offline fixture
+post-install/93-zram-swap.sh	yes	no	offline fixture
+post-install/94-dracut-config.sh	no	-	image package pool and real dpkg transactions
+post-install/95-console-font-autosize.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/systemd/system/ncz-console-font-autosize.service
+post-install/96-setuid-audit.sh	yes	yes	stdout; stderr
+post-install/97-firstboot-report.sh	no	-	moved to package ncz-boot-fixes: packaging/ncz-boot-fixes/root/usr/lib/systemd/system/ncz-firstboot-report.service
+post-install/98-gpu-health.sh	yes	no	offline fixture
+post-install/99-diagnostics.sh	no	-	installer orchestration and target diagnostics
+post-install/run-all.sh	no	-	installer orchestration and target diagnostics
+preseed/late.sh — logging and chroot setup	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — payload staging	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — build metadata	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — region selection	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — amd64 early graphics	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — component recovery and variant	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — identity	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — bootstrap pool and early packages	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — apt retry policy	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — resolver	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — runner and progress	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — permissions repair	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — NPU finalization	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — final boot verification and log preservation	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — source cleanup	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — base source finalization	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — user skeleton	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — linker cache	no	-	requires a Debian Installer target and phase context
+preseed/late.sh — deferred DKMS finalization	no	-	requires a Debian Installer target and phase context
+post-install/90-ncz-cpu-performance.sh	no	-	Sky1 arm64-only tmpfiles default (/etc/tmpfiles.d/ncz-cpu-performance.conf) and live target state
+post-install/90-ota-channel.sh.disabled	no	-	disabled hook

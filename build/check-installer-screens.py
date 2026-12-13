@@ -3,7 +3,7 @@
 
   check-installer-screens.py SCREEN_DIR [--require-dialog TEXT ...] [--require-header REGEX]
                               [--require-prompt-sequence REGEX ...]
-                              [--require-boot-progress PHASE ...]
+                              [--require-boot-progress PHASE ...] [--require-boot-text TEXT ...]
 
 SCREEN_DIR is the serial-screens/ directory written by build/boot-screens.py: one text file per stable console
 state, reconstructed from the terminal stream by a VT100 emulator (the d-i newt UI owns that terminal).
@@ -45,6 +45,7 @@ ap.add_argument("--boot-blank-max-secs", type=int, default=0, help="with --no-bl
 ap.add_argument("--no-blank-after", default=None, help="after the first state containing TEXT, no later state may be a blank console (only the screen tab bar): the UI must stay up until the install progress")
 ap.add_argument("--min-states", type=int, default=0, help="fail when fewer than N distinct console states were captured. The state COUNT itself is timing-dependent (arm64 r201 candidates: 35, 33, 32 with identical dialog sequences; the 2026-10-27 Preview4 candidate: 14, also complete), so this is only a floor that catches a truncated capture; the content assertions above are the real checks. Pick N from the dialog COUNT the harness is guaranteed to capture (one stable state per answered dialog, boot-screens.py pump()), not from a particular run's cadence")
 ap.add_argument("--require-prompt-sequence", nargs="+", default=[], help="assert every REGEX appears in the given order across the captured screens (operator's interactive sequence)")
+ap.add_argument("--require-boot-text", nargs="+", default=[], help="assert every TEXT appears (substring, any order) in the boot-time serial log: the wired-Ethernet notice must be on screen before the dialogs")
 ap.add_argument("--require-boot-progress", nargs="+", default=[], help="assert every PHASE appears in the given order in the boot-time serial log (the [NCZ HH:MM:SS +Ns] lines from preseed/boot-progress.sh)")
 ap.add_argument("--min-dialogs", type=int, default=0, help="fail unless at least N distinct dialog titles were extracted from the captured states (proves the dialog order is real; a capture whose frames could not be parsed fails instead of printing 'none')")
 ap.add_argument("--last-state-matches", default=None, help="fail unless the LAST captured state matches REGEX. The --min-states floor counts all captured files, including repeated states of one long phase, so it can pass a capture that ended early WHILE STILL CONTAINING every dialog; this check pins the capture's end point. The 8bf4e6e9 gate (2026-10-27): a cut right after the erase confirmation left 13 of 14 states with all 10 dialogs present, which the floor alone cannot catch; a complete run's final state is the install progress dialog, so pin that")
@@ -228,6 +229,18 @@ if a.require_boot_progress:
             print("check-installer-screens: FAIL --require-boot-progress[%d] %r never appeared in the boot-time serial log (operator-reported silent boot regression)" % (i, phase), file=sys.stderr)
         else:
             cur_off = m.end()
+
+# --- --require-boot-text ----------------------------------------------------
+# Same concatenated boot-time capture as --require-boot-progress; plain substring match, order-free. Used for the
+# wired-Ethernet requirement notice (printed at the network and ready phases by preseed/boot-progress.sh).
+if a.require_boot_text:
+    boot_text = ""
+    for f in files:
+        boot_text += rd(os.path.join(a.dir, f)) + "\n"
+    for i, txt in enumerate(a.require_boot_text):
+        if txt not in boot_text:
+            bad += 1
+            print("check-installer-screens: FAIL --require-boot-text[%d] %r never appeared in the boot-time serial log" % (i, txt), file=sys.stderr)
 
 # --- evidence: which dialogs the capture really contained, in first-seen order ------------------
 # The state count varies run to run with the capture cadence and progress-bar redraws, so a bare

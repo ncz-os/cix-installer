@@ -1,0 +1,9 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-usb-gpt-autofix.sh
+Description=Repair NCZ USB GPT on %I
+[Service]
+Type=oneshot
+TimeoutStartSec=180
+ExecStart=/usr/lib/ncz/ncz-usb-gpt-autofix.sh %I

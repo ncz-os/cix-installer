@@ -230,7 +230,7 @@ def _stub_fetch_block(medium: Path) -> str:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     stub = mod.R159_STUB_SCRIPT
-    i = stub.index('MEDIADIR=""')
+    i = stub.index("# MAGNETAR (NCZ_VARIANT=server)")
     j = stub.index('if [ -z "$SQDIR" ]; then\n    echo "FATAL: r159 stub: no payload source')
     block = stub[i:j]
     assert "/cdrom/ncz-payload " in block
@@ -312,3 +312,32 @@ def test_stub_and_real_fetcher_install_from_the_medium_manifest(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_profile_gate_probes_the_debian_greeter_layout():
+    g = read("build/kvm-install-gate-gpt.sh")
+    # Debian's greetd package installs /usr/sbin/greetd and is enabled through the display-manager.service alias.
+    # The 11-29 converged amd64 run installed a correct Desktop root that the old probe (/usr/bin/greetd and
+    # *.target.wants/greetd.service only) reported as having no greeter.
+    start = g.index("_greet_present=0")
+    probe = g[start:g.index('case "$EXPECT_PROFILE"', start)]
+    for needle in ("/usr/sbin/greetd", "/etc/greetd/config.toml", "/etc/systemd/system/display-manager.service"):
+        assert needle in probe, f"the profile gate's greeter probe does not look at {needle}"
+    assert probe.count("_greet_present=1") >= 2, "the probe loops must be able to mark the greeter present"
+
+
+def test_converged_ui_walk_answers_and_requires_the_hardware_summary():
+    g = read("build/kvm-installer-ui-check.sh")
+    # The HARDWARE SUMMARY note follows the password confirmation on every interactive install. The first converged
+    # amd64 UI walk had no rule for it and stalled on that screen with the framebuffer unchanged for 150 s.
+    start = g.index('if [ -n "$PROFILE_WALK" ]; then\n    # Converged media')
+    answers = g[start:g.index("\nfi\n", start)]
+    assert "'HARDWARE SUMMARY=\\r'" in answers, "the converged walk must press Continue on the hardware summary"
+    pw = answers.index("--answer 'type the same PASSWORD=")
+    hw = answers.index("--answer 'HARDWARE SUMMARY=")
+    comp = answers.index("--answer 'optional components=")
+    assert pw < hw < comp, "the hardware summary answer must sit between the password confirmation and the components"
+    seq_start = g.index('--start-at "Choose an install profile"')
+    seq = g[seq_start:g.index("--require-header", seq_start)]
+    assert seq.index("type the same PASSWORD") < seq.index("HARDWARE SUMMARY") < seq.index("optional components"), \
+        "the required prompt sequence must list the hardware summary between the password confirmation and the components"

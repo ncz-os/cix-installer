@@ -67,7 +67,7 @@ one-shot hardware boots pass.
   after the build). Base v7.4-rc2 verified = 7475ea8b (the annotated tag
   object fd923000 is the tag, not a mismatch).
 - Queue: 24/24 patches applied, zero rejects, zero obsolete.
-- Build on a build host (k2-t2-742-20261109): linux-image f57b58f8, linux-headers
+- Build on an amd64 build host (k2-t2-742-20261109): linux-image f57b58f8, linux-headers
   4a8a1cf4, linux-image-dbg d9781768, linux-libc-dev a76b7fff (7.4.0-rc2-2),
   config f0f1fcd8, PROVENANCE present. olddefconfig from the 7.3.3 config.
 - **KVM boot gate: PASS** (kernel-ci gates/kvm_gate.py, gate-kvm2): running
@@ -83,12 +83,12 @@ one-shot hardware boots pass.
 
 ### arm64 Sky1 -- K3, branch kernel-dev/sky1-7.4-rc2-r1 (linux-cix)
 
-- Tip 8b1b41ae (branch created for the mission; linux-cix.git on the artifact store).
-- Port report (a build host ~/Projects/k3-sky1-742-20261109/port-status.tsv):
+- Tip 8b1b41ae (branch created for the mission; linux-cix.git on the build store).
+- Port report (an arm64 build host ~/Projects/k3-sky1-742-20261109/port-status.tsv):
   6 CLEAN / 27 CONFLICT / 0 OBSOLETE. The CONFLICT patches are
   series-interdependent and are being refreshed in series order via hive job
   01a1c1a8-a3cf-795d-bc57-ead04a0a5855 (build:linux-cix, eligible_hosts
-  a build host), zoder review per refreshed patch.
+  ultra), zoder review per refreshed patch.
 - DKMS drivers (Mali/VPU/NPU/Panthor) must be rebuilt against the 7.4-rc2
   headers before the arm64 gate can pass its DKMS ABI step.
 
@@ -107,6 +107,6 @@ one-shot hardware boots pass.
    gates on real data; KVM boot validation (desktop + server media); static
    gates; rescue entry kept and a rescue boot tested.
 5. Hardware (K5, operator-authorized one-shot boots only): stage ready-to-boot
-   packages + exact boot procedure per host (O6N, two test machines, a test machine,
-   a test machine). Never reboot from here; never read amdgpu debugfs on T2 hosts; mask
+   packages + exact boot procedure per host (O6N, a T2 test laptop, two test laptops,
+   a Dell test laptop). Never reboot from here; never read amdgpu debugfs on T2 hosts; mask
    suspend; take the lease.

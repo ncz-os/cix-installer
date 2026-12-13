@@ -138,16 +138,29 @@ fi
 #    not depend on an app-layer artifact that may not be baked.)
 # ----------------------------------------------------------------------
 EMBEDKIT_OK=0
-if ls "$ASSETS"/mnemos_embedkit-*.whl >/dev/null 2>&1; then
-    echo "[47]   installing embedkit from bundled wheel"
-    pip_install --quiet "$ASSETS"/mnemos_embedkit-*.whl 2>&1 | tail -2 && EMBEDKIT_OK=1 || true
-elif [ -d "$ASSETS/repo" ]; then
-    echo "[47]   installing embedkit from bundled source"
-    pip_install --quiet "$ASSETS/repo" 2>&1 | tail -2 && EMBEDKIT_OK=1 || true
-else
-    echo "[47]   WARN: no embedkit wheel/repo bundled; trying PyPI (best-effort)"
-    pip_install --quiet mnemos-embedkit 2>&1 | tail -2 && EMBEDKIT_OK=1 || \
-        echo "[47]   WARN: embedkit not installed (offline / not on PyPI) — continuing; NPU runtime is installed below and can be used directly, embedkit can be layered via 'ncz install mnemos'"
+# Preferred path: the hash-pinned lock (assets/embedkit/requirements.lock) pins embedkit and
+# every transitive dependency by sha256. If it is absent or the install fails, fall back to
+# the original bundled-wheel / source / PyPI chain below (best-effort, unchanged behaviour).
+if [ -f "$ASSETS/requirements.lock" ]; then
+    echo "[47]   installing embedkit from the hash-pinned lock"
+    if pip_install --quiet --require-hashes -r "$ASSETS/requirements.lock" >/dev/null 2>&1; then
+        EMBEDKIT_OK=1
+    else
+        echo "[47]   WARN: hash-pinned embedkit install failed — falling back to the unpinned paths"
+    fi
+fi
+if [ "$EMBEDKIT_OK" != "1" ]; then
+    if ls "$ASSETS"/mnemos_embedkit-*.whl >/dev/null 2>&1; then
+        echo "[47]   installing embedkit from bundled wheel"
+        pip_install --quiet "$ASSETS"/mnemos_embedkit-*.whl 2>&1 | tail -2 && EMBEDKIT_OK=1 || true
+    elif [ -d "$ASSETS/repo" ]; then
+        echo "[47]   installing embedkit from bundled source"
+        pip_install --quiet "$ASSETS/repo" 2>&1 | tail -2 && EMBEDKIT_OK=1 || true
+    else
+        echo "[47]   WARN: no embedkit wheel/repo bundled; trying PyPI (best-effort)"
+        pip_install --quiet mnemos-embedkit 2>&1 | tail -2 && EMBEDKIT_OK=1 || \
+            echo "[47]   WARN: embedkit not installed (offline / not on PyPI) — continuing; NPU runtime is installed below and can be used directly, embedkit can be layered via 'ncz install mnemos'"
+    fi
 fi
 
 if [ "$EMBEDKIT_OK" = "1" ]; then

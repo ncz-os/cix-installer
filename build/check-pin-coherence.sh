@@ -18,7 +18,19 @@
 #                    sha256.  The packaging revision is assets/kernel/mainline.deb-revision
 #                    when that file exists (a repackaging of the staged release;
 #                    never older than it), else the rNNN of assets/kernel/mainline.release.
+#                    Two data models (docs/KERNEL-TWO-LINE-PLAN.md): one-kernel
+#                    (linux-image-cixmini / linux-headers-cixmini / cixmini-boot
+#                    from one BUILD_REV, all compared to the packaging revision)
+#                    and two-line (versioned linux-image-<KVER> / linux-headers-<KVER>
+#                    per line, each compared to its PKG_<line>_arm64 in
+#                    assets/kernel/KERNEL-LINES; cixmini-boot keeps its own
+#                    revision until repackaged, docs/ESP-REFRESH.md).
 #                    arm64 only.
+#   determinism-digests  every manifest_*_sha256 row of manifests/determinism.pin equals the
+#                    sha256 of the manifest it pins (build-inputs, vendor-debs, ncz-packages,
+#                    vendor-repos). A ledger or input change without a build/gen-base-pin.sh
+#                    regeneration in the same commit passes every other rule here and fails
+#                    stage 06 provenance-inputs (arm64 run 75a, 2026-11-23).
 #   tracked-debs     every .deb tracked in git under assets/ has an exact
 #                    (name, version, arch) row in manifests/ncz-packages.tsv or
 #                    manifests/vendor-debs.tsv whose sha256 is the file's.
@@ -210,13 +222,51 @@ else:
         fail("kernel-revision", f"assets/kernel-manifest.json unreadable: {e}"); bad += 1; debs = []
     if not debs and not bad:
         fail("kernel-revision", "assets/kernel-manifest.json pins no kernel_debs"); bad += 1
+    # Two-line model (docs/KERNEL-TWO-LINE-PLAN.md): KERNEL-LINES carries a
+    # package version per line; the versioned per-line packages replace the
+    # one-kernel linux-image-cixmini / linux-headers-cixmini pair.  Detected
+    # only when the ledger actually ships versioned per-line rows, so
+    # one-kernel trees (and their fixtures) keep the single-BUILD_REV rule.
+    kl = {}
+    kl_p = root / "assets/kernel/KERNEL-LINES"
+    if kl_p.is_file():
+        for line in kl_p.read_text(encoding="utf-8").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if "=" in line:
+                k, v = line.split("=", 1)
+                kl[k.strip()] = v.strip()
+    line_pkgs = {}
+    line_staged = {}   # package name -> (rNNN, release) staged for ITS line
+    for ln in ("stable", "next"):
+        kver, pkg = kl.get(f"KVER_{ln}_arm64", ""), kl.get(f"PKG_{ln}_arm64", "")
+        if kver and pkg and pkg != "PENDING":
+            line_pkgs[f"linux-image-{kver}"] = pkg
+            line_pkgs[f"linux-headers-{kver}"] = pkg
+            # Each line is compared with ITS OWN staged release: next with
+            # mainline.release, stable with stable.release.  Comparing the stable
+            # line with the next line's release refused any pair whose stable
+            # revision is lower than next's (r306 stable vs r307 next).
+            lp = root / ("assets/kernel/mainline.release" if ln == "next" else f"assets/kernel/{ln}.release")
+            lrel = lp.read_text(encoding="utf-8").strip() if lp.is_file() else ""
+            lm = re.match(r"^(r[0-9]+)-", lrel)
+            line_staged[f"linux-image-{kver}"] = line_staged[f"linux-headers-{kver}"] = (lm.group(1) if lm else None, lrel)
+    two_line = bool(line_pkgs) and any(len(c) >= 4 and c[0] in line_pkgs for _, c in ledger)
     lrows = {}
     for n, c in ledger:
-        if len(c) >= 4 and c[0] in KERNEL_PKGS:
+        if len(c) >= 4 and (c[0] in KERNEL_PKGS or (two_line and c[0] in line_pkgs)):
             lrows.setdefault((c[0], c[1], c[2]), []).append(c[3])
             r = revision(c[1])
             if r is None:
                 fail("kernel-revision", f"manifests/ncz-packages.tsv:{n}: {c[0]} version has no +rNNN revision ({c[1]})"); bad += 1
+            elif two_line and c[0] in line_pkgs:
+                if c[1] != line_pkgs[c[0]]:
+                    fail("kernel-revision", f"manifests/ncz-packages.tsv:{n}: {c[0]} {c[1]} != "
+                         f"KERNEL-LINES {line_pkgs[c[0]]} for this line"); bad += 1
+                elif line_staged[c[0]][0] and int(r[1:]) < int(line_staged[c[0]][0][1:]):
+                    fail("kernel-revision", f"manifests/ncz-packages.tsv:{n}: {c[0]} {c[1]} is revision {r}, "
+                         f"older than the staged release {line_staged[c[0]][1]}"); bad += 1
+            elif two_line and c[0] == "cixmini-boot":
+                pass  # boot helper: own revision until repackaged (docs/ESP-REFRESH.md), not a kernel line
             elif want and r != want:
                 fail("kernel-revision", f"manifests/ncz-packages.tsv:{n}: {c[0]} {c[1]} is revision {r}, "
                      f"packaging revision is {want} ({src})"); bad += 1
@@ -228,6 +278,15 @@ else:
         r = revision(p[1])
         if r is None:
             fail("kernel-revision", f"assets/kernel-manifest.json pins {f}: version has no +rNNN revision ({p[1]})"); bad += 1
+        elif two_line and p[0] in line_pkgs:
+            if p[1] != line_pkgs[p[0]]:
+                fail("kernel-revision", f"assets/kernel-manifest.json pins {f} (version {p[1]}), "
+                     f"KERNEL-LINES {p[0]} is {line_pkgs[p[0]]}"); bad += 1
+            elif line_staged[p[0]][0] and int(r[1:]) < int(line_staged[p[0]][0][1:]):
+                fail("kernel-revision", f"assets/kernel-manifest.json pins {f} (revision {r}), "
+                     f"older than the staged release {line_staged[p[0]][1]}"); bad += 1
+        elif two_line and p[0] == "cixmini-boot":
+            pass  # boot helper revision is independent of the kernel lines
         elif want and r != want:
             fail("kernel-revision", f"assets/kernel-manifest.json pins {f} (revision {r}), "
                  f"packaging revision is {want} ({src})"); bad += 1
@@ -237,7 +296,11 @@ else:
         elif d.get("sha256") not in shas:
             fail("kernel-revision", f"{f}: kernel-manifest sha256 {d.get('sha256')} != ncz-packages.tsv {','.join(shas)}"); bad += 1
     if not bad:
-        say("OK", "kernel-revision", f"{want} ({src}) in kernel-manifest.json ({len(debs)} debs) and ncz-packages.tsv")
+        if two_line:
+            desc = ", ".join(f"{n} {v}" for n, v in sorted(line_pkgs.items()))
+            say("OK", "kernel-revision", f"two-line ({desc}) in kernel-manifest.json ({len(debs)} debs) and ncz-packages.tsv; staged {rel}")
+        else:
+            say("OK", "kernel-revision", f"{want} ({src}) in kernel-manifest.json ({len(debs)} debs) and ncz-packages.tsv")
 
 # --- tracked-debs -----------------------------------------------------------
 known = {}
@@ -267,6 +330,32 @@ for rel in sorted(l for l in tracked.splitlines() if l.endswith(".deb")):
         fail("tracked-debs", f"{rel}: sha256 {h} != " + ", ".join(f"{l} {s}" for l, s in hits)); bad += 1
 if not bad:
     say("OK", "tracked-debs", f"{checked} tracked deb(s) under assets/ match a ledger row")
+
+# --- determinism-digests -----------------------------------------------------
+DIGESTS = {
+    "manifest_build_inputs_sha256": "manifests/build-inputs.tsv",
+    "manifest_vendor_debs_sha256": "manifests/vendor-debs.tsv",
+    "manifest_ncz_packages_sha256": "manifests/ncz-packages.tsv",
+    "manifest_vendor_repos_sha256": "manifests/vendor-repos.tsv",
+}
+pin = kv("manifests/determinism.pin")
+if pin is None:
+    say("SKIP", "determinism-digests", "no manifests/determinism.pin")
+else:
+    checked = bad = 0
+    for key, rel in DIGESTS.items():
+        want = pin.get(key)
+        if want is None:
+            continue
+        checked += 1
+        fp = root / rel
+        if not fp.is_file():
+            fail("determinism-digests", f"determinism.pin pins {key} but {rel} is missing"); bad += 1; continue
+        have = sha256(fp)
+        if have != want:
+            fail("determinism-digests", f"{key} {want} != sha256 of {rel} {have}: run build/gen-base-pin.sh and commit manifests/determinism.pin"); bad += 1
+    if not bad:
+        say("OK", "determinism-digests", f"{checked} manifest digest(s) in determinism.pin match their files")
 
 print(f"[pin-coherence] {'FAILED' if fails else 'OK'}: {fails} finding(s)")
 sys.exit(1 if fails else 0)

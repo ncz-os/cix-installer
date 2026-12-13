@@ -1,0 +1,46 @@
+#!/bin/sh
+# ncz-hw-brand -- print real SOC=/GPU=/NPU= identity lines for branding.
+set -u
+
+if [ "$(uname -m)" = "aarch64" ] && grep -qi 'cix\|sky1\|cp8180' \
+        /proc/cpuinfo /sys/firmware/devicetree/base/compatible 2>/dev/null; then
+    SOC="Cix Sky1 / CP8180"
+else
+    SOC=$(lscpu 2>/dev/null | awk -F: '/Model name/ {print $2; exit}' \
+        | sed -E 's/\(R\)|\(TM\)|CPU @ [0-9.]+GHz//g; s/  +/ /g; s/^ *//; s/ *$//')
+    [ -z "$SOC" ] && SOC=$(uname -m)
+fi
+
+# Enumerate every bound DRM driver, not just card0 -- dual-GPU machines
+# (T2 Macs: AMD dGPU + Intel iGPU) have more than one real card and both
+# are worth showing, not just whichever enumerated first.
+GPU=""
+for drv in /sys/class/drm/card[0-9]*/device/driver; do
+    [ -e "$drv" ] || continue
+    d=$(basename "$(readlink -f "$drv")")
+    case "$d" in
+        panthor) g="Mali-G720 (Panthor)" ;;
+        mali|mali_kbase) g="Mali-G720 (libmali)" ;;
+        amdgpu) g="AMD Radeon (amdgpu/radeonsi)" ;;
+        i915) g="Intel (i915)" ;;
+        nouveau) g="NVIDIA (nouveau)" ;;
+        nvidia) g="NVIDIA (proprietary)" ;;
+        *) g="$d" ;;
+    esac
+    case " $GPU " in *" $g "*) ;; *) GPU="${GPU:+$GPU + }$g" ;; esac
+done
+[ -z "$GPU" ] && GPU="none detected"
+
+if [ -e /dev/aipu ]; then
+    NPU="Zhouyi v3 (/dev/aipu)"
+elif [ -e /dev/accel/accel0 ] || [ -e /dev/accel ]; then
+    if lsmod 2>/dev/null | grep -q '^amdxdna'; then
+        NPU="AMD XDNA (Ryzen AI, /dev/accel)"
+    else
+        NPU="Intel AI Boost (/dev/accel)"
+    fi
+else
+    NPU="none detected"
+fi
+
+printf 'SOC=%s\nGPU=%s\nNPU=%s\n' "$SOC" "$GPU" "$NPU"

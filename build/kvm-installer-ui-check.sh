@@ -22,7 +22,7 @@ if declare -F ncz_trap_chown_back >/dev/null 2>&1; then ncz_trap_chown_back "$WO
 PY="${NCZ_PYTE_PYTHON:-$HOME/pyte-venv/bin/python}"; [ -x "$PY" ] || PY=python3
 "$PY" -c 'import pyte' 2>/dev/null || { echo "UI CHECK FAIL: pyte is not installed for $PY (python3 -m venv ~/pyte-venv && ~/pyte-venv/bin/pip install pyte)" >&2; exit 1; }
 # ncz_ui_check_runs_tcg <host uname -m> <guest uname -m style arch>: true when the UI/boot harnesses will run tcg.
-# kvm only for a NATIVE guest on x86_64, or on an aarch64 host with 4 KiB pages (O6N/cixmini); a build host (16 KiB) is tcg.
+# kvm only for a NATIVE guest on x86_64, or on an aarch64 host with 4 KiB pages (O6N); an arm64 build host (16 KiB) is tcg.
 ncz_ui_check_runs_tcg() {
     [ "$1" = "$2" ] || return 0
     [ "$1" = x86_64 ] && return 1
@@ -47,7 +47,7 @@ if [ -z "${NCZ_UI_CHECK_SECS:-}" ]; then
         *) echo "[kvm-gate] WARN: ARCH='${ARCH:-}' unknown; not scaling capture budget" >&2; _g="$_h" ;;
     esac
     # The harnesses (boot-screens.py / boot-timeline.py _accel_cpu) grant kvm ONLY to an x86_64 host serving an
-    # x86_64 guest; every other pairing -- cross-arch AND an aarch64 host serving the arm64 guest (a build host) -- runs
+    # x86_64 guest; every other pairing -- cross-arch AND an aarch64 host serving the arm64 guest (an arm64 build host) -- runs
     # tcg. The scale must follow the accel actually used, not arch equality (2026-11-13: arm64 desktop UI check
     # failed with 431-497 s "blank console" states at SECS=200, MAX_BLANK=12 under tcg).
     if ncz_ui_check_runs_tcg "$_h" "$_g"; then
@@ -65,8 +65,12 @@ if [ -z "${NCZ_UI_CHECK_SECS:-}" ]; then
 fi
 # NCZ_UI_CHECK_VARIANT=server judges a Magnetar Server medium (the KVM gate's server set): no component dialog,
 # "Magnetar Server" in every dialog title, "Cygnus" nowhere on screen, and the review screen promises no desktop.
+# NCZ_UI_CHECK_PROFILE drives only the "Choose an install profile" walk (PROFILE_WALK); it is never the variant
+# default, so a server-profile run on a desktop/converged medium stays on the desktop judge.
 VARIANT="${NCZ_UI_CHECK_VARIANT:-desktop}"
 case "$VARIANT" in desktop|server) ;; *) echo "UI CHECK FAIL: NCZ_UI_CHECK_VARIANT must be desktop or server, got '$VARIANT'" >&2; exit 2 ;; esac
+PROFILE_WALK="${NCZ_UI_CHECK_PROFILE:-}"
+case "$PROFILE_WALK" in ""|desktop|server) ;; *) echo "UI CHECK FAIL: NCZ_UI_CHECK_PROFILE must be desktop or server, got '$PROFILE_WALK'" >&2; exit 2 ;; esac
 rm -rf "$WORK"; mkdir -p "$WORK"
 # The operator-required chooser order (preseed.cfg partman/early_command, 2026-10-06): region, username,
 # password, password confirm, components, then the target disk, root filesystem and erase confirmation;
@@ -84,8 +88,9 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 ANS=(--answer 'optional components=\r' --answer 'select your REGION=\r' --answer 'choose a USERNAME=\r'
      --answer 'choose a PASSWORD=nczuicheck\r' --answer 'type the same PASSWORD=nczuicheck\r'
      --answer 'HARDWARE SUMMARY=\r'
+     --answer 'remote access=\r'
      --answer 'select the TARGET DISK=\r' --answer 'root \(/\) filesystem=\r'
-     --answer "${NCZ_UI_CHECK_ERASE_RX:-ERASE /dev/vda and install}=${NCZ_UI_CHECK_ERASE_KEYS:-\x1b[D\r}")
+     --answer "${NCZ_UI_CHECK_ERASE_RX:-ERASE and install}=${NCZ_UI_CHECK_ERASE_KEYS:-\x1b[D\r}")
 # A Magnetar Server medium shows no component dialog and titles its steps "Magnetar Server - Step n of 7: <action>"
 # (preseed/ncz-ui.sh ncz_ui_title): rule 0 is the country dialog there. An --answer rule for a dialog that never
 # appears would stall the capture, so the server rules are the server's own words.
@@ -97,6 +102,30 @@ if [ "$VARIANT" = server ]; then
          --answer 'What we found=\r'
          --answer 'Choose the disk to ERASE=\r' --answer 'Choose the file system=\r'
          --answer "${NCZ_UI_CHECK_ERASE_RX:-Erase disk and install}=${NCZ_UI_CHECK_ERASE_KEYS:-\x1b[D\r}")
+fi
+if [ -n "$PROFILE_WALK" ]; then
+    _profile_keys="\r"
+    [ "$PROFILE_WALK" = server ] && _profile_keys="\x1b[B\r"
+    if [ "$VARIANT" = server ]; then
+        # A server-variant converged medium keeps its own server dialogs; the
+        # profile dialog is prepended (and SRV_SEQ gains it so the walk is
+        # required from the first screen).
+        ANS=(--answer "Choose an install profile=$_profile_keys" "${ANS[@]}")
+        SRV_SEQ=("Choose an install profile" "${SRV_SEQ[@]}")
+    else
+        # Converged desktop media combine filesystem and install method and omit
+        # the disk selector when the virtual machine has one eligible target.
+        # They keep the HARDWARE SUMMARY note (preseed/hw-summary.sh): it follows
+        # the password confirmation on every interactive install, and the 11-29
+        # converged amd64 run stalled on it because this walk had no rule to
+        # continue it. "partitioning method" stands where "select the TARGET DISK"
+        # and "root (/) filesystem" would be on a disk-selector medium.
+        ANS=(--answer "Choose an install profile=$_profile_keys" --answer 'select your REGION=\r' --answer 'choose a USERNAME=\r'
+             --answer 'choose a PASSWORD=nczuicheck\r' --answer 'type the same PASSWORD=nczuicheck\r'
+             --answer 'HARDWARE SUMMARY=\r'
+             --answer 'optional components=\r' --answer 'remote access=\r' --answer 'partitioning method=\r'
+             --answer "${NCZ_UI_CHECK_ERASE_RX:-ERASE and install}=${NCZ_UI_CHECK_ERASE_KEYS:-\x1b[D\r}")
+    fi
 fi
 # The Install menuentry of a test copy's refind.conf. The console checks below read ONLY this entry: the shipped
 # Rescue entry carries console=ttyS0 by design, so a whole-file grep refused every real image (and would pass a
@@ -176,12 +205,34 @@ fi
 #     check even when its state count beats the floor. build/test-installer-screens.sh holds the
 #     per-cut-point assertions.
 judge_text() {
-    "$PY" "$HERE/check-installer-screens.py" "$WORK/serial-screens" --start-at "select your REGION" \
+    # On converged media the profile walk is a walk over the same judge: the
+    # profile dialog is the FIRST dialog, before the region, so the walk must
+    # start there or --start-at would slice it off. VARIANT stays the medium's
+    # variant, so a server profile on a desktop medium is still judged desktop.
+    #
+    # --start-at gates --require-dialog (states before it are skipped) but NOT
+    # --require-prompt-sequence (which scans every captured state in order), so
+    # start at the profile dialog when it is walked and require it there; the
+    # pre-region states are then all kept, including any dialog before it.
+    _start="select your REGION"
+    _seq=(--require-prompt-sequence "select your REGION" "choose a USERNAME" "choose a PASSWORD"
+         "type the same PASSWORD" "HARDWARE SUMMARY" "optional components" "select the TARGET DISK"
+         "root \(/\) filesystem" "ERASE and install")
+    _profile_dialog=()
+    if [ -n "$PROFILE_WALK" ]; then
+        # Converged media also combine filesystem and install method and omit the
+        # disk selector when the virtual machine has one eligible target: the
+        # "partitioning method" dialog stands where "select the TARGET DISK" and
+        # "root (/) filesystem" would be on a disk-selector medium.
+        _start="Choose an install profile"
+        _seq=(--require-prompt-sequence "Choose an install profile" "select your REGION"
+              "choose a USERNAME" "choose a PASSWORD" "type the same PASSWORD" "HARDWARE SUMMARY"
+              "optional components" "partitioning method" "ERASE and install")
+    fi
+    "$PY" "$HERE/check-installer-screens.py" "$WORK/serial-screens" --start-at "$_start" \
         --require-dialog "optional components" --require-dialog "select your REGION" \
         --require-dialog "choose a USERNAME" \
-        --require-prompt-sequence "select your REGION" "choose a USERNAME" \
-            "choose a PASSWORD" "type the same PASSWORD" "HARDWARE SUMMARY" "optional components" \
-            "select the TARGET DISK" "root \(/\) filesystem" "ERASE /dev/vda and install" \
+        "${_seq[@]}" \
         --require-header "NCZ-OS [0-9.]+ [A-Za-z]+" --min-states 12 --min-dialogs 5 \
         --last-state-matches "Installing the base system|Finishing the installation" \
         --require-login-line "diagnostics login: root / (set by ncz_diag_pw|\S{4,})" \
@@ -192,7 +243,18 @@ judge_text() {
 # The server variant pins the same end point: its install phase draws the same d-i progress dialog,
 # so the last captured state of a complete server run also carries it.
 judge_text_server() {
-    "$PY" "$HERE/check-installer-screens.py" "$WORK/serial-screens" --start-at "Choose your country" \
+    _srv_start="Choose your country"
+    # On converged media the profile dialog is the FIRST dialog, before the
+    # country prompt. --start-at gates --require-dialog, so starting at the
+    # country would skip the profile dialog; on the walk, start at it and
+    # require it there (SRV_SEQ already puts it first, see above).
+    _profile_args=()
+    if [ -n "$PROFILE_WALK" ]; then
+        _srv_start="Choose an install profile"
+        _profile_args=(--require-dialog "Choose an install profile")
+    fi
+    "$PY" "$HERE/check-installer-screens.py" "$WORK/serial-screens" --start-at "$_srv_start" \
+        "${_profile_args[@]}" \
         --require-dialog "Choose your country" --require-dialog "Choose a user name" \
         --require-prompt-sequence "${SRV_SEQ[@]}" \
         --require-header "Magnetar Server" --min-states 12 --min-dialogs 5 \
@@ -202,7 +264,7 @@ judge_text_server() {
         --expect-dialogs server
 }
 rc=0
-if [ "$VARIANT" = server ]; then
+if [ "$VARIANT" = server ] && [ -z "$PROFILE_WALK" ]; then
     judge_text_server || rc=1
     # What the operator reported on the first real server install (2026-10-26, cyclops): the desktop codename in
     # the dialogs and the desktop component selector. Judged on every captured screen, including the boot text before
@@ -234,24 +296,29 @@ T_ANS="$(sed -n 's/^t=\([0-9]*\)s rule 0 .*/\1/p' "$WORK/answers.log" | head -1)
 # under the 2 s a state needs to be captured, so the one blank state before it measures ~8 s on this
 # capture although the operator sees the progress bar (it is in serial0.log). A server medium has no component
 # dialog; its screens are judged from the HARDWARE SUMMARY note, the dialog just before where that one stood.
-_ncz_noblank="optional components"; [ "$VARIANT" = server ] && _ncz_noblank="What we found"
+_ncz_noblank="optional components"; [ "$VARIANT" = server ] && [ -z "$PROFILE_WALK" ] && _ncz_noblank="What we found"
 # The same expectation as the text judge above: this call judges the SAME console capture,
 # so it must not report "NOT VERIFIED" for a server run whose empty dialog sequence is the
 # expected one (NG-NC-35).
+_expect_variant="$VARIANT"; [ -n "$PROFILE_WALK" ] && _expect_variant=desktop
 "$PY" "$HERE/check-installer-screens.py" "$WORK/serial-screens" --start-at "$_ncz_noblank" \
     --no-blank-after "$_ncz_noblank" --max-blank-secs $((12 * TCG_SCALE)) \
-    --expect-dialogs "$VARIANT" || rc=1
+    --expect-dialogs "$_expect_variant" || rc=1
 # The dialogs above are answered with Enter only (except the erase Yes), so the install must go ahead with the
 # DEFAULTS. The erase review screen restates what was chosen: every optional component (a select/multiselect whose
 # Choices-C holds labels instead of values loses the Default and returns labels, which parse as "none" -- the
-# 2026-10-17 a test machine failure) and the rescue partition that comes with it. The d-i syslog does not reach the serial
+# 2026-10-17 a T2 test laptop failure) and the rescue partition that comes with it. The d-i syslog does not reach the serial
 # console, so this is judged from the captured screens.
-_review_rx="ERASE /dev/vda and install"; [ "$VARIANT" = server ] && _review_rx="Erase disk and install"
+_review_rx="ERASE and install"; [ "$VARIANT" = server ] && [ -z "$PROFILE_WALK" ] && _review_rx="Erase disk and install"
 _review=$(grep -l "$_review_rx" "$WORK"/serial-screens/*.txt 2>/dev/null | head -1)
 if [ -z "$_review" ]; then
     echo "UI CHECK FAIL: the erase review screen was never captured" >&2; rc=1
 else
-    if [ "$VARIANT" = server ]; then
+    # eb7bc5113: the title no longer carries the device; the body names the chosen disk by its one consistent label
+    # (model, size, device). A review that does not say which disk it erases is the failure this guards.
+    grep -E "CONTINUING ERASES EVERYTHING ON .*/dev/[a-z0-9]+" "$_review" >/dev/null \
+        || { echo "UI CHECK FAIL: the erase review does not name the target disk (no 'CONTINUING ERASES EVERYTHING ON <label> /dev/...' line)" >&2; rc=1; }
+    if [ "$VARIANT" = server ] && [ -z "$PROFILE_WALK" ]; then
         # The server record is fixed (preseed/component-selector.sh: rescue partition only), so the review lists no
         # components, and it must
         # state the network requirement before the erase.
@@ -259,9 +326,16 @@ else
             || { echo "UI CHECK FAIL: the Magnetar Server review lists desktop components: $(grep -oE 'Components:.*|.*Singularity.*' "$_review" | head -1)" >&2; rc=1; }
         grep  "downloads about 3 GB" "$_review" >/dev/null \
             || { echo "UI CHECK FAIL: the Magnetar Server review does not say the install downloads about 3 GB before the disk is erased" >&2; rc=1; }
+    elif [ "$PROFILE_WALK" = server ]; then
+        # The Server profile defaults management off and rescue on. Seeing
+        # its defaults confirms that Down/Enter selected the second profile.
+        grep -E 'Components: *rescue partition' "$_review" >/dev/null \
+            || { echo "UI CHECK FAIL: Server profile defaults missing from erase review" >&2; rc=1; }
     else
-        grep  "Components: *Full Singularity desktop" "$_review" >/dev/null \
-            || { echo "UI CHECK FAIL: Enter on the component dialog did not keep the default (all components): $(grep -o 'Components:.*' "$_review" | head -1)" >&2; rc=1; }
+        # The desktop is the profile, not a component (preseed/component-selector.sh offers only the management
+        # container and the rescue partition), so the default review names both.
+        grep -E "Components: *management container \+ rescue partition" "$_review" >/dev/null \
+            || { echo "UI CHECK FAIL: Enter on the component dialog did not keep the defaults (management container + rescue partition): $(grep -o 'Components:.*' "$_review" | head -1)" >&2; rc=1; }
     fi
     grep  "Rescue partition: *yes" "$_review" >/dev/null \
         || { echo "UI CHECK FAIL: the default rescue partition was lost: $(grep -o 'Rescue partition:.*' "$_review" | head -1)" >&2; rc=1; }
@@ -298,7 +372,7 @@ if [ "$ARCH" = amd64 ]; then
     [ "${ndist:-0}" -ge 8 ] || { echo "check-installer-screens: FAIL only ${ndist:-0} distinct framebuffer frames captured (dialogs and progress bars expected)" >&2; rc=1; }
 fi
 if [ $rc = 0 ]; then
-    if [ "$VARIANT" = server ]; then
+    if [ "$VARIANT" = server ] && [ -z "$PROFILE_WALK" ]; then
         echo "UI CHECK PASS ($ARCH, Magnetar Server): every dialog names Magnetar Server, no Cygnus, no component dialog, no chatter, no blank console"
     else
         echo "UI CHECK PASS ($ARCH): dialogs branded, no chatter, no blank console after the component dialog"

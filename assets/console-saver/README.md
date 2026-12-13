@@ -86,7 +86,7 @@ entries and NetworkManager's verbatim `MODE=delay` record.
 
 The `a9e93673` fix (2026-11-14): the saver's text output does not poke the
 kernel blank timer, so the 30 min `consoleblank` backstop blanked the screen
-mid-animation on long idles (two test machines). While the saver runs the daemon now
+mid-animation on long idles (two test laptops). While the saver runs the daemon now
 sets the blank interval to 0 (`ESC[9;0]` on the saver's VT, re-asserted each
 tick in case `ncz-console-blank` or setterm re-arm it) and restores the backstop
 when the saver ends. The idle timer also counts from daemon start, so a service

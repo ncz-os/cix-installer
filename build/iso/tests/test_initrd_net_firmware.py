@@ -8,6 +8,7 @@ packages the medium carries.
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -101,6 +102,18 @@ def packagelist(path: Path) -> set:
     }
 
 
+def arm64_only(path: Path) -> set:
+    """Allow-list rows whose reason carries the arm64-only tag."""
+    out = set()
+    for line in path.read_text().splitlines():
+        if line.lstrip().startswith("#") or "#" not in line:
+            continue
+        name, reason = line.split("#", 1)
+        if name.split() and re.search(r"(?<![\w-])arm64-only(?![\w-])", reason):
+            out.add(name.split()[0])
+    return out
+
+
 def bom_packages() -> set:
     return packagelist(BOM)
 
@@ -125,10 +138,16 @@ class NetFirmwareTableTest(unittest.TestCase):
         # exclusions (firmware-bom-arm64.allow) must be disjoint and together
         # equal the complete published set -- that is the invariant
         # verify-firmware-bom.sh enforces against the published index.
+        # Rows tagged arm64-only are published for arm64 alone and so sit
+        # outside the architecture-neutral firmware.pkgs.
         keep, allow = packagelist(ARCH_BOM), packagelist(ARCH_ALLOW)
+        only = arm64_only(ARCH_ALLOW)
         self.assertEqual(keep & allow, set(), "a package is both kept and dropped")
         self.assertEqual(
-            keep | allow, bom_packages(), "arm64 keep U drop != firmware.pkgs"
+            only & bom_packages(), set(), "arm64-only row in firmware.pkgs"
+        )
+        self.assertEqual(
+            keep | (allow - only), bom_packages(), "arm64 keep U drop != firmware.pkgs"
         )
 
     def test_arm64_bom_keeps_the_onboard_and_msr1_radios(self):

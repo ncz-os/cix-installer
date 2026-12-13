@@ -19,7 +19,7 @@
 #   R3  --iso-evidence writes the lsdl listing; iso_verify() accepts it for its
 #       own ISO and refuses a tampered size, a dropped line, a dropped dir
 #   R4  a plain ECMA-119 image (no Rock Ridge) still reads by its records
-#   R5  the real netinst, when present (NCZ_REAL_NETINST or a local
+#   R5  the real netinst, when present (NCZ_REAL_NETINST or the build store
 #       substrate dir): the d-i Packages index is found by its real path and
 #       the xorriso listing verifies against the records
 # Needs xorriso (R1-R3, R5). Python runs isolated (-I).
@@ -152,7 +152,7 @@ grep  "('POOL/MAIN/A.UDEB', False)" <<<"$out" >/dev/null && ok "ECMA-119 identif
 echo "R5 the real Debian netinst"
 REAL="${NCZ_REAL_NETINST:-}"
 if [ -z "$REAL" ]; then
-    for c in "${NCZ_SUBSTRATE_CACHE_DIR:-$ROOT/downloads}"/debian-testing-amd64-netinst-*.iso \
+    for c in /mnt/argonas/datapool/projects/ncz-os-assets/substrate/debian-testing-amd64-netinst-*.iso \
              "$HOME"/ncz-assets/debian-testing-*-netinst*.iso "$ROOT"/downloads/debian-testing-*-netinst.iso; do
         [ -f "$c" ] && REAL="$c"      # last match wins: newest, the build's own copy last
     done

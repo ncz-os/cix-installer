@@ -16,7 +16,9 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${NCZ_TEST_ROOT:-$(cd "$HERE/.." && pwd)}"
-G="$ROOT/post-install/60-boot-splash.sh"
+G="$ROOT/build/build-squashfs-layers.sh"
+W="$ROOT/packaging/ncz-boot-fixes/root/usr/lib/ncz/ncz-boot-splash"
+UNIT="$ROOT/packaging/ncz-boot-fixes/root/usr/lib/systemd/system/singularity-boot-splash.service"
 WRAP="$(mktemp -t splash-wrap.XXXXXX)"
 trap 'rm -f "$WRAP"' EXIT
 PASS=0; FAIL=0
@@ -25,22 +27,22 @@ bad() { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
 
 [ -f "$G" ] || { echo "FATAL: $G not found" >&2; exit 2; }
 
-# The installer-time selection must be the canonical KMS name, unconditionally.
-if grep -qE '^BSP=/opt/singularity/bin/singularity-boot-splash$' "$G"; then
-    ok "installer selects the canonical KMS boot-splash name"
+# The packaged unit selection must be the canonical KMS name, unconditionally.
+if grep -qxF 'ConditionFileIsExecutable=/opt/singularity/bin/singularity-boot-splash' "$UNIT"; then
+    ok "unit selects the canonical KMS boot-splash name"
 else
-    bad "installer does not hard-select singularity-boot-splash"
+    bad "unit does not hard-select singularity-boot-splash"
 fi
 
-# The installer must never *choose* singularity-splash as the splash binary.
+# The unit must never *choose* singularity-splash as the splash binary.
 if grep -qE '^[[:space:]]*BSP=.*singularity-splash' "$G"; then
-    bad "installer can still select the Wayland session splash as BSP"
+    bad "unit can still select the Wayland session splash as BSP"
 else
-    ok "installer never selects singularity-splash as the boot splash"
+    ok "unit never selects singularity-splash as the boot splash"
 fi
 
 # The runtime wrapper must pick the same canonical name.
-awk '/cat > \/usr\/local\/bin\/ncz-boot-splash <<.WRAPPER.$/ {f=1; next} f && /^WRAPPER$/ {exit} f {print}' "$G" > "$WRAP"
+cp "$W" "$WRAP"
 grep -qE '^BSP=/opt/singularity/bin/singularity-boot-splash$' "$WRAP" \
     && ok "runtime wrapper hard-selects the canonical KMS boot-splash name" \
     || bad "runtime wrapper does not select singularity-boot-splash"

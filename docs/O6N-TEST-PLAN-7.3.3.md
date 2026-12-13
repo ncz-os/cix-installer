@@ -1,7 +1,7 @@
 # O6N boot test: Sky1 kernel 7.3.3-sky1-ncz (r298)
 
 Operator-supervised. Nothing in this plan has been run yet. O6N (`<o6n-host>`)
-and a test machine were not contacted while the kernel was built.
+and the other Orion board were not contacted while the kernel was built.
 
 This test gates the promotion of `7.3.3-sky1-ncz` to `CURRENT_KVER_arm64`
 (docs/RC-DEFINITION.md, "Kernel promotion"). Until it passes, the pin patch
@@ -22,7 +22,7 @@ the packer O6N used for 7.3.1 on 2026-11-02.
 | `cixmini-boot` | `1.7+r298` | `2d0d12d3e31501c004cb8824ec50780a51aaf3d3b8d0a59f9ddaa50b4886b786` |
 
 Source: `kernel-staging/r298-7.3.3-sky1-ncz-20261107/o6n-sidebyside/` in the
-yocto-shared pool in the artifact store,
+yocto-shared pool on the build store,
 with its own `SHA256SUMS`. `/boot/vmlinuz-7.3.3-sky1-ncz` in the image package
 is `Image-cixmini.bin`, sha256
 `f47b74e20cb336a3adb2c5d0566d110528ec53c77fe947ae42ead15d38c3bf99`, vmlinux
@@ -52,12 +52,12 @@ would replace the known-good kernel's files.
 
 ## Commands
 
-Run from a workstation (or tell an agent to run them), one block at a time. Set the
-login first. Use the configured test machine address.
+Run from STUDIO (or tell an agent to run them), one block at a time. Set the
+login first. It is in the key master under `fleet_test_hosts` (O6N).
 
 ```bash
 O6N=<user>@<o6n-host>
-POOL=$NCZ_KERNEL_POOL_ROOT/kernel-staging/r298-7.3.3-sky1-ncz-20261107
+POOL=<pool>/kernel-staging/r298-7.3.3-sky1-ncz-20261107
 ```
 
 ### 0. Lease and baseline (changes nothing on O6N except the suspend mask)
@@ -73,8 +73,8 @@ ssh $O6N 'sudo systemctl mask sleep.target suspend.target hibernate.target hybri
 ### 1. Copy and verify the packages
 
 ```bash
-ssh "$BUILD_HOST" "cd $POOL/o6n-sidebyside && tar -cf - *.deb SHA256SUMS" | ssh $O6N 'mkdir -p ~/k733 && tar -xf - -C ~/k733'
-ssh "$BUILD_HOST" 'cat "$NCZ_SOURCE_DIR/build/validate-accelerators.sh"' \
+ssh <user>@<build-host> "cd $POOL/o6n-sidebyside && tar -cf - *.deb SHA256SUMS" | ssh $O6N 'mkdir -p ~/k733 && tar -xf - -C ~/k733'
+ssh <user>@<build-host> 'git --git-dir=<cix-installer.git> show <branch>:build/validate-accelerators.sh' \
   | ssh $O6N 'cat > ~/k733/validate-accelerators.sh'
 ssh $O6N 'cd ~/k733 && sha256sum -c SHA256SUMS'
 ```

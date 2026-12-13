@@ -1,26 +1,35 @@
 #!/usr/bin/env bash
 # probe-sing-fleet.sh -- SING-TEST poll with retries, so a flaky login is not reported as a dead host.
 #
+# WHY. On 2026-11-07 cycles 471 and 472 one or two hosts returned empty output from
+# the batch probe: a Dell test laptop once, then the ASUS test laptop and the Orion O6N class board. Every one of them answered
+# on the first attempt when probed alone, and every value matched the previous poll.
+# Five or six password logins fired back-to-back from one source is what actually
+# failed, and a silent empty line reads exactly like a host that died.
+#
 # Behaviour: up to 3 attempts per host, 2 s apart. A host that never answers is
 # reported as UNREACHABLE and makes the exit code non-zero, so a real outage still
 # stops the cycle; a transient one is retried quietly and the attempt count is shown.
 #
 # Two failure modes are kept DISTINCT on purpose:
 #   UNREACHABLE  the host accepted no login (network or auth); retried 3 times.
-#   NO-CREDS     the host has no row in the configured inventory; retrying cannot help, so it
+#   NO-CREDS     the host has no row in the key master; retrying cannot help, so it
 #                is reported once and never dialled.
 # Conflating a missing credential row with an outage is how a config mistake turns
 # into "the host is down".
 #
 # usage: probe-sing-fleet.sh [--json]
-#        NCZ_SING_HOSTS="a b c"   selects the hosts to poll
+#        NCZ_SING_HOSTS="a b c"   polls only those hosts (default: the six below)
 #        NCZ_SING_DEBUG=1         prints the host/user/length it will dial, to stderr
-#        --selftest-row           prints one JSON row built from sample data, exits 0
+#        --selftest-row           prints one JSON row built from hostile input, exits 0
 set -uo pipefail
 
-KEYMASTER="${NCZ_KEYMASTER:-}"
-PASSWORD_SSH="${NCZ_SING_PASSWORD_COMMAND:-}"
-read -r -a HOSTS <<< "${NCZ_SING_HOSTS:-}"
+KEYMASTER="${NCZ_KEYMASTER:-$HOME/.api_keys_master.json}"
+if [ -n "${NCZ_SING_HOSTS:-}" ]; then
+    read -r -a HOSTS <<< "$NCZ_SING_HOSTS"
+else
+    HOSTS=(dell_70_ncz pegasus_85_ncz chimera_6_ncz medusa_38_ncz cixmini_66_ncz o6n_ncz)
+fi
 ATTEMPTS=3
 DELAY=2
 JSON=0
@@ -51,7 +60,7 @@ print(json.dumps({
 
 # Guards, in the only order that works: row() needs python3 in --json mode, and the
 # selftest needs row(). The selftest sits between them on purpose -- a host with no
-# a password login command or fleet credentials can still prove that its JSON builder is correct.
+# sshpass and no fleet credentials can still prove that its JSON builder is correct.
 command -v python3 >/dev/null || { echo "probe_sing: python3 is required" >&2; exit 2; }
 
 if [ "${1:-}" = "--selftest-row" ]; then
@@ -59,8 +68,7 @@ if [ "${1:-}" = "--selftest-row" ]; then
     exit 0
 fi
 
-command -v "$PASSWORD_SSH" >/dev/null || { echo "probe_sing: configure NCZ_SING_PASSWORD_COMMAND" >&2; exit 2; }
-[ "${#HOSTS[@]}" -gt 0 ] || { echo "probe_sing: configure NCZ_SING_HOSTS" >&2; exit 2; }
+command -v sshpass >/dev/null || { echo "probe_sing: sshpass is required" >&2; exit 2; }
 
 [ -r "$KEYMASTER" ] || { echo "probe_sing: cannot read $KEYMASTER" >&2; exit 2; }
 
@@ -94,9 +102,9 @@ try:
     km = json.load(open(path))
 except Exception as e:
     sys.exit("cannot parse %s: %s" % (path, e))
-row = km.get("hosts", {}).get(name)
+row = km.get("fleet_test_hosts", {}).get(name)
 if row is None:
-    sys.exit("no hosts.%s" % name)
+    sys.exit("no fleet_test_hosts.%s" % name)
 # Every address comes from the fleet inventory (the "host" or "ip" key); the script
 # embeds none. NCZ_O6N_HOST is an explicit override only for the read-only board
 # that otherwise lacks an inventory row.
@@ -126,7 +134,7 @@ PY
     out=""; used=0
     for try in $(seq 1 "$ATTEMPTS"); do
         used=$try
-        out="$(SSHPASS="$pw" "$PASSWORD_SSH" -e ssh -o ConnectTimeout=20 -o IdentitiesOnly=yes \
+        out="$(SSHPASS="$pw" sshpass -e ssh -o ConnectTimeout=20 -o IdentitiesOnly=yes \
                 -o PreferredAuthentications=password -o PubkeyAuthentication=no \
                 "$usr@$ip" 'bash -s' < "$WORK/probe.sh" 2>/dev/null)"
         [ -n "$(printf '%s' "$out" | tr -d '[:space:]')" ] && break
@@ -145,9 +153,10 @@ PY
 done
 
 [ "$failures" = 0 ] || echo "probe_sing: $failures host(s) not healthy (unreachable after $ATTEMPTS attempts, or no credentials)" >&2
-# A configured inventory with no fleet rows at all is an environment fact, not a host outage.
+# A key master with no fleet rows at all is an environment fact, not a host outage.
 # Say so once, so the cycle log does not read like six hosts went down.
 if [ "$nocr" -gt 0 ] && [ "$nocr" = "${#HOSTS[@]}" ]; then
-    echo "probe_sing: this host's configured inventory carries no usable hosts rows for these hosts" >&2
+    echo "probe_sing: this host's key master carries no usable fleet_test_hosts rows for these hosts" >&2
+    echo "probe_sing: the poll has to run where the fleet credentials live (STUDIO)" >&2
 fi
 exit $(( failures > 0 ))

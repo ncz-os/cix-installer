@@ -1,0 +1,1269 @@
+#!/usr/bin/python3
+"""Refresh the installed NCZ rEFInd menu."""
+import argparse
+import fcntl
+import functools
+import hashlib
+import mmap
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def digest(path, algorithm="sha256"):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, algorithm).hexdigest()
+
+
+def direct_chunks(path):
+    with mmap.mmap(-1, 128 * 1024) as buffer:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+        try:
+            while True:
+                size = os.readv(fd, [buffer])
+                if size:
+                    yield buffer[:size]
+                if size < len(buffer):
+                    break
+        finally:
+            os.close(fd)
+
+
+def direct_digest(path):
+    checksum = hashlib.sha256()
+    for chunk in direct_chunks(path):
+        checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def log(message):
+    print(f"ncz-boot-refresh: {message}", file=sys.stderr, flush=True)
+    if shutil.which("logger"):
+        subprocess.run(["logger", "-t", "ncz-boot-refresh", "--", message], check=False)
+
+
+def compare(left, right):
+    # Linux spells prereleases -rcN. Debian version comparison uses ~rcN.
+    left, right = (re.sub(r"-rc(?=\d)", "~rc", v) for v in (left, right))
+    for op, result in (("gt", 1), ("lt", -1)):
+        if subprocess.run(["dpkg", "--compare-versions", left, op, right]).returncode == 0:
+            return result
+    return 0
+
+
+def kernel_lines_path():
+    """The two-line contract file: the test override, the installed copy shipped
+    by ncz-boot-refresh, or the committed source when running from the checkout."""
+    override = os.environ.get("NCZ_KERNEL_LINES_FILE")
+    if override:
+        return Path(override)
+    installed = Path("/usr/share/ncz-boot-refresh/KERNEL-LINES")
+    if installed.is_file():
+        return installed
+    # Running from a checkout: walk up from this file (packaging/ncz-boot-refresh/
+    # refresh) to the repo root that carries assets/kernel/KERNEL-LINES. Walking
+    # the ancestors keeps the resolution correct at any checkout depth instead of
+    # relying on a fixed parents[] index.
+    source = Path(__file__).resolve()
+    for parent in source.parents:
+        candidate = parent / "assets" / "kernel" / "KERNEL-LINES"
+        if candidate.is_file():
+            return candidate
+    # Nothing found: name the checkout-relative expectation so the parser's
+    # error points at the missing contract, not at a guessed path.
+    return source.parents[2] / "assets" / "kernel" / "KERNEL-LINES"
+
+
+class KernelLines:
+    """Small parser for assets/kernel/KERNEL-LINES, the single source for which
+    kernel each flavour boots. Same contract as build/lib/kernel-lines.sh
+    (ncz_kl_*): KEY=value rows, last row wins, no quotes or inline comments.
+    A broken contract is refused, never guessed around."""
+
+    lines = ("stable", "next")
+    arches = ("amd64", "arm64")
+    flavours = ("desktop", "server")
+
+    def __init__(self, path):
+        self.path = Path(path)
+        values = {}
+        for row in self.path.read_text().splitlines():
+            row = row.strip()
+            if not row or row.startswith("#"):
+                continue
+            key, separator, value = row.partition("=")
+            if separator and key.strip() and value.strip():
+                values[key.strip()] = value.strip()
+        if values.get("LINES_SCHEMA") != "1":
+            raise ValueError(f"kernel-lines: LINES_SCHEMA must be 1 in {self.path}")
+        self.values = values
+        self.validate()
+
+    def get(self, key):
+        if key not in self.values:
+            raise ValueError(f"kernel-lines: missing key {key} in {self.path}")
+        return self.values[key]
+
+    def kver(self, line, arch):
+        if line not in self.lines or arch not in self.arches:
+            raise ValueError(f"kernel-lines: unknown line/arch {line}/{arch}")
+        return self.get(f"KVER_{line}_{arch}")
+
+    def default_line(self, flavour):
+        if flavour not in self.flavours:
+            raise ValueError(f"kernel-lines: unknown flavour {flavour}")
+        return self.get(f"DEFAULT_LINE_{flavour}")
+
+    def extra_line(self, flavour):
+        if flavour not in self.flavours:
+            raise ValueError(f"kernel-lines: unknown flavour {flavour}")
+        return self.get(f"EXTRA_LINE_{flavour}")
+
+    def extra_label(self, flavour):
+        return self.get(f"EXTRA_LABEL_{flavour}")
+
+    def recovery_kver(self, arch):
+        return self.kver(self.get("RECOVERY_LINE"), arch)
+
+    def validate(self):
+        for arch in self.arches:
+            suffix = {"amd64": "-t2-ncz", "arm64": "-sky1-ncz"}[arch]
+            for line in self.lines:
+                if not self.kver(line, arch).endswith(suffix):
+                    raise ValueError(
+                        f"kernel-lines: KVER_{line}_{arch} does not match the {arch} kernel naming")
+            if self.kver("stable", arch) == self.kver("next", arch):
+                raise ValueError(f"kernel-lines: stable and next kernel are identical for {arch}")
+        for flavour in self.flavours:
+            default, extra = self.default_line(flavour), self.extra_line(flavour)
+            if default not in self.lines or extra not in self.lines or default == extra:
+                raise ValueError(f"kernel-lines: {flavour} default and extra line must differ")
+            self.extra_label(flavour)
+        for key in ("INSTALLER_LINE", "RECOVERY_LINE"):
+            if self.get(key) not in self.lines:
+                raise ValueError(f"kernel-lines: {key} must name a kernel line")
+
+
+def complete(path):
+    return path.is_file() and path.stat().st_size > 0
+
+
+def entries(config):
+    return list(re.finditer(
+        r'^menuentry "([^"\n]+)"\s*\{\n(.*?)^\}', config, re.M | re.S))
+
+
+def outside_entries(config):
+    parts = []
+    start = 0
+    for entry in entries(config):
+        parts.append(config[start:entry.start()])
+        start = entry.end()
+    parts.append(config[start:])
+    lines = "".join(parts).splitlines()
+    return "\n".join(line for line in lines if line.strip()) + "\n"
+
+
+def field(entry, name):
+    match = re.search(rf"^\s*{name}\s+([^\n]+)", entry[2], re.M)
+    return match[1].strip().strip('"') if match else ""
+
+
+def option_tokens(options):
+    """Split a kernel options line into argument tokens on whitespace outside
+    quotes, preserving each token's original text (quotes and escapes included).
+    shlex cannot do this job: posix=False only enters quote state at a token
+    start, so key="a b c" splits apart and its inner words can be stripped as
+    splash flags, and the default commenters='#' truncates the line at any '#',
+    dropping later arguments such as root=. Here '#' is ordinary argument text.
+    Backslash escapes follow shlex: active outside quotes and inside double
+    quotes, literal inside single quotes."""
+    tokens, token = [], []
+    quote = ""
+    escaped = False
+    for char in options:
+        if escaped:
+            token.append(char)
+            escaped = False
+        elif char == "\\" and quote != "'":
+            token.append(char)
+            escaped = True
+        elif quote:
+            token.append(char)
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            token.append(char)
+            quote = char
+        elif char in " \t\r\n":
+            if token:
+                tokens.append("".join(token))
+                token = []
+        else:
+            token.append(char)
+    if token:
+        tokens.append("".join(token))
+    return tokens
+
+
+def stanza(title, loader, initrd, options, icon=""):
+    return (
+        f'menuentry "{title}" {{\n    loader {loader}\n    initrd {initrd}\n'
+        + (f"    icon {icon}\n" if icon else "")
+        + f'    options "{options}"\n}}\n'
+    )
+
+
+def flush(path):
+    sys.audit("ncz.esp.sync", path)
+    subprocess.run(["sync", "-f", str(path)], check=True)
+
+
+class Refresh:
+    slots = ("a", "b")
+    vacant = "# Vacant NCZ menu slot.\n"
+    plain_pointer = "".join(f"include ncz/{slot}/menu.conf\n" for slot in slots)
+    # The Cygnus theme is included LAST so its banner/selection lines win (rEFInd parses last-wins).
+    theme_line = "include themes/cygnus/theme.conf\n"
+    # The Cygnus entry icon inside the theme tree (rEFInd's own os_ncz.png, copied to
+    # EFI/BOOT/themes/cygnus/os_ncz.png by graphics_assets()). Every NCZ menuentry names it
+    # absolutely from the ESP root: rEFInd's `icon` is resolved against SelfDir (EFI/BOOT)
+    # and an absolute path is the form that survives the EFI/BOOT vs EFI/REFIND ambiguity.
+    # Without an `icon` line rEFInd guesses the OS from the loader path and paints the stock
+    # icons/os_linux.png penguin (operator, 2026-11-25).
+    icon_path = "/EFI/BOOT/themes/cygnus/os_ncz.png"
+
+    def graphical(self):
+        """The package ships rEFInd's icons/ tree: without it rEFInd prints "Icons directory doesn't exist;
+        setting textonly = TRUE!" and the installed menu is text mode (first hardware install, 2026-11-24)."""
+        return (self.assets / "icons" / "boot_linux.png").is_file()
+
+    def themed(self):
+        return self.graphical() and (self.assets / "themes" / "cygnus" / "theme.conf").is_file()
+
+    def icon(self):
+        """The branded `icon` value for every generated NCZ entry, "" when the icon is not
+        staged (an entry must never name a file that is not on the ESP; rEFInd would then
+        fall back to the stock penguin anyway)."""
+        return self.icon_path if self.themed() and (self.assets / "themes" / "cygnus" / "os_ncz.png").is_file() else ""
+
+    @property
+    def pointer(self):
+        return self.plain_pointer + ("\n" + self.theme_line if self.themed() else "")
+
+    def graphics_assets(self):
+        """(destination, source) for icons/ and themes/cygnus/ next to refind.conf (rEFInd's SelfDir: EFI/BOOT)."""
+        pairs = []
+        base = self.config.parent
+        if self.graphical():
+            for source in sorted((self.assets / "icons").rglob("*")):
+                if source.is_file():
+                    pairs.append((base / "icons" / source.relative_to(self.assets / "icons"), source))
+        if self.themed():
+            for source in sorted((self.assets / "themes" / "cygnus").rglob("*")):
+                if source.is_file():
+                    pairs.append((base / "themes" / "cygnus" / source.relative_to(self.assets / "themes" / "cygnus"), source))
+        return pairs
+
+    def with_graphics(self, header):
+        """A graphical preamble: the GOP mode is chosen by `resolution max` (a pinned W H breaks single-mode GOPs such
+        as a T2 Mac's 3584x2240), `use_graphics_for linux,grub` keeps that mode across the kernel handoff, and no
+        `textonly`. Replaces any earlier values of those three directives; leaves everything else alone."""
+        if not self.graphical():
+            return header
+        kept = [line for line in header.splitlines()
+                if not re.match(r"\s*(textonly|resolution|use_graphics_for)\b", line)]
+        out, placed = [], False
+        for line in kept:
+            out.append(line)
+            if not placed and re.match(r"\s*use_nvram\b", line):
+                out += ["use_graphics_for linux,grub", "resolution max"]
+                placed = True
+        if not placed:
+            out += ["use_graphics_for linux,grub", "resolution max"]
+        return "\n".join(out) + "\n"
+
+    def menu(self, slot):
+        return self.config.parent / "ncz" / slot / "menu.conf"
+
+    def slot_config(self, slot):
+        path = self.menu(slot)
+        return path.read_text() if path.is_file() else ""
+
+    def active_menu(self):
+        # Use B as the restart baseline when a cut left both menus visible.
+        for slot in reversed(self.slots):
+            if entries(self.slot_config(slot)):
+                return self.menu(slot)
+        return None
+
+    def __init__(self, boot, esp, info, assets, arch, dry_run=False,
+                 efivars=Path("/sys/firmware/efi/efivars"), dkms_dir=Path("/var/lib/dkms"),
+                 components=Path("/etc/cix-installer/COMPONENTS"),
+                 medium_variant=Path("/usr/local/lib/cix-installer/MEDIUM_VARIANT"),
+                 cmdline_dir=Path("/etc/kernel/cmdline.d"),
+                 flavour_file=Path("/etc/ncz/flavour")):
+        self.boot, self.esp, self.info, self.assets = map(Path, (boot, esp, info, assets))
+        self.arch = arch
+        self.dry_run = dry_run
+        self.components = components
+        self.medium_variant = medium_variant
+        self.cmdline_dir = Path(cmdline_dir)
+        self.flavour_file = Path(flavour_file)
+        self.efivars = efivars
+        self.dkms_dir = dkms_dir
+        self.config = self.esp / "EFI/BOOT/refind.conf"
+
+    def flavour(self):
+        """First line of the flavour marker; desktop when absent or unreadable."""
+        try:
+            # The marker contract is UTF-8: read it explicitly so a host locale
+            # that decodes other bytes (e.g. latin-1) cannot turn invalid bytes
+            # into a garbage flavour value instead of the decode-error fallback.
+            value = self.flavour_file.read_text(encoding="utf-8").splitlines()[0].strip()
+        except (OSError, IndexError, UnicodeDecodeError):
+            return "desktop"
+        if value not in KernelLines.flavours:
+            log(f"unknown flavour {value!r} in {self.flavour_file}; falling back to desktop")
+            return "desktop"
+        return value
+
+    def kernel_ledger(self):
+        """Observed SHA-256 expectation for each installed arm64 kernel."""
+        return self._read_kernel_state("ncz-boot-refresh.kernels")
+
+    def save_kernel_ledger(self, ledger):
+        self._save_kernel_state("ncz-boot-refresh.kernels", ledger)
+
+    def published_ledger(self):
+        """SHA-256 of each arm64 kernel last durably published to the ESP."""
+        return self._read_kernel_state("ncz-boot-refresh.published")
+
+    def _read_kernel_state(self, name):
+        path = self.info / name
+        state = {}
+        if path.is_file():
+            for row in path.read_text().splitlines():
+                kver, _, checksum = row.partition(" ")
+                if kver and re.fullmatch(r"[a-f0-9]{64}", checksum):
+                    state[kver] = checksum
+        return state
+
+    def _save_kernel_state(self, name, state):
+        path = self.info / name
+        text = "".join(f"{kver} {state[kver]}\n" for kver in sorted(state))
+        if path.is_file() and path.read_text() == text:
+            return
+        temp = path.with_name(f".{path.name}.ncz-stage")
+        temp.write_text(text)
+        temp.replace(path)
+
+    def record_published(self, staged_kernels):
+        """After a successful publish, remember the kernel bytes now on the ESP.
+        A later in-place upgrade is measured against this durable baseline."""
+        if self.arch != "arm64" or self.dry_run or not staged_kernels:
+            return
+        published = self.published_ledger()
+        published.update(staged_kernels)
+        self._save_kernel_state("ncz-boot-refresh.published", published)
+
+    def package_installed(self, package):
+        try:
+            status = command("dpkg-query", "-W", "-f=${db:Status-Status}", package)
+        except subprocess.CalledProcessError:
+            # dpkg-query exits non-zero for a package absent from the database.
+            return False
+        return status in {"installed", "triggers-awaited", "triggers-pending"}
+
+    def arm64_kernels(self, kernels):
+        """Reconcile the cixmini package record with the installed /boot bytes.
+        A record-less kernel is discovered through the package file list (only
+        while dpkg still reports the package installed). Every adoption is
+        verified against the package record first (SHA-256 when the package
+        ships one, MD5 otherwise), and changed bytes are adopted only when the
+        package manifest itself changed: bytes that differ while the record
+        still pins the expectation are corruption, not an upgrade. A record
+        whose checksum matches the installed bytes is adopted regardless of the
+        current ledger value, so an in-place upgrade is accepted even when a
+        previous failed refresh left the ledger ahead of the published baseline,
+        and an MD5-only record bridging to a SHA-256 record is handled the same
+        way. The expectation ledger is durable before any gate can fail."""
+        if self.arch != "arm64":
+            return kernels
+        listing = self.info / "linux-image-cixmini.list"
+        listed = set()
+        if listing.is_file() and self.package_installed("linux-image-cixmini"):
+            for filename in listing.read_text().splitlines():
+                match = re.fullmatch(r"/boot/(vmlinuz-[a-zA-Z0-9.+_~-]+)", filename)
+                if match and not match[1].endswith("-rescue"):
+                    listed.add(match[1].removeprefix("vmlinuz-"))
+        ledger = self.kernel_ledger()
+        changed = False
+        for kver in sorted(listed | set(kernels)):
+            kernel = self.boot / f"vmlinuz-{kver}"
+            if not complete(kernel):
+                continue
+            observed = digest(kernel)
+            expected = ledger.get(kver)
+            record = kernels.get(kver)
+            if expected is None:
+                if record:
+                    # First sight: the installed bytes must verify against the
+                    # package record (SHA-256 or MD5) before they are adopted.
+                    if digest(kernel, record[1]) != record[0]:
+                        raise ValueError(f"{kernel} does not match the installed package")
+                    expected = observed
+                else:
+                    log(f"arm64 kernel {kver} has no package checksum; adopting the installed bytes")
+                    expected = observed
+            elif observed != expected:
+                if record and digest(kernel, record[1]) == record[0]:
+                    # The installed bytes verify against the package record,
+                    # regardless of the ledger's current value. A SHA-256 record
+                    # then differs from the expectation (otherwise observed would
+                    # equal expected), so the manifest changed. An MD5-only record
+                    # pins the bytes: bytes that differ from the expectation yet
+                    # still match the record can only come from a changed manifest.
+                    # Either way this is an in-place package upgrade, adopted even
+                    # when a failed refresh left the ledger ahead of the baseline.
+                    log(f"arm64 kernel {kver} updated in place; adopting the new package bytes")
+                    expected = observed
+                elif record and record[1] == "sha256" and record[0] != expected:
+                    # The manifest changed but the installed bytes do not match
+                    # the new authoritative record: a corrupted package file.
+                    raise ValueError(f"{kernel} does not match the updated package record")
+                else:
+                    log(f"arm64 kernel {kver} differs from the adopted expectation; keeping it")
+            if ledger.get(kver) != expected:
+                ledger[kver] = expected
+                changed = True
+            kernels[kver] = (expected, "sha256")
+        if changed and not self.dry_run:
+            self.save_kernel_ledger(ledger)
+        return kernels
+
+    def kernels(self):
+        kernels = {}
+        manifests = set(self.info.glob("linux-image-*.md5sums"))
+        sky1 = self.info / "linux-image-cixmini.md5sums"
+        if sky1.with_suffix(".list").exists():
+            manifests.add(sky1)
+        for manifest in sorted(manifests):
+            package = manifest.name.removesuffix(".md5sums")
+            if not self.package_installed(package):
+                continue
+            sha_file = self.info / f"{package}.sha256sums"
+            # The native Sky1 package ships an independent SHA-256 record in /usr.
+            sha_file = self.assets.parent / "kernel-sha256" if package == "linux-image-cixmini" else sha_file
+            strong = sha_file.is_file()
+            source = sha_file if strong else manifest
+            if not source.exists():
+                # Preview 4 cixmini lacks a package checksum. Use its
+                # existing ESP payload as the adoption baseline only.
+                for filename in manifest.with_suffix(".list").read_text().splitlines():
+                    match = re.fullmatch(r"/boot/(vmlinuz-[a-zA-Z0-9.+_~-]+)", filename)
+                    if match and complete(self.esp / match[1]):
+                        kernels[match[1].removeprefix("vmlinuz-")] = (digest(self.esp / match[1]), "sha256")
+                continue
+            for line in source.read_text().splitlines():
+                checksum, _, filename = line.partition(" ")
+                match = re.fullmatch(r"boot/vmlinuz-([a-zA-Z0-9.+_~-]+)", filename.strip())
+                if match and not match[1].endswith("-rescue"):
+                    kernels[match[1]] = (checksum, "sha256" if strong else "md5")
+        return kernels
+
+    def check_dkms(self, version):
+        if not shutil.which("dkms"):
+            packages = {"dkms"} | {
+                path.stem for path in self.info.glob("*-dkms*.list")
+            }
+            for package in sorted(packages):
+                result = subprocess.run(["dpkg-query", "-W", "-f=${Status}", package],
+                                        capture_output=True, text=True)
+                if result.returncode == 0 and result.stdout.strip() == "install ok installed":
+                    raise ValueError("dkms command missing on a DKMS-bearing system")
+            return
+        status = command("dkms", "status")
+
+        def installed(line):
+            _, separator, state = line.rpartition(": ")
+            return bool(separator) and re.split(r" \(|,", state, maxsplit=1)[0].strip() == "installed"
+
+        # Track previously deployed modules and registered auto-install
+        # modules, including failures that only left the module "added".
+        required = set()
+        for line in status.splitlines():
+            identity = re.split(r"[:,]", line, maxsplit=1)[0]
+            match = re.fullmatch(r"([a-zA-Z0-9_.+-]+)/([a-zA-Z0-9_.+~-]+)", identity)
+            if not match:
+                continue
+            name, module_version = match.groups()
+            config = self.dkms_dir / name / module_version / "source/dkms.conf"
+            if installed(line) or (
+                    config.is_file() and re.search(
+                        r"""^\s*AUTOINSTALL\s*=\s*(?:"yes"|'yes'|yes)\s*(?:#.*)?$""",
+                        config.read_text(), re.M)):
+                required.add(name)
+        target = command("dkms", "status", "-k", version)
+        ready = {line.split("/", 1)[0] for line in target.splitlines()
+                 if installed(line)}
+        if missing := required - ready:
+            raise ValueError(f"DKMS not installed for {version}: {', '.join(sorted(missing))}")
+
+    def amd64_quirk(self, *args):
+        helper = self.assets / "ncz-t2-detect.sh"
+        if not helper.is_file():
+            return False
+        return subprocess.run(
+            ["bash", "-c", '. "$1"; shift; "$@"', "ncz-boot-refresh", str(helper), *args],
+            check=False).returncode == 0
+
+    def broadcom_wifi(self):
+        """True when a Broadcom PCIe network controller is present. Models the T2
+        Macs (MacBookPro16,1 and siblings) whose BCM4364 [14e4:4464] wifi firmware
+        crashes under the Intel IOMMU ("PTE Read access is not set", brcmf_fw_crashed
+        every ~6 s); see docs/T2-73-FINAL-WIFI-IOMMU-REGRESSION-20261020.md. A plain
+        sysfs scan -- no lspci/pciutils -- through the same NCZ_SYSFS_ROOT override
+        the serial probe uses: vendor 0x14e4 and class 0x0280xx (network controller,
+        ethernet subclass). A device needs BOTH readable attributes; anything else is
+        skipped, so a missing tree simply reports no Broadcom wifi."""
+        devices = Path(os.environ.get("NCZ_SYSFS_ROOT", "/sys")) / "bus/pci/devices"
+        try:
+            candidates = list(devices.iterdir())
+        except OSError:
+            return False
+        for device in candidates:
+            try:
+                vendor = int(device.joinpath("vendor").read_text().strip(), 16)
+                device_class = int(device.joinpath("class").read_text().strip(), 16)
+            except (OSError, ValueError):
+                continue
+            if vendor == 0x14E4 and (device_class >> 8) == 0x0280:
+                return True
+        return False
+
+    def iommu_quirk(self):
+        """The Intel IOMMU stays default-on (operator decision 2026-11-25); only a
+        T2 Mac with Broadcom PCIe wifi keeps it off, because that combination crashes
+        the wifi firmware under DMA remapping. Non-T2 hosts and T2 hosts without
+        Broadcom wifi get no intel_iommu word at all."""
+        if self.arch != "amd64":
+            return False
+        return self.amd64_quirk("ncz_is_t2_hardware") and self.broadcom_wifi()
+
+    @staticmethod
+    def iommu_options(options, enabled):
+        """Add intel_iommu=off to a kernel options line exactly once. An operator's
+        own intel_iommu= value is kept: only an absent word is appended, and a line
+        that already names the parameter is never rewritten."""
+        if not enabled or "intel_iommu=" in options:
+            return options
+        return f"{options} intel_iommu=off"
+
+    @staticmethod
+    def serial_uart():
+        override = os.environ.get("NCZ_SERIAL_CONSOLE", "auto")
+        if override in {"on", "force", "1"}:
+            return True
+        if override in {"off", "none", "0"}:
+            return False
+        tty_type = Path(os.environ.get("NCZ_SYSFS_ROOT", "/sys")) / "class/tty/ttyS0/type"
+        serial = Path(os.environ.get("NCZ_PROC_ROOT", "/proc")) / "tty/driver/serial"
+        try:
+            kind = tty_type.read_text().strip()
+            if kind.isdecimal():
+                return int(kind) != 0
+        except OSError:
+            pass
+        try:
+            uart = re.search(r"^0:\s+uart:(\S+)", serial.read_text(), re.M)
+            return bool(uart and uart[1] != "unknown")
+        except OSError:
+            return False
+
+    def splash_options(self):
+        """Quiet-boot flags the desktop default entry carries (shipped by ncz-boot-fixes as
+        cmdline.d/10-splash.conf). A missing or odd file is ignored: the menu must still be written."""
+        path = self.cmdline_dir / "10-splash.conf"
+        try:
+            words = path.read_text().split()
+        except (OSError, UnicodeDecodeError):
+            # A binary or undecodable file is odd too; ignore it like a missing one.
+            return ""
+        if not words or not all(re.fullmatch(r"[A-Za-z0-9_.=,:+-]+", word) for word in words):
+            log(f"ignoring {path}: not a plain kernel option list")
+            return ""
+        return " ".join(words)
+
+    def fresh_options(self):
+        device = command("findmnt", "-nro", "SOURCE", "--nofsroot", "/")
+        # A direct filesystem probe also rejects conflicting signatures.
+        command("blkid", "-p", "-o", "value", "-s", "TYPE", device)
+        uuid = command("lsblk", "-ndo", "PARTUUID", device)
+        fstype = command("findmnt", "-nro", "FSTYPE", "/")
+        subvolume = command("findmnt", "-nro", "FSROOT", "/")
+        if not re.fullmatch(r"[a-fA-F0-9-]+", uuid):
+            raise ValueError("root partition has no PARTUUID")
+        options = f"root=PARTUUID={uuid} rootwait rootfstype={fstype} rw"
+        if fstype == "btrfs" and subvolume != "/":
+            options += f" rootflags=subvol={subvolume.lstrip('/')}"
+        options += " console=tty0 systemd.condition_first_boot=false audit_backlog_limit=8192"
+        if self.arch == "arm64":
+            options = options.replace(" console=tty0", " console=ttyAMA0,115200 console=tty0")
+            options += (" acpi=force arm-smmu-v3.disable_bypass=0 clk_ignore_unused"
+                        " pcie_aspm=off sky1_pcie_native=off pcie_pnp_en acpi_scmi_en=off"
+                        " loglevel=3 oops=panic panic=6 sky1.gpu=vendor"
+                        " module_blacklist=typec_rts5453,rts5453,panthor,panfrost")
+            board = Path("/sys/class/dmi/id/product_name")
+            if board.is_file() and re.search(r"MS[ -]?R1", board.read_text(), re.I):
+                options += " efi=noruntime"
+        elif self.serial_uart():
+            options = options.replace(" console=tty0", " console=ttyS0,115200 console=tty0")
+        return options
+
+    def rescue_partition(self):
+        # Resolve a rescue partition on the ESP's disk. Other attached NCZ
+        # disks can carry the same GPT label.
+        source = command("findmnt", "-nro", "SOURCE", "--mountpoint", str(self.esp))
+        parent = command("lsblk", "-ndo", "PKNAME", source)
+        if not parent:
+            return ""
+        # The installer labels the FILESYSTEM (label{ NCZRESCUE } in the partman recipe) and leaves
+        # the GPT partition name empty; a partition named NCZRESCUE is accepted too.
+        for columns in ("PARTLABEL,PARTUUID", "LABEL,PARTUUID"):
+            for line in command("lsblk", "-nro", columns, f"/dev/{parent}").splitlines():
+                match = re.fullmatch(r"NCZRESCUE\s+([a-fA-F0-9-]+)", line)
+                if match:
+                    return match[1]
+        return ""
+
+    def verify_package(self, version, expected):
+        kernel = self.boot / f"vmlinuz-{version}"
+        checksum, algorithm = expected
+        if not complete(kernel) or digest(kernel, algorithm) != checksum:
+            raise ValueError(f"{kernel} does not match the installed package")
+        return kernel
+
+    def run(self, event=None, initialize=False):
+        if not self.config.exists() and not initialize:
+            return
+        if self.config.exists() and self.config.read_text() not in (self.plain_pointer, self.plain_pointer + "\n" + self.theme_line):
+            raise ValueError("legacy refind.conf requires a supervised ESP migration")
+        active = self.active_menu()
+        if self.config.exists() and active is None:
+            raise ValueError("rEFInd pointer has no generation menu")
+        old_config = active.read_text() if active else ""
+        slot = self.slots[0] if active != self.menu(self.slots[0]) else self.slots[1]
+        old_entries = entries(old_config)
+        token = re.search(r'^default_selection\s+"([^"]+)"', old_config, re.M)
+        old_default = next((entry for entry in old_entries if token and token[1] in entry[1]), None)
+        if old_default and ("rescue" in old_default[1].lower() or old_default[1].startswith("Previous kernel")):
+            old_default = next((entry for entry in old_entries
+                                if "(default)" in entry[1].lower()
+                                or ("console" in entry[1].lower() and "rescue" not in entry[1].lower())), None)
+        if active and old_default is None:
+            raise ValueError("active ESP menu has no default entry")
+        kernels = self.arm64_kernels(self.kernels())
+        if event and event not in kernels:
+            raise ValueError(f"no package checksum for kernel {event}")
+        if not kernels:
+            raise ValueError("no installed kernel package found")
+        lines = KernelLines(kernel_lines_path())
+        flavour = self.flavour()
+        default_kver = lines.kver(lines.default_line(flavour), self.arch)
+        extra_kver = lines.kver(lines.extra_line(flavour), self.arch)
+        extra_label = lines.extra_label(flavour)
+        versions = sorted(kernels, key=functools.cmp_to_key(compare), reverse=True)
+        # The flavour default selects the line (desktop -> next, server -> stable).
+        # An image without the contract kernel (a preview release) keeps the
+        # highest installed release as its default.
+        version = default_kver if default_kver in kernels else versions[0]
+        # A package event maps to ONE line by KVER. An event for the extra line
+        # refreshes only that line's entry and leaves the default pair in place.
+        extra_event = bool(event and event != version and event == extra_kver)
+        kernel = self.verify_package(version, kernels[version])
+        if event and event != version:
+            self.verify_package(event, kernels[event])
+        initrd = self.boot / f"initrd.img-{version}"
+        if not complete(initrd):
+            raise ValueError(f"missing initramfs for {version}")
+        kernel_sha = digest(kernel)
+        boot_link = self.boot / "vmlinuz"
+        link_target = Path(os.readlink(boot_link)).name if boot_link.is_symlink() else ""
+        relink = (
+            not os.path.lexists(boot_link)
+            or bool(re.fullmatch(r"vmlinuz-[a-zA-Z0-9.+_~-]+", link_target)
+                    and link_target != kernel.name)
+        )
+        if not relink and (not complete(boot_link) or digest(boot_link) != kernel_sha):
+            raise ValueError(f"{boot_link} does not match the packaged {version} kernel")
+        self.check_dkms(version)
+        if extra_event:
+            self.check_dkms(event)
+
+        staged = {}
+        staged_kernels = {}
+        def payload_pair(image, ramdisk, release):
+            hashes = (digest(image), digest(ramdisk))
+            staged_kernels[release] = hashes[0]
+            tag = f"{release}-{hashes[0]}-{hashes[1]}"
+            paths = []
+            for kind, source, checksum in zip(("initrd", "vmlinuz"), (ramdisk, image), reversed(hashes)):
+                dest = self.esp / "ncz" / tag / kind
+                staged[dest] = (source, checksum)
+                paths.append("/" + dest.relative_to(self.esp).as_posix())
+            return tuple(reversed(paths))
+
+        # A preserved default must carry a complete loader/initrd/options shape.
+        # field() yields "" for a missing key, so an empty options field (or a
+        # loader/initrd that is not a present ESP file) marks the entry malformed:
+        # it is rebuilt from the staged default pair instead of keeping options
+        # that describe a different pair or crashing on the assumed shape.
+        old_triple = None
+        if old_default:
+            triple = (field(old_default, "loader"), field(old_default, "initrd"),
+                      field(old_default, "options"))
+            if triple[2] and self.valid_reference(triple[0]) and self.valid_reference(triple[1]):
+                old_triple = triple
+
+        # An extra-line event may keep the default pair in place only when the
+        # entry is titled with the published version AND the ESP bytes it loads
+        # are the very pair verified for `version` above. The version equality
+        # is explicit: even byte-identical payloads republished under a new
+        # release must move to the new tag/title, never keep an older release's
+        # references under the new title. The payload comparison covers the
+        # whole pair (an initrd-only update is a mismatch too) and is measured
+        # against the actual bytes, not the generation tag. old_triple's
+        # references are already validated as present ESP files, so they can
+        # be hashed safely.
+        keep_default = False
+        if extra_event and old_triple:
+            old_title_version = re.match(
+                r"NCZ-OS (\S+)(?: Mali)? (?:\(Default\)|Console)", old_default[1])
+            old_loader = self.esp / old_triple[0].lstrip("/")
+            old_initrd = self.esp / old_triple[1].lstrip("/")
+            keep_default = (old_title_version is not None
+                            and old_title_version[1] == version
+                            and digest(old_loader) == kernel_sha
+                            and digest(old_initrd) == digest(initrd))
+        if keep_default:
+            # The event belongs to the extra line: keep the default pair AND its
+            # own options in place -- they describe that same pair, so they cannot
+            # be stale relative to it -- and refresh only the extra entry below.
+            loader, ramdisk, options = old_triple
+        else:
+            loader, ramdisk = payload_pair(kernel, initrd, version)
+            options = old_triple[2] if old_triple else self.fresh_options()
+        if not any(arg.startswith("root=") for arg in shlex.split(options)):
+            raise ValueError("current default has no root= option")
+        # Branded entry icon, on every generated NCZ entry: the Default [A]/[B] entries, the
+        # extra kernel line, Previous kernel, Console, Rescue, Rescue Partition and each
+        # RESCUE <suffix>. Console, Rescue and Rescue Partition reuse the same NCZ icon ON
+        # PURPOSE: the Cygnus theme ships no distinct rescue/console art, and one consistent
+        # NCZ mark beats rEFInd guessing a stock OS icon from the loader path.
+        # branded_icon is what a stanza built here gets. A slot carried over verbatim keeps the
+        # icon it already has (icon); only when nothing branded is staged (no theme icon on the
+        # ESP, so self.icon() is "") does that carried value stand in -- an entry must never
+        # name a file the ESP does not carry, rEFInd would fall back to the penguin anyway.
+        branded_icon = self.icon()
+        icon = branded_icon
+        if not icon and old_default and self.valid_reference(field(old_default, "icon")):
+            icon = field(old_default, "icon")
+        headless = self.components.is_file() and "desktop" not in self.components.read_text().strip().split(",")
+        # Fresh options (a new install or a malformed default rebuilt from the
+        # staged pair) need the headless flags and the amd64 hardware quirks;
+        # a preserved old_triple already carries them.
+        if headless and not old_triple:
+            options += " systemd.unit=multi-user.target consoleblank=300"
+        console_options = options
+        t2 = False
+        if not old_triple and self.arch == "amd64":
+            console_options += " nouveau.runpm=0"
+            if self.amd64_quirk("ncz_dmi_quirk_matches", "pcie_native"):
+                console_options += " pcie_ports=native"
+            t2 = self.amd64_quirk("ncz_is_t2_hardware")
+            options = console_options + (" mce=nobootlog" if t2 and not headless else "")
+        mode = " Mali" if self.arch == "arm64" and "sky1.gpu=vendor" in options else ""
+        server = self.medium_variant.is_file() and self.medium_variant.read_text().strip() == "server"
+        # The desktop default entry carries the splash flags (shipped by ncz-boot-fixes). Console,
+        # Rescue and Previous-kernel entries are built from `options` and must stay verbose: on any
+        # run that reuses the existing default, strip those flags back out before they leak into
+        # the recovery entries.
+        splash = "" if headless else self.splash_options()
+        if splash:
+            # Strip the splash flags token-wise WITHOUT round-tripping the
+            # whole line through shlex.split/join: that drops the quotes from
+            # whitespace-quoted kernel args (foo="bar baz" -> foo=bar baz),
+            # splitting one argument into several. option_tokens splits on
+            # whitespace outside quotes only and keeps each token's original
+            # text, so a quoted argument stays whole and '#' never truncates.
+            splash_words = shlex.split(splash)
+            base_words = []
+            for word in option_tokens(options):
+                # Compare the DECODED argument value, never a quote-stripped
+                # spelling: a token is a splash flag only when it decodes to
+                # exactly one splash word. Quoted tokens keep their original
+                # text, and a quoted argument spanning several words (even
+                # splash words) is one argument and survives untouched.
+                try:
+                    decoded = shlex.split(word)
+                except ValueError:
+                    decoded = []
+                if len(decoded) == 1 and decoded[0] in splash_words:
+                    continue
+                base_words.append(word)
+            options = " ".join(base_words)
+            # Always append -- on a fresh install and on every later run alike:
+            # a single stable flag order keeps the first post-install refresh
+            # idempotent when nothing else changed.
+            default_options = f"{options} {splash}"
+        else:
+            default_options = options
+        # Every entry written below (default pair, console, extra line, previous,
+        # rescue, recovery) inherits the IOMMU word through `options`, so the rule
+        # lands once per entry and a second run appends nothing. The console
+        # options come from the pre-quirk base line, so they take it too. An
+        # operator's intel_iommu= value (kept from a carried default's options)
+        # is never overridden or duplicated.
+        iommu = self.iommu_quirk()
+        options = self.iommu_options(options, iommu)
+        default_options = self.iommu_options(default_options, iommu)
+        console_options = self.iommu_options(console_options, iommu)
+
+        brand = " (Magnetar Server)" if server else ""
+
+        def branded(title):
+            return f"{title}{brand}"
+
+        title = (f"NCZ-OS {version} Console" if headless else
+                 f"NCZ-OS {version}{mode} (Default)")
+        header = outside_entries(old_config) if old_entries else (
+            "timeout 10\nuse_nvram false\nscanfor manual\nshowtools reboot,shutdown,firmware\n"
+        )
+        header = re.sub(r"^default_selection\b.*\n?", "", header, flags=re.M).rstrip() + "\n"
+        header = self.with_graphics(header)
+        def make_menu(menu_slot, body):
+            selection = f"{branded(title)} [{menu_slot.upper()}]"
+            return (header + f'default_selection "{selection}"\n\n'
+                    + stanza(selection, loader, ramdisk, default_options, icon) + body)
+
+        config = ""
+
+        # The second kernel line: the flavour's extra entry (Stable on desktop,
+        # Edge on server). It is rebuilt only from its own verified package pair
+        # and never retargets the default or the rescue/recovery entries.
+        extra_version = event if extra_event else extra_kver
+        extra_title = branded(f"NCZ-OS {extra_kver} ({extra_label})")
+        # The old extra stanza is dropped below ONLY when a replacement was
+        # actually emitted here, so a skipped rebuild can never leave the line
+        # missing (removal and rebuild share one predicate).
+        extra_built = False
+        if extra_version != version and extra_version in kernels:
+            extra_kernel = self.verify_package(extra_version, kernels[extra_version])
+            extra_initrd = self.boot / f"initrd.img-{extra_version}"
+            if complete(extra_initrd):
+                extra_pair = payload_pair(extra_kernel, extra_initrd, extra_version)
+                config += stanza(extra_title, *extra_pair, options, icon)
+                extra_built = True
+            else:
+                log(f"missing initramfs for {extra_version}; skipping the {extra_label} entry")
+
+        # Keep the outgoing default, even if apt replaced the same ABI, and
+        # keep the recorded previous entry across a repeat run. Only a
+        # well-formed old default (old_triple) may be promoted: a malformed
+        # one has an incomplete pair or empty options and would produce an
+        # unbootable Previous entry (or crash the pair check below).
+        previous = None
+        if old_triple and (old_triple[0], old_triple[1]) != (loader, ramdisk):
+            previous = old_default
+        else:
+            previous = next((entry for entry in old_entries if entry[1].startswith("Previous kernel")), None)
+        previous_pair = (loader, ramdisk)
+        if previous:
+            old_loader, old_initrd = (field(previous, name) for name in ("loader", "initrd"))
+            if not self.valid_reference(old_loader) or not self.valid_reference(old_initrd):
+                raise ValueError("previous kernel pair on the ESP is incomplete")
+            previous_pair = (old_loader, old_initrd)
+            config += stanza(branded("Previous kernel"), *previous_pair, field(previous, "options"), icon)
+        elif (candidates := [v for v in versions if v not in (version, extra_version)]):
+            # A second verified pair that is neither the default nor the extra
+            # line (e.g. an outgoing release) becomes Previous and the rescue
+            # baseline. The two contract lines keep their own entries.
+            old_version = candidates[0]
+            old_kernel = self.verify_package(old_version, kernels[old_version])
+            old_ramdisk = self.boot / f"initrd.img-{old_version}"
+            if not complete(old_ramdisk):
+                raise ValueError(f"missing initramfs for {old_version}")
+            previous_pair = payload_pair(old_kernel, old_ramdisk, old_version)
+            config += stanza(branded("Previous kernel"), *previous_pair, options, icon)
+        else:
+            config += stanza(branded("Previous kernel"), loader, ramdisk, options, icon)
+
+        console = next((entry for entry in old_entries
+                        if "console" in entry[1].lower() and "rescue" not in entry[1].lower()), None)
+        if console and console != old_default:
+            config += stanza(branded("NCZ-OS Console"), loader, ramdisk, field(console, "options"), icon)
+        elif not old_config and not headless:
+            config += stanza(branded("NCZ-OS Console"), loader, ramdisk, console_options + " systemd.unit=multi-user.target", icon)
+
+        # Rescue and Rescue Partition boot the RECOVERY kernel of the two-line contract (KERNEL-LINES RECOVERY_LINE =
+        # stable) on every flavour, never the default pair: the rescue partition's module tree is the recovery kernel's
+        # (72-rescue-partition.sh), so a desktop rescue entry on the 7.4 default found no modules in its root
+        # (first hardware install, 2026-11-24). Falls back to the default pair only when the recovery line is not installed.
+        recovery_kver = lines.recovery_kver(self.arch)
+        recovery_pair = None
+        if recovery_kver in kernels:
+            recovery_kernel = self.verify_package(recovery_kver, kernels[recovery_kver])
+            recovery_initrd = self.boot / f"initrd.img-{recovery_kver}"
+            if complete(recovery_initrd):
+                recovery_pair = payload_pair(recovery_kernel, recovery_initrd, recovery_kver)
+            else:
+                log(f"missing initramfs for the recovery kernel {recovery_kver}; rescue entries keep the default pair")
+        rescue_pair = recovery_pair or previous_pair
+
+        def stale_recovery(entry):
+            """A carried rescue stanza that names a kernel other than the recovery kernel is rebuilt on the recovery
+            pair (its options are kept); a stanza whose loader is not an /ncz/<kver>-<hash>-<hash>/ path is left alone."""
+            if recovery_pair is None or entry is None:
+                return False
+            match = re.match(r"^/ncz/(.+)-[0-9a-f]{64}-[0-9a-f]{64}/", field(entry, "loader"))
+            return bool(match) and match[1] != recovery_kver
+
+        def normalize(entry, icon):
+            """A carried stanza keeps its text verbatim except for its icon line: the icon is replaced with the branded
+            one when the branded icon is staged, and dropped when it names a file not on the ESP (a
+            pre-1.1.8 stanza normally has no icon line at all, and rEFInd would then guess the stock penguin). The
+            line goes in the position stanza() writes it -- after initrd, before options -- so a second refresh is a
+            no-op whatever order the carried stanza had."""
+            carried = field(entry, "icon")
+            if not icon and self.valid_reference(carried):
+                icon = carried
+            lines = [line for line in entry[2].splitlines()
+                     if not re.match(r"^\s*icon\s+\S+", line)]
+            initrd_idx = -1
+            options_idx = None
+            for index, line in enumerate(lines):
+                if re.match(r"^\s*initrd\s+\S+", line):
+                    initrd_idx = index
+                if options_idx is None and re.match(r"^\s*options\s+\S+", line):
+                    options_idx = index
+            if icon:
+                if options_idx is not None:
+                    position = options_idx
+                elif initrd_idx != -1:
+                    position = initrd_idx + 1
+                else:
+                    position = len(lines)
+                lines.insert(position, f"    icon {icon}")
+            return f'menuentry "{entry[1]}" {{\n' + "".join(f"{line}\n" for line in lines) + "}\n"
+
+        rescue = next((entry for entry in old_entries
+                       if "rescue" in entry[1].lower() and "partition" not in entry[1].lower()
+                       and not field(entry, "loader").endswith("-rescue")), None)
+        rescue_old = rescue
+        rescue_rebuilt = stale_recovery(rescue)
+        rescue_opts = field(rescue, "options") if rescue else options
+        # Only a rescue stanza built from scratch gets the rescue-only option rewrites; a rebuilt carried one keeps the
+        # operator's options verbatim and only changes its kernel pair.
+        fresh_rescue = rescue_old is None
+        if rescue_rebuilt:
+            rescue = None
+        if fresh_rescue and "systemd.unit=multi-user.target" not in options.split():
+            rescue_opts += " systemd.unit=multi-user.target"
+        if fresh_rescue and self.arch == "arm64":
+            rescue_opts = re.sub(r"sky1\.gpu=\S+", "sky1.gpu=none", rescue_opts)
+            rescue_opts = re.sub(r"module_blacklist=\S+",
+                                 "module_blacklist=typec_rts5453,rts5453,panthor,panfrost,mali_kbase,memory_group_manager,"
+                                 "protected_memory_allocator,amvx,aipu,armchina_npu,cix_vpu,linlon_vpu",
+                                 rescue_opts)
+        if fresh_rescue and self.arch == "amd64":
+            if old_entries:
+                t2 = self.amd64_quirk("ncz_is_t2_hardware")
+            rescue_opts = re.sub(r"\s+(?:nouveau\.runpm|pcie_ports|mce)=\S+", "", rescue_opts)
+            blacklist = "radeon,nouveau,nvidia,nvidia_drm,nvidia_modeset,nvidia_uvm"
+            rescue_opts += " module_blacklist=" + (blacklist if t2 else "amdgpu," + blacklist)
+        config += normalize(rescue, branded_icon) if rescue else stanza(branded("NCZ-OS Rescue"), *rescue_pair, rescue_opts, branded_icon)
+        partition = next((entry for entry in old_entries if "rescue partition" in entry[1].lower()), None)
+        partition_old = partition
+        partition_rebuilt = stale_recovery(partition)
+        if partition_rebuilt:
+            partition = None
+            part_opts = field(partition_old, "options")
+            part_opts = re.sub(r"\s+rootflags=\S+", "", part_opts)
+            config += stanza(branded("NCZ-OS Rescue Partition"), *rescue_pair, part_opts, branded_icon)
+        elif partition:
+            config += normalize(partition, branded_icon)
+        elif uuid := self.rescue_partition():
+            part_opts = re.sub(r"root=\S+", f"root=PARTUUID={uuid}", rescue_opts)
+            part_opts = re.sub(r"rootfstype=\S+", "rootfstype=ext4", part_opts)
+            part_opts = re.sub(r"\s+rootflags=\S+", "", part_opts)
+            config += stanza(branded("NCZ-OS Rescue Partition"), *rescue_pair, part_opts, branded_icon)
+        for image in sorted((*self.esp.glob("vmlinuz-*-rescue"), *self.esp.glob("boot/vmlinuz-*-rescue"))):
+            suffix = image.name.removeprefix("vmlinuz-")
+            rescue_initrd = image.with_name(f"initrd.img-{suffix}")
+            if re.fullmatch(r"[\w.+~_-]+", suffix) and complete(image) and complete(rescue_initrd):
+                image_path = "/" + image.relative_to(self.esp).as_posix()
+                initrd_path = "/" + rescue_initrd.relative_to(self.esp).as_posix()
+                config += stanza(branded(f"RESCUE {suffix}"), image_path, initrd_path, rescue_opts, branded_icon)
+        # Retain other manual entries, including operator-staged recovery entries.
+        # The extra-line entry's old stanza is dropped only when it was rebuilt.
+        # The brand suffix is stripped first: on server images the title ends
+        # "(Magnetar Server)", not "({extra_label})".
+        for entry in old_entries:
+            if (entry not in (old_default, console, rescue_old, partition_old)
+                    and not entry[1].startswith(("Previous kernel", "RESCUE "))
+                    and not (extra_built and entry[1].startswith("NCZ-OS ")
+                             and entry[1].removesuffix(brand).endswith(f"({extra_label})"))
+                    and not field(entry, "loader").endswith("-rescue")):
+                config += entry[0] + "\n"
+
+        target = self.menu(slot)
+        if active and make_menu(active.parent.name, config) == old_config:
+            target = active
+        config = make_menu(target.parent.name, config)
+        for entry in entries(config):
+            for name in ("loader", "initrd"):
+                reference = field(entry, name)
+                if reference and self.esp / reference.lstrip("/") not in staged and not self.valid_reference(reference):
+                    raise ValueError(f"menu entry references an incomplete ESP path: {reference}")
+
+        binary = {"arm64": ("BOOTAA64.EFI", "refind_aa64.efi"),
+                  "amd64": ("BOOTX64.EFI", "refind_x64.efi")}[self.arch]
+        binary_dest = self.config.with_name(binary[0])
+        if not self.config.exists() or not complete(binary_dest):
+            source = self.assets / binary[1]
+            staged[binary_dest] = (source, digest(source))
+        for dest, source in self.graphics_assets():
+            staged[dest] = (source, digest(source))
+        protected = self.references(old_config)
+        self.publish(staged, target, active, config, protected, kernel_sha, kernel, version, relink)
+        self.record_published(staged_kernels)
+        if not self.dry_run:
+            self.ensure_efi_entry(binary[0])
+
+    def ensure_efi_entry(self, binary):
+        if not self.efivars.is_dir() or not shutil.which("efibootmgr"):
+            return
+        try:
+            loader = f"\\EFI\\BOOT\\{binary}"
+            source = command("findmnt", "-nro", "SOURCE", "--mountpoint", str(self.esp))
+            partition = command("lsblk", "-ndo", "PARTN", source)
+            disk = command("lsblk", "-ndo", "PKNAME", source)
+            uuid = command("lsblk", "-ndo", "PARTUUID", source).lower()
+            if not disk or not partition or not uuid:
+                raise ValueError("could not identify the ESP disk and partition")
+
+            def matching_entries(listing):
+                return re.findall(
+                    r"^Boot([0-9a-f]{4})\*? +(?-i:NCZ-OS)(?: *\t[^\n]*?| +)"
+                    r"HD\(\d+,GPT,([0-9a-f-]+)[,)]([^\n]*)",
+                    listing, re.M | re.I)
+
+            listing = command("efibootmgr", "-v")
+            current = matching_entries(listing)
+            if not any(guid.lower() == uuid and loader.lower() in path.lower()
+                       for _, guid, path in current):
+                command("efibootmgr", "-c", "-d", f"/dev/{disk}", "-p", partition,
+                        "-L", "NCZ-OS", "-l", loader)
+                log("registered the NCZ-OS EFI entry")
+                listing = command("efibootmgr", "-v")
+                current = matching_entries(listing)
+
+            order = re.search(r"^BootOrder:[ \t]*([0-9a-f,]+)$", listing, re.M | re.I)
+            if not order:
+                return
+            ordered = order[1].lower().split(",")
+            if not any(guid.lower() == uuid and loader.lower() in path.lower() and ident.lower() in ordered
+                       for ident, guid, path in current):
+                return
+            attached = set(command("lsblk", "-nro", "PARTUUID").lower().split())
+            if uuid not in attached:
+                return
+            protected = {ident.lower() for ident in re.findall(
+                r"^Boot(?:Current|Next):[ \t]*([0-9a-f]{4})$", listing, re.M | re.I)}
+            for ident, guid, _ in current:
+                if (re.fullmatch(r"[0-9a-f-]{36}", guid.lower()) and guid.lower() not in attached
+                        and ident.lower() not in protected
+                        and not (Path("/dev/disk/by-partuuid") / guid.lower()).exists()):
+                    command("efibootmgr", "-b", ident, "-B")
+                    log(f"removed stale NCZ-OS EFI entry Boot{ident}")
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            log(f"EFI entry registration failed; fallback loader is present: {error}")
+
+    def valid_reference(self, reference):
+        path = Path(reference.lstrip("/"))
+        return reference.startswith("/") and ".." not in path.parts and complete(self.esp / path)
+
+    def references(self, config):
+        return {self.esp / reference.lstrip("/") for entry in entries(config)
+                for name in ("loader", "initrd") if (reference := field(entry, name))}
+
+    def verify_menu(self, config):
+        for path in self.references(config):
+            generation = re.fullmatch(r"[\w.+~-]+-([a-f0-9]{64})-([a-f0-9]{64})", path.parent.name)
+            if path.parent.parent == self.esp / "ncz" and generation and path.name in {"vmlinuz", "initrd"}:
+                if direct_digest(path) != generation[1 if path.name == "vmlinuz" else 2]:
+                    raise ValueError(f"ESP generation checksum mismatch: {path}")
+
+    def publish(self, staged, target, active, config, protected, kernel_sha, kernel, version, relink):
+        inactive = next(self.menu(slot) for slot in self.slots if self.menu(slot) != target)
+        live = protected.copy()
+        if self.config.exists():
+            for slot in self.slots:
+                live.update(self.references(self.slot_config(slot)))
+
+        if not self.dry_run:
+            if active and all(entries(self.slot_config(slot)) for slot in self.slots):
+                # Make a previous process's published menu durable before cleanup.
+                flush(self.esp)
+            self.prune(live)
+            for dest in (self.config, *(self.menu(slot) for slot in self.slots),
+                         self.config.with_name("BOOTAA64.EFI"), self.config.with_name("BOOTX64.EFI")):
+                dest.with_name(f".{dest.name}.ncz-stage").unlink(missing_ok=True)
+            for folder in {path.parent for path in live if path.parent.parent == self.esp / "ncz"}:
+                for name in (".initrd.ncz-stage", ".vmlinuz.ncz-stage"):
+                    temp = folder / name
+                    if temp not in live:
+                        temp.unlink(missing_ok=True)
+
+        changed = {}
+        for dest, (source, checksum) in staged.items():
+            if not complete(dest) or direct_digest(dest) != checksum:
+                if dest in live:
+                    raise ValueError(f"active ESP file has unexpected bytes: {dest}")
+                changed[dest] = (source, checksum)
+        writes = changed.copy()
+        if target != active:
+            writes[target] = (config, hashlib.sha256(config.encode()).hexdigest())
+        if not inactive.is_file() or inactive.read_text() != self.vacant:
+            writes[inactive] = (self.vacant, hashlib.sha256(self.vacant.encode()).hexdigest())
+        if not self.config.exists() or self.config.read_text() != self.pointer:
+            writes[self.config] = (self.pointer, hashlib.sha256(self.pointer.encode()).hexdigest())
+        space = os.statvfs(self.esp)
+        block = space.f_frsize
+        sizes = [source.stat().st_size if isinstance(source, Path) else len(source.encode())
+                 for source, _ in writes.values()]
+        needed = sum(((size + block - 1) // block + 2) * block for size in sizes)
+        if needed > space.f_bavail * block:
+            raise ValueError(f"ESP has insufficient free space: need {needed} bytes")
+        if self.dry_run:
+            log(f"dry run: {version}, {len(changed)} payload writes, {needed} ESP bytes")
+            return
+
+        temps = {}
+        link_temp = self.boot / ".vmlinuz.ncz-stage"
+        try:
+            for dest, (source, _) in writes.items():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                temp = dest.with_name(f".{dest.name}.ncz-stage")
+                temps[dest] = temp
+                if isinstance(source, Path):
+                    shutil.copyfile(source, temp)
+                else:
+                    temp.write_text(source)
+            if temps:
+                flush(self.esp)
+                for dest, temp in temps.items():
+                    if direct_digest(temp) != writes[dest][1]:
+                        raise ValueError(f"staged ESP checksum mismatch: {dest}")
+            for dest in changed:
+                dest.unlink(missing_ok=True)
+                temps[dest].rename(dest)
+            if changed:
+                flush(self.esp)
+            self.verify_menu(config)
+            if relink:
+                link_temp.unlink(missing_ok=True)
+                link_temp.symlink_to(kernel.name)
+                link_temp.replace(self.boot / "vmlinuz")
+            if digest(kernel) != kernel_sha or digest(self.boot / "vmlinuz") != kernel_sha:
+                raise ValueError("default kernel checksum mismatch before publishing the menu")
+            if target != active:
+                # Vacate the name before renaming the staged menu.
+                target.unlink(missing_ok=True)
+                temps[target].rename(target)
+                flush(self.esp)
+            if b"".join(direct_chunks(target)) != config.encode():
+                raise ValueError("published rEFInd menu verification failed")
+            if inactive in temps:
+                if inactive.exists():
+                    inactive.unlink()
+                    flush(self.esp)
+                temps[inactive].rename(inactive)
+                flush(self.esp)
+            if self.config in temps:
+                temps[self.config].rename(self.config)
+                flush(self.esp)
+            if b"".join(direct_chunks(self.config)) != self.pointer.encode():
+                raise ValueError("rEFInd pointer verification failed")
+
+            if digest(self.boot / "vmlinuz") != kernel_sha:
+                raise ValueError("/boot/vmlinuz changed during refresh")
+            self.prune(self.references(config) | protected)
+            log(f"verified {version} {kernel_sha}; wrote {len(changed)} payload files")
+        finally:
+            for temp in temps.values():
+                if temp.exists():
+                    temp.unlink()
+            if relink and link_temp.is_symlink():
+                link_temp.unlink(missing_ok=True)
+
+    def prune(self, references):
+        # Only collect our unreferenced generation directories.
+        keep = {path.parent for path in references}
+        for folder in (self.esp / "ncz").glob("*"):
+            if (folder.is_dir() and not folder.is_symlink()
+                    and re.fullmatch(r"[\w.+~-]+-[a-f0-9]{64}-[a-f0-9]{64}", folder.name)
+                    and folder not in keep):
+                for name in ("initrd", "vmlinuz", ".initrd.ncz-stage", ".vmlinuz.ncz-stage"):
+                    (folder / name).unlink(missing_ok=True)
+                if not any(folder.iterdir()):
+                    folder.rmdir()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--initialize", action="store_true")
+    parser.add_argument("--kernel")
+    args = parser.parse_args()
+    try:
+        esp = Path("/boot/efi")
+        arch = command("dpkg", "--print-architecture")
+        if Path("/etc/ncz/no-auto-fixes").exists() and not args.initialize and not args.dry_run:
+            return 0
+        if not args.initialize:
+            marker = Path("/usr/local/lib/cix-installer/INSTALL_IN_PROGRESS")
+            if marker.exists() and marker.read_text() == Path("/proc/sys/kernel/random/boot_id").read_text():
+                return 0
+            if not (esp / "EFI/BOOT/refind.conf").exists():
+                if Path("/var/lib/ncz/esp-refresh-managed").exists():
+                    raise ValueError("managed ESP is unmounted or refind.conf is missing")
+                return 0
+        if command("findmnt", "-nro", "FSTYPE", "--mountpoint", str(esp)) != "vfat":
+            raise ValueError("expected a mounted vfat ESP at /boot/efi")
+        with open("/run/lock/ncz-boot-refresh", "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            Refresh("/boot", esp, "/var/lib/dpkg/info", "/usr/lib/ncz/refind", arch,
+                    args.dry_run).run(args.kernel, args.initialize)
+            if not args.dry_run:
+                managed = Path("/var/lib/ncz/esp-refresh-managed")
+                managed.parent.mkdir(parents=True, exist_ok=True)
+                if not managed.exists():
+                    managed.touch()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        log(str(error))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+[ "$1" = upgrade ] || exit 0
+root=${DPKG_ROOT:-}
+state="$root/var/lib/ncz/ncz-usb-recovery-saved"
+# dpkg removes obsolete files from the old package at unpack. Save any edits
+# before that happens. An interrupted retry preserves the original saved copy.
+while IFS= read -r path; do
+    old="$root$path"
+    kind=file
+    if [ -L "$old" ]; then
+        kind=link
+        digest=$(readlink -n -- "$old" | sha256sum)
+    elif [ -f "$old" ]; then
+        digest=$(sha256sum -- "$old")
+    else
+        continue
+    fi
+    if [ -f "$root/etc/ncz/enable-fixes" ] && [ ! -e "$root/etc/ncz/no-auto-fixes" ] && legacy_digest "${digest%% *}" "$path" "$kind"; then
+        continue
+    fi
+    backup="$state$path"
+    if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then
+        mkdir -p "${backup%/*}"
+        cp -a -- "$old" "$backup"
+    fi
+done <<'OLD_PATHS'
+@PATHS@
+OLD_PATHS

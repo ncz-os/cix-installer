@@ -36,6 +36,13 @@ run means a merged PR's patch won't sit stale for days between manual passes.
 
 ## singularity-shell — active
 
+**Carried from upstream, retire with the pin bump** (2026-12-01). `0033-dock-launcher-and-settings-icon-motion.patch`
+is the union of upstream singularity-shell `cf4a0cd` (animate dock and Settings icons and preview Iride files) and
+`bbe2ff1` (animate overview icons and give settings pages live headers), rebased onto the pin `da25158e0` and the queue
+below. The pin predates both, so the dock, the app launcher grid and the Settings page headers never called the icon motion code
+(`IconHover`, `IconMotion`) that libsingularity already ships: no icon moved on a fresh install although the
+Animated Icons switch was on and libiride was staged. The system page distro logo box is dropped as in `bbe2ff1`.
+
 **Not yet filed upstream** (2026-10-11). Patches
 `0013-lockscreen-honour-output-scale.patch`,
 `0014-lockscreen-host-an-out-of-process-frame-source.patch`,
@@ -204,52 +211,86 @@ inside each tab, the logical-width column count from #2 is unchanged, the per-gr
 is 12 (was 6) and a height cap (monitor - chip bottom - dock - gap) stays as a safety net.
 No `**Upstream PR:**` link on purpose.
 
-## libsingularity — active
+## libsingularity — retired 2026-11-25 (landed upstream), plus 0005 active
 
-**Not yet filed upstream** (proposed to Mirko Brombin, the upstream
-maintainer; not yet filed). Patch
-`0002-user-theme-loads-above-base.patch`. The theme template documents that
-a user theme's `singularity/style.css` "is loaded above the built-in
-libsingularity base", but at the current priorities it is loaded at
-`GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 5` / `+ 6` (605/606) -- BELOW the
-base palette at `GTK_STYLE_PROVIDER_PRIORITY_USER` (800), so a theme can
-only add properties and use its own named colours; it cannot override a base
-named colour (`@window_bg`, `@surface_bg`, `@text_color`, ...) or any
-property the base already sets. Raises the user theme to `USER + 3` and its
-variant to `USER + 4` so a theme can opt into overriding the base, as the
-template already promises. Small and general, not NCZ-specific: it is what
-makes the Cygnus violet-black surfaces apply.
+The 2026-11-25 repin moved the libsingularity pin `41f8d9d0b` → `b315e5f`.
+Four queued fixes are now upstream at that pin and were retired:
 
-Deliberately has no `**Upstream PR:**` link, so
-`build/singularity-patch-reconcile.py` will not auto-retire it. When the
-change is filed and merged upstream, delete the patch and this block.
+- `0002-user-theme-loads-above-base.patch` — upstream `e8c3310`
+  `fix: load user themes above the built-in base`
+- `0003-build-cups-flags-not-a-vala-package.patch` — upstream `c1bbb91`
+  `build: keep libcups out of the Vala target`
+- `0004-drag-lift-construct-drag-icon-with-new.patch` — upstream `0b138db`
+  `fix: bind the drag icon as unowned`
+- `0006-vapi-upower-device-removed-takes-the-object-path-as-a-string.patch` —
+  upstream `f1bb519` `fix: declare the UPower device-removed signal with its
+  object path`
 
-**Not filed upstream** (2026-10-07). Patch
-`0003-build-cups-flags-not-a-vala-package.patch`. The 2026-10-06
-libsingularity release added `dependency('cups')` to the Vala target, which
-makes meson pass `--pkg cups` to valac. Debian's valac (0.56.19) ships no
-`cups.vapi`, so the build stops with "Package `cups' not found in specified
-Vala API directories". No Vala source uses a libcups binding (only
-`src/print/ipp_transport.c` does), so the patch passes the cups compile and
-link flags directly, exactly as `lcms2` is already handled in the same file.
-Delete it when upstream stops handing libcups to valac or Debian ships the
-binding.
+Still active at `b315e5f`:
+
+**Not filed upstream.** Patch
+`0005-compat-vala-0.56-brightness-primary-owned.patch`. Vala 0.56 requires the
+nullable `primary` getter in `brightness_manager.vala` to declare ownership;
+return it as `owned get`. Still required: `b315e5f` keeps the unowned form.
+Delete it when upstream declares the getter owned or the distribution valac no
+longer requires it.
+
+## singularity-write — active
 
 **Not filed upstream** (2026-10-07). Patch
-`libsingularity/0004-drag-lift-bind-drag-icon-unowned.patch`. Vala 0.56's
-gtk4.vapi declares `DragIcon.get_for_drag` as a named constructor, so the
-static-method call in `drag_lift.vala` stops valac with "use `new' operator".
-Writing `new Gtk.DragIcon.get_for_drag(drag)` compiles but is wrong: the C
-function returns the drag's existing icon widget (transfer none) and Vala
-would unref a reference it never took when the variable goes out of scope. The
-patch binds the C function as an unowned function in `gdkextra.vapi`. Delete it
-when upstream's call compiles against the distribution's vapi.
-
-**Not filed upstream** (2026-10-07). Patch
-`singularity-write/0001-write-implement-accessibletext-vfuncs-added-in-gtk-4-22.patch`.
+`0001-write-implement-accessibletext-vfuncs-added-in-gtk-4-22.patch`.
 `WriteDocView` implements `Gtk.AccessibleText` but not the five vfuncs GTK 4.22
 added, which Vala 0.56's gtk4.vapi declares abstract. Each reports "not
 supported". Delete it when upstream implements them.
+
+## singularity-shell — settings quick-jump / lock tile / animated-icons (2026-11-25)
+
+The 2026-11-25 second repin carries the three settings changes as additive
+patches on the existing `da25158e0` queue (the shell pin itself did not move;
+see PINS.md for why):
+
+- `0005-plugins-add-a-screensaver-and-lock-category.patch` already adds the
+  Screensaver and Lock tile; it is byte-identical to upstream `8d6a29c` (#44).
+  The deployed image missed the tile because the pinned payload was built
+  without this patch, not because the source lacked it.
+- `0031-desktop-add-an-animated-icons-switch.patch` (from upstream `f49e188`,
+  #50) adds the Animated Icons switch to the desktop settings page.
+- `0032-desktop-bind-the-animated-icons-switch-to-its-setting.patch` (from
+  upstream `da3cdab`, #50) binds the switch to the `animated-icons` key.
+
+Both 0031 and 0032 apply cleanly on top of the existing queue; `check-patches`
+passes.
+
+## singularity-desktop — active (2026-11-25)
+
+The superproject's own queue: patches against the ROOT repo's
+`data/dev.sinty.desktop.gschema.xml`, applied at the top level by the same
+generic patch step in `build/build-singularity.sh` (the root-repo exception
+above), covered by `build/singularity-pins.sh check-patches` against the
+pinned superproject `10fe7c5f5387`.
+
+The pinned superproject predates both schema keys the second repin's features
+read, and the pin set keeps the operator-approved `10fe7c5f5387`, so the keys
+are carried downstream with the upstream types and defaults:
+
+- `0001-desktop-schema-add-the-settings-page-usage-key.patch` (from upstream
+  `08b2412`, schema-only): `settings-page-usage`, type `a{si}`, default `{}` —
+  how often each Settings page was opened, the settings quick-jump tiles'
+  data. Inserted after `developer-mode`, as upstream defines it.
+- `0002-desktop-schema-add-the-animated-icons-key.patch` (from upstream
+  `d9c1f60`, schema-only): `animated-icons`, type `b`, default `true` — the
+  key the shell's Animated Icons switch (shell queue 0031/0032) binds to and
+  libsingularity's icon motion reads. Inserted after `reduce-motion`, as
+  upstream defines it. Applies after 0001.
+
+Without these keys the shell's `has_key` guards hide the tiles and the switch
+on the deployed image, and `build/verify-singularity-payload.sh` check 6 fails
+closed. `build/test-desktop-schema-queue.sh` applies the queue to a recorded
+fixture of the pinned file and asserts both keys with the upstream
+types/defaults. Delete each patch when the superproject pin moves past the
+upstream commit that carries it (the reconcile script does not track these:
+they are carried from merged upstream commits, not open PRs).
+
 
 ## singularity-loginui — active
 
@@ -353,6 +394,11 @@ stays on screen until the new source sends a frame, and a failing source still c
 (fail-closed). Applies after 0017. Not filed upstream yet (no PR link). Regression tests:
 `tests/lockscreen-framesrc/test-framesrc.sh` case 1 (inside the patch) and lockrig T19.
 
+Patch `0025-about-keep-the-distro-logo-aspect-ratio.patch`: the About page
+now draws distro logo artwork through a `Picture` with `ContentFit.CONTAIN`
+in a 96x96 box, preserving its aspect ratio instead of squeezing it into a
+square. The generic symbolic fallback remains an accent-coloured `Image`.
+
 ## singularity-leafs — carried, not filed
 
 Patch `0001-window-keep-the-toolbar-in-classic-titlebar-and-ssd-modes.patch`: Leafs hid
@@ -434,8 +480,8 @@ inferred from PR state:
 * PR [#37](https://github.com/singularityos-lab/singularity-shell/pull/37),
   patch `0006-dock-launch-feedback-owned-timer-captures.patch`: all 6 added
   lines are present - `stretch_dot()` already holds an owned
-  `Gtk.Widget wrapper_ref` and `MotionBin bin_ref`. Upstream keeps both objects
-  alive until the timer callback finishes.
+  `Gtk.Widget wrapper_ref` and `MotionBin bin_ref`. The use-after-free fix is
+  upstream; only our explanatory comment is not, which ships no behaviour.
 
 ## singularity-shell — retired (date unclear, inherited from `master`'s `59b48a7`)
 
@@ -469,7 +515,7 @@ Patch `0001-guard-cairo-surfaces.patch`.
 The native KMS boot splash creates two Cairo surfaces and never checks their
 status: the firmware-framebuffer surface in `create_fb()` and the loop surface on
 the DRM-fallback path. A nil surface (allocation failure, or a 0-sized mode)
-reaches `cairo_create()` and the draw dereferences through it -- a test machine's 7.3.1
+reaches `cairo_create` and the draw dereferences through it -- a Dell test laptop's 7.3.1
 boot logged a SIGSEGV in libcairo while the unit still reported
 "deactivated successfully". The patch guards all four sites: surface status in
 `create_fb()`, a NULL/status guard in `render()`, status plus `munmap` cleanup on
@@ -484,5 +530,5 @@ undo a dim or blank. If any idle, blank or lock setting changed (or the charger
 state changed) while the screens were dimmed, the backlight stayed at the dim
 level (30 %) and the display stayed off; the level also survived reboots because
 systemd restores the last backlight value. `rearm()` now undoes the dim and
-the blank first. Found on two test machines and O6N after the pool awake-enforcer
+the blank first. Found on two test laptops and O6N after the pool awake-enforcer
 rewrote the idle settings during an idle dim.

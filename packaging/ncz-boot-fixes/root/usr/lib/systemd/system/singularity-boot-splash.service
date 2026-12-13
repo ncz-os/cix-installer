@@ -1,0 +1,49 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-boot-splash
+ConditionFileIsExecutable=/opt/singularity/bin/singularity-boot-splash
+Description=NCZ-OS native KMS boot splash (singularity-boot-splash)
+Documentation=https://github.com/singularityos-lab/singularity-boot-splash
+DefaultDependencies=no
+# DRM connectors are populated asynchronously after the kernel registers the
+# Sky1 display pipeline. Wait for the detector so the splash does not race the
+# connector and incorrectly conclude that the machine is headless.
+#
+# ORDERING CONTRACT (2026-10-27, DELL .70): the greeter's compositor must NOT
+# start in parallel with this unit. In parallel, the splash can still hold DRM
+# master when greetd's labwc does its drmSetMaster (seatd: "Could not make
+# device fd drm master: Device or resource busy"); wlroots does not retry the
+# master after losing that race, so the greeter runs live with a dead
+# pipeline (panel black) until a manual restart. greetd is therefore ordered
+# After= this unit (drop-in in 55-greeter.sh); this unit no longer supplies
+# the greeter-ready handoff marker, so the two directions of ordering cannot
+# cycle. Do not "optimise" the ordering back into parallel.
+After=systemd-udevd.service systemd-udev-trigger.service local-fs.target cix-detect-display.service
+Before=graphical.target
+Conflicts=plymouth-start.service plymouth-quit.service
+
+[Service]
+# Type=oneshot owns DRM until its own bounded cap expires (or the greeter-ready
+# marker appears first, if a greeter writes it). The cap is total <= 8 s, so
+# the splash can never hold DRM past the moment greetd starts behind it.
+Type=oneshot
+RemainAfterExit=no
+# Must exceed the wrapper's own worst case (timeout 6s + --kill-after=2s = 8s):
+# the wrapper turns its cap into a clean exit 0, but only if systemd lets it
+# get there. systemd killing a gracefully-releasing splash first is the
+# Preview4 amd64 KVM gate failure of 2026-10-26; the bound now tracks the
+# wrapper's bounded cap. build/test-boot-splash-unit.sh.
+TimeoutStartSec=15s
+# Wait for late Sky1 KMS without turning a legitimately headless/KVM boot into
+# a failed service. ExecCondition exit 1 is a clean skip, not a unit failure.
+ExecStart=/usr/lib/ncz/ncz-boot-splash
+# A tty hangup (getty/greetd taking tty1) is not a splash failure.
+SuccessExitStatus=HUP
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=graphical.target

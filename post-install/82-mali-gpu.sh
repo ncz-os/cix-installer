@@ -47,10 +47,41 @@ RL_PATCH="$ASSET_DIR/mali-kbase-scmi-ratelimit.patch"
 DKMS_SRC="$ASSET_DIR/src"                          # DKMS source tree + dkms.conf
 DKMS_VER="1.0"
 MODS=(mali_kbase memory_group_manager protected_memory_allocator)
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 
-# --- mali is built for the one shipping kernel (KVER_NEXT sidecar) ---
-KVER_NEXT=""
-[ -f "$INSTALLER_META/KVER_NEXT" ] && KVER_NEXT=$(tr -d ' \t\r\n' < "$INSTALLER_META/KVER_NEXT")
+# Dispatch once for every installed contract KVER. Each child handles one
+# exact KVER so all existing DKMS and module checks stay scoped to its ABI.
+if [ -z "${NCZ_SKY1_SINGLE_KVER:-}" ]; then
+    # shellcheck source=lib/sky1-kernels.sh disable=SC1091
+    . "$HERE/lib/sky1-kernels.sh"
+    _kernel_list="$(ncz_sky1_kernel_vers "$INSTALLER_META")"
+    _dispatch_rc=0
+    while read -r _source _dispatch_kver; do
+        [ -n "$_dispatch_kver" ] || continue
+        NCZ_SKY1_SINGLE_KVER="$_dispatch_kver" "$(readlink -f "$0")" || _dispatch_rc=1
+    done <<< "$_kernel_list"
+    [ -n "$_kernel_list" ] || { echo "[82] ERROR: no installed Sky1 kernel found" >&2; exit 1; }
+    # Final cross-kernel assertion: every kernel with usable headers must end with
+    # cix-gpu-kmd installed, whatever order the children ran in. Name the missing pairs.
+    if command -v dkms >/dev/null 2>&1; then
+        _missing=""
+        while read -r _source _dispatch_kver; do
+            [ -n "$_dispatch_kver" ] || continue
+            [ -f "/usr/lib/modules/$_dispatch_kver/build/Makefile" ] || continue
+            dkms status -m cix-gpu-kmd -v "$DKMS_VER" -k "$_dispatch_kver" 2>/dev/null | grep -q ': installed' \
+                || _missing="$_missing cix-gpu-kmd/$DKMS_VER@$_dispatch_kver"
+        done <<< "$_kernel_list"
+        if [ -n "$_missing" ]; then
+            echo "[82] ERROR: DKMS not installed for:$_missing" >&2
+            _dispatch_rc=1
+        fi
+    fi
+    [ "$_dispatch_rc" -eq 0 ] || exit 1
+    exit 0
+fi
+
+# --- one exact installed kernel per invocation ---
+KVER_NEXT="$NCZ_SKY1_SINGLE_KVER"
 if [ -z "$KVER_NEXT" ]; then
     echo "[82] no KVER_NEXT — skipping mali (no shipping kernel recorded)"; exit 0
 fi
@@ -75,15 +106,23 @@ REF_TM=""
 # --- 1. pre-built overlay -> updates/ (vermagic + struct-module guarded) ----
 OVL="$ASSET_DIR/$KVER_NEXT"
 installed=0
+_ovl_fail=0
 if [ -d "$OVL" ]; then
-    mkdir -p "$KDIR/updates"
+    # Validate ALL overlay modules BEFORE installing any of them. The old
+    # install-as-you-go loop installed each module that passed and only exited
+    # 1 after the loop -- so one refused module left a PARTIAL Mali set in
+    # updates/ (plus a depmod run indexing it) on a fail-closed exit. Collect
+    # the verified .ko paths first; install + depmod only when every required
+    # module passed, so a refusal leaves the module tree exactly as it was.
+    _ovl_kos=()
     for m in "${MODS[@]}"; do
         ko=$(ls "$OVL/$m.ko" "$OVL/$m.ko.xz" 2>/dev/null | head -1)
-        [ -n "$ko" ] || { echo "[82] WARN: overlay missing $m — skipping"; continue; }
-        # vermagic guard (xz-aware)
+        [ -n "$ko" ] || { echo "[82] ERROR: required per-KVER Mali overlay missing $m for $KVER_NEXT ($OVL)" >&2; exit 1; }
+        # vermagic guard (xz-aware). An EMPTY/unreadable vermagic is refused too
+        # (parity with 81-vpu.sh): a module we cannot verify must not be installed.
         vm=$(modinfo -F vermagic "$ko" 2>/dev/null | awk '{print $1}')
-        if [ -n "$vm" ] && [ "$vm" != "$KVER_NEXT" ]; then
-            echo "[82] REFUSE $m: vermagic '$vm' != '$KVER_NEXT'"; continue
+        if [ -z "$vm" ] || [ "$vm" != "$KVER_NEXT" ]; then
+            echo "[82] REFUSE $m: vermagic '${vm:-unreadable}' != '$KVER_NEXT'"; _ovl_fail=1; continue
         fi
         # struct module guard (2026-10-26, O6N r292: overlays with this_module
         # 0x4c0 against the kernel's 0x500 passed the vermagic guard and were
@@ -96,16 +135,28 @@ if [ -d "$OVL" ]; then
             tm=$(this_module_size "$ko")
             if [ "$tm" != "$REF_TM" ]; then
                 echo "[82] REFUSE $m: this_module size '${tm:-unreadable}' != kernel '$REF_TM' (struct module layout differs; the kernel would refuse it)"
-                continue
+                _ovl_fail=1; continue
             fi
         fi
+        _ovl_kos+=("$ko")
+    done
+    # Fail closed: a per-KVER overlay that refused any required module leaves the
+    # GPU without its driver; do not report success (parity with 81-vpu.sh).
+    # Nothing was installed and depmod never ran, so no partial set survives.
+    if [ "$_ovl_fail" != 0 ]; then
+        echo "[82] ERROR: per-KVER Mali overlay for $KVER_NEXT failed validation; refusing to continue (no modules installed)" >&2
+        exit 1
+    fi
+    mkdir -p "$KDIR/updates"
+    for ko in "${_ovl_kos[@]}"; do
         install -m 0644 "$ko" "$KDIR/updates/$(basename "$ko")"
         echo "[82] installed overlay $(basename "$ko") -> updates/"
         installed=$((installed+1))
     done
     depmod -a "$KVER_NEXT" 2>/dev/null
 else
-    echo "[82] no pre-built overlay at $OVL"
+    echo "[82] ERROR: required per-KVER Mali overlay missing for $KVER_NEXT ($OVL)" >&2
+    exit 1
 fi
 
 # --- 2. register cix-gpu-kmd with DKMS for future kernel rebuilds ----------
@@ -125,7 +176,18 @@ fi
 # are a Yocto build-host artifact and cannot build anything until it repairs
 # them (foreign fixdep/modpost, missing localversion). See that script.
 MALI_DEB=$(ls /usr/local/lib/cix-installer/assets/cix-debs/cix-gpu-kmd-dkms_*.deb 2>/dev/null | head -1)
+# Install the deb ONCE per image, not once per kernel: this hook runs a child for every
+# kernel, and dpkg -i of the version that is already installed first runs its old
+# prerm (dkms remove --all), which wipes the install the previous child made for the
+# other kernel. Skip when the same version is already installed.
+_mali_deb_ver=""; _mali_have=""
 if [ -n "$MALI_DEB" ]; then
+    _mali_deb_ver=$(dpkg-deb -f "$MALI_DEB" Version 2>/dev/null || true)
+    _mali_have=$(dpkg-query -W -f='${Version}|${db:Status-Status}' cix-gpu-kmd-dkms 2>/dev/null || true)
+fi
+if [ -n "$MALI_DEB" ] && [ -n "$_mali_deb_ver" ] && [ "$_mali_have" = "$_mali_deb_ver|installed" ]; then
+    echo "[82] $(basename "$MALI_DEB") already installed (another kernel's run); not reinstalling, its prerm would remove the DKMS installs of the other kernels"
+elif [ -n "$MALI_DEB" ]; then
     if dpkg -i "$MALI_DEB" >/dev/null 2>&1; then
         echo "[82] installed $(basename "$MALI_DEB") via dpkg — cix-gpu-kmd now apt-tracked"
     else
@@ -212,6 +274,24 @@ echo "[82] mali_kbase loading delegated to ncz-gpu-switcher (see 83-panthor-gpu.
 # the one to keep, so force the install when dkms built it.
 if [ -n "${KVER_NEXT:-}" ] && command -v dkms >/dev/null 2>&1; then
     _st=$(dkms status -m cix-gpu-kmd -v "$DKMS_VER" -k "$KVER_NEXT" 2>/dev/null)
+    # This hook runs once per kernel, and the deb's autoinstall may not have built
+    # THIS kernel yet (its postinst autoinstall builds kernels the first child's run did not reach). Build it
+    # now when the headers are usable, so every contract kernel ends "built" and
+    # reaches the forced install below; a kernel left unbuilt trips ncz-boot-refresh's
+    # strict "DKMS not installed" gate at the bootloader step.
+    case "$_st" in
+        *": built"*|*": installed"*) ;;
+        *)
+            if [ -f "$KDIR/build/Makefile" ]; then
+                if dkms build -m cix-gpu-kmd -v "$DKMS_VER" -k "$KVER_NEXT" >/dev/null 2>&1; then
+                    echo "[82] dkms built cix-gpu-kmd/$DKMS_VER for $KVER_NEXT"
+                    _st=$(dkms status -m cix-gpu-kmd -v "$DKMS_VER" -k "$KVER_NEXT" 2>/dev/null)
+                else
+                    echo "[82] ERROR: dkms build cix-gpu-kmd/$DKMS_VER failed for $KVER_NEXT" >&2
+                    _mali_dkms_fail=1
+                fi
+            fi ;;
+    esac
     # The DKMS build must itself have the kernel's struct module before it
     # replaces anything (same check as the overlay guard above).
     _dk=$(ls /var/lib/dkms/cix-gpu-kmd/"$DKMS_VER"/"$KVER_NEXT"/*/module/mali_kbase.ko 2>/dev/null | head -1)
@@ -224,10 +304,25 @@ if [ -n "${KVER_NEXT:-}" ] && command -v dkms >/dev/null 2>&1; then
             if dkms install -m cix-gpu-kmd -v "$DKMS_VER" -k "$KVER_NEXT" --force >/dev/null 2>&1; then
                 echo "[82] dkms install --force cix-gpu-kmd/$DKMS_VER for $KVER_NEXT (dkms had built it but declined to replace the overlay)"
             else
-                echo "[82] WARN: dkms install --force cix-gpu-kmd/$DKMS_VER for $KVER_NEXT failed"
+                echo "[82] ERROR: dkms install --force cix-gpu-kmd/$DKMS_VER for $KVER_NEXT failed" >&2
+                _mali_dkms_fail=1
             fi ;;
     esac
     unset _st _dk
+    # Assert the end state for this kernel instead of trusting the steps above: with usable
+    # headers, cix-gpu-kmd must be "installed" for it (ncz-boot-refresh's strict gate
+    # rejects anything else, 14 minutes later at the bootloader step).
+    if [ -f "$KDIR/build/Makefile" ] && ! dkms status -m cix-gpu-kmd -v "$DKMS_VER" -k "$KVER_NEXT" 2>/dev/null | grep -q ': installed'; then
+        echo "[82] ERROR: cix-gpu-kmd/$DKMS_VER is not 'installed' for $KVER_NEXT after the DKMS steps: $(dkms status -m cix-gpu-kmd -v "$DKMS_VER" -k "$KVER_NEXT" 2>&1 | head -2 | tr '\n' ' ')" >&2
+        _mali_dkms_fail=1
+    fi
+fi
+# A kernel whose DKMS build or forced install failed must not look done: the strict
+# boot gate would reject it later with a less direct message. The parent dispatcher
+# collects this rc across every kernel and reports at the end.
+if [ "${_mali_dkms_fail:-0}" = 1 ]; then
+    echo "[82] ERROR: cix-gpu-kmd DKMS did not reach installed for $KVER_NEXT" >&2
+    exit 1
 fi
 
 # --- DKMS WINS: retire the overlay once DKMS has produced modules -----------
@@ -254,7 +349,7 @@ if [ -n "${KVER_NEXT:-}" ] && [ -d "/usr/lib/modules/$KVER_NEXT/updates/dkms" ];
 fi
 
 # The vendor libmali.so (cix-gpu-umd) links libwayland-server.so.0. Without it the Vulkan loader drops the Mali
-# ICD and every client falls back to llvmpipe (measured on a test machine 2026-11-14: ncz-gpu-health FAIL). The Magnetar
+# ICD and every client falls back to llvmpipe (measured on the Orion O6N class board 2026-11-14: ncz-gpu-health FAIL). The Magnetar
 # server base layer purges it as a desktop orphan, so install + pin it here, loudly.
 if [ "$(dpkg --print-architecture 2>/dev/null)" = "arm64" ]; then
     if ! dpkg -s libwayland-server0 2>/dev/null | grep -q "^Status: install ok installed"; then

@@ -1,15 +1,15 @@
 # Documentation index
 
 Start with the [README](../README.md) or the release notes for
-[26.10 "Cygnus" Preview 4](releases/26.10-cygnus-preview4.md) (2026-11-19, Linux 7.4). Desktop and Magnetar Server images are available
-for amd64 and arm64. Dated reports describe the builds they tested.
+[26.10 "Cygnus" Preview 5](releases/26.10-cygnus-preview5.md) (images of 2026-12-12,
+Linux 7.3.8 and 7.4.0-rc6 kernel lines). Dated reports describe the builds they tested.
 
 ## Start here
 
 | Document | What it covers |
 |---|---|
 | [README](../README.md) · [简体中文](../README.zh-CN.md) | What NCZ-OS is, hardware tested, installing an image, building, architecture, screenshots |
-| [releases/26.10-cygnus-preview4.md](releases/26.10-cygnus-preview4.md) | Preview 4 images and checksums, join commands, kernels, test results and known issues |
+| [releases/26.10-cygnus-preview5.md](releases/26.10-cygnus-preview5.md) | Release notes for 26.10 Preview 5 (images of 2026-12-12): images and checksums, the online installer, the two kernel lines, what is new, how it was checked, known issues |
 | [releases/26.10-cygnus-20261013.md](releases/26.10-cygnus-20261013.md) | Release notes for 26.10 (images of 2026-10-13, 7.3 kernel line, no longer maintained), kept as a historical record |
 | [releases/26.10-cygnus-preview1.md](releases/26.10-cygnus-preview1.md) | Release notes for 26.10 Preview 1 (2026-10-12, 7.3 kernel line, no longer maintained), kept as a historical record |
 | [releases/26.10-cygnus.md](releases/26.10-cygnus.md) | Where the name "Cygnus" comes from, and the 26.10 identity and theme |

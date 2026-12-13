@@ -1,0 +1,29 @@
+# Two kernel lines -- the single source for which kernel each image flavour boots.
+# Operator matrix (2026-11-20/21): the Desktop default is the 7.4 line with the
+# 7.3.x line as the "Stable" entry; the Server default is 7.3.5 with the 7.4 line as the
+# "Edge" entry; the installer kernel and the recovery/rescue kernel are 7.3.5 on every
+# image. "Edge" is a boot-menu label only, never an apt channel.
+#
+# Format: KEY=value, one per line, no quotes, no inline comments. Read it only through
+# build/lib/kernel-lines.sh (ncz_kl_*), never by hand-rolled greps in other scripts.
+#   line  : stable (the 7.3.x line) | next (the 7.4.x line)
+#   arch  : amd64 (T2 line, KVER *-t2-ncz) | arm64 (Sky1 line, KVER *-sky1-ncz)
+#   PKG_* : package version of the linux-image-<KVER> / linux-headers-<KVER> pair;
+#           PENDING until the real packages exist (strict mode refuses PENDING)
+LINES_SCHEMA=1
+KVER_stable_amd64=7.3.8-t2-ncz
+PKG_stable_amd64=7.3.8-1
+KVER_next_amd64=7.4.0-rc6-t2-ncz
+PKG_next_amd64=7.4.0-rc6-1
+KVER_stable_arm64=7.3.8-sky1-ncz
+PKG_stable_arm64=7.3.8-sky1-ncz+r315
+KVER_next_arm64=7.4.0-rc6-sky1-ncz
+PKG_next_arm64=7.4.0-rc6-sky1-ncz+r316
+DEFAULT_LINE_desktop=next
+EXTRA_LINE_desktop=stable
+EXTRA_LABEL_desktop=Stable
+DEFAULT_LINE_server=stable
+EXTRA_LINE_server=next
+EXTRA_LABEL_server=Edge
+INSTALLER_LINE=stable
+RECOVERY_LINE=stable

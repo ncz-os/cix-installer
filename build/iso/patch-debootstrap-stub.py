@@ -169,9 +169,41 @@ if [ -z "$TARGET" ]; then
     exit 0
 fi
 
+# Advanced layouts are checked after partman has mounted the target and before
+# this stub writes the installed system into it. Restore critical priority now
+# so finish-install can reboot without returning to the installer menu.
+if [ -r /tmp/ncz-partition-mode ] && [ "$(cat /tmp/ncz-partition-mode)" = advanced ]; then
+    GATE=""
+    for _gate_dir in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
+        [ -r "$_gate_dir/partition-layout-gate.sh" ] && { GATE="$_gate_dir/partition-layout-gate.sh"; break; }
+    done
+    if [ -z "$GATE" ]; then
+        echo "FATAL: advanced layout check is unavailable; stopping before installation" >&2
+        exit 1
+    fi
+    sh "$GATE" "$TARGET" || exit $?
+    if command -v debconf-set-selections >/dev/null 2>&1; then
+        printf '%s\n' 'debconf debconf/priority select critical' | debconf-set-selections || exit 1
+    else
+        echo "FATAL: cannot restore installer priority; stopping before installation" >&2
+        exit 1
+    fi
+fi
+
+enable_install_unsafe_io() {
+    for _io_media in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
+        [ -r "$_io_media/install-unsafe-io.sh" ] || continue
+        # shellcheck source=preseed/install-unsafe-io.sh
+        . "$_io_media/install-unsafe-io.sh"
+        ncz_install_unsafe_io "$TARGET" || echo "W: could not set install-only dpkg options" >&2
+        break
+    done
+}
+
 # Already populated -> idempotent no-op
 if [ -f "$TARGET/etc/os-release" ] && [ -d "$TARGET/usr/bin" ] && \
    [ "$(ls "$TARGET/usr/bin" 2>/dev/null | wc -l)" -gt 100 ]; then
+    enable_install_unsafe_io
     echo "I: r40 stub debootstrap: $TARGET already populated, skipping" >&2
     exit 0
 fi
@@ -182,6 +214,46 @@ SQDIR=""
 for d in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
     [ -f "$d/base.squashfs" ] && { SQDIR="$d"; break; }
 done
+
+# A converged marker activates the profile pin flow. The chooser normally
+# writes /tmp/ncz-profile before partman; unattended installs default desktop.
+MEDIUM_VARIANT=""
+MEDIADIR=""
+FETCHDIR=""
+for _d in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
+    [ -r "$_d/MEDIUM_VARIANT" ] || continue
+    IFS= read -r MEDIUM_VARIANT < "$_d/MEDIUM_VARIANT" || :
+    break
+done
+if [ "$MEDIUM_VARIANT" = converged ]; then
+    PROFILE="$(cat /tmp/ncz-profile 2>/dev/null)"
+    case "$PROFILE" in desktop|server) ;; *) PROFILE=desktop; printf '%s\n' desktop > /tmp/ncz-profile ;; esac
+    for _d in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
+        for _manifest in "$_d/profile-$PROFILE.tsv" "$_d/$PROFILE.manifest" \
+                         "$_d/ncz-profile-$PROFILE.manifest" "$_d/profiles/$PROFILE.tsv"; do
+            [ -r "$_manifest" ] && { MEDIADIR="$_d"; PINFILE="$_manifest"; break 2; }
+        done
+    done
+    [ -n "$MEDIADIR" ] || { echo "FATAL: selected profile pin file is unavailable" >&2; exit 1; }
+    PINROOT="$MEDIADIR"
+    if grep -q '^[^#].*[[:space:]]https\?://' "$PINFILE" 2>/dev/null; then
+        PINROOT="$TARGET/ncz-online/ncz-payload"
+        # A previous install attempt may have fetched a different profile or
+        # hotfix set. Start this install with only its verified downloads.
+        [ ! -L "$TARGET/ncz-online" ] || exit 1
+        rm -rf "$PINROOT" || exit 1
+        mkdir -p "$PINROOT" || exit 1
+        FETCHDIR="$PINROOT"
+        ln -s "$MEDIADIR/sqtools" "$PINROOT/sqtools" || exit 1
+        # The shared base is common and remains available when it is staged
+        # locally; otherwise its URL is consumed from the selected pin set.
+        [ -f "$MEDIADIR/base.squashfs" ] && cp "$MEDIADIR/base.squashfs" "$PINROOT/base.squashfs"
+    fi
+    NCZ_MEDIUM_VARIANT=converged NCZ_PROFILE="$PROFILE" \
+        NCZ_PROFILE_MANIFEST="$PINFILE" NCZ_PROFILE_PAYLOAD_ROOT="$PINROOT" \
+        NCZ_PAYLOAD_DIR="$PINROOT" sh "$MEDIADIR/ncz-fetch-payload.sh" || exit 1
+    SQDIR="$PINROOT"
+fi
 
 # MAGNETAR (NCZ_VARIANT=server): the payload is NOT on the medium. The server
 # medium carries only a pinned manifest (url + sha256 per artifact) plus this
@@ -196,7 +268,6 @@ done
 # preseed/preseed.cfg), so "before the stub extracts" IS "before the install
 # needs it". Desktop media always finds base.squashfs in the loop above, so the
 # whole block is skipped for it and desktop media is byte-identical.
-MEDIADIR=""
 if [ -z "$SQDIR" ]; then
     for d in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
         [ -f "$d/ncz-fetch-payload.sh" ] && { MEDIADIR="$d"; break; }
@@ -337,10 +408,27 @@ if [ -n "$SQDIR" ]; then
     else
         echo "W: r159 stub: component selection unavailable; defaulting to desktop overlay" >&2
     fi
+    if [ "$MEDIUM_VARIANT" = converged ]; then
+        ROLE="$PROFILE"
+        _applied_role="$PROFILE"
+    fi
     echo "I: r159 stub: unsquashfs base -> $TARGET" >&2
     "$LDR" --library-path "$SQDIR/sqtools" "$UNSQ" -f -d "$TARGET" "$SQDIR/base.squashfs" >/dev/null 2>&1 || {
         echo "FATAL: r159 stub: unsquashfs base failed" >&2; exit 1; }
-    if [ "$ROLE" = "desktop" ] && [ -f "$SQDIR/$ROLE.squashfs" ]; then
+    if [ "$ROLE" = "server" ]; then
+        _TAB=$(printf '\t')
+        while IFS="$_TAB" read -r _path _sha _size _url; do
+            case "$_path" in ''|\#*) continue ;; esac
+            case "$_path" in *ncz-assets-*.tar.gz|*ncz-pool-*.tar.gz) ;;
+                *) continue ;;
+            esac
+            _archive_path="$SQDIR/$_path"
+            [ -f "$_archive_path" ] || { echo "FATAL: selected server payload is missing" >&2; exit 1; }
+            # Online assets/ and repo/ are consumed from the fetched payload
+            # tree by late.sh and the apt bind mount below.
+            tar -xzf "$_archive_path" -C "${FETCHDIR:-$TARGET}" || { echo "FATAL: could not extract selected server payload" >&2; exit 1; }
+        done < "$PINFILE"
+    elif [ "$ROLE" = "desktop" ] && [ -f "$SQDIR/$ROLE.squashfs" ]; then
         # The role image is an overlayfs upperdir. Its companion manifest
         # records both 0:0 whiteouts and trusted.overlay.opaque directories.
         # Both semantics must be applied to the extracted base before ordinary
@@ -395,6 +483,12 @@ if [ -n "$SQDIR" ]; then
         HOTFIX_IMAGE="$SQDIR/$HOTFIX_ROLE.squashfs"
         HOTFIX_MANIFEST="$SQDIR/$HOTFIX_ROLE.overlay-manifest"
         if [ -f "$HOTFIX_IMAGE" ]; then
+            if [ "$MEDIUM_VARIANT" = converged ]; then
+                awk -F '\t' '$1 == "desktop-hotfix.squashfs" {layer=1}
+                    $1 == "desktop-hotfix.overlay-manifest" {manifest=1}
+                    END {exit !(layer && manifest)}' "$PINFILE" || {
+                    echo "FATAL: desktop hotfix pair is missing its pins" >&2; exit 1; }
+            fi
             [ -s "$HOTFIX_MANIFEST" ] || {
                 echo "FATAL: r159 stub: missing $HOTFIX_ROLE overlay manifest" >&2
                 exit 1
@@ -468,6 +562,12 @@ if [ -n "$SQDIR" ]; then
     if [ ! -f "$TARGET/etc/os-release" ]; then
         echo "FATAL: r159 stub: squashfs extract produced no os-release" >&2; exit 1
     fi
+    if [ "$MEDIUM_VARIANT" = converged ]; then
+        for _d in "$TARGET/etc/cix-installer" "$TARGET/usr/local/lib/cix-installer"; do
+            mkdir -p "$_d" && printf '%s\n' "$PROFILE" > "$_d/PROFILE" || exit 1
+        done
+    fi
+    enable_install_unsafe_io
     # r159: finish deferred dpkg config; purge pkgs that cannot configure in a
     # chroot (e.g. falkon needs a display) so d-i pkgsel's apt does not choke on a
     # half-configured package. Bind-mount for maintainer scripts, then unmount.
@@ -638,7 +738,7 @@ fi
 HOSTNAME_SETTLED=1   # set to 0 to keep the service enabled + retry the derive next boot
 _cur=$(cat /etc/hostname 2>/dev/null | tr -d '[:space:]')
 case "$_cur" in
-    ""|ncz-setup|mini|cixmini|localhost|localhost.localdomain|debian|ubuntu|nclawzero)
+    ""|ncz-setup|mini|cixmini|localhost|localhost.localdomain|debian|ubuntu|ncz)
         # Find the primary ethernet MAC. Two passes per attempt: first prefer an
         # iface with link (carrier=1), else the first eligible ethernet. Retry a
         # few seconds in case NIC enumeration lags this early oneshot.
@@ -833,6 +933,8 @@ if [ ! -f "$TARGET/etc/os-release" ] || [ ! -d "$TARGET/usr/bin" ]; then
     ls -la "$TARGET" >&2 | head -10
     exit 1
 fi
+
+enable_install_unsafe_io
 
 # Cloudimg has no /etc/fstab (cloud-init generates one at first boot).
 # d-i base-installer post-extract step expects fstab to exist so it can back

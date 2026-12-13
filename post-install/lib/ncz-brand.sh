@@ -34,13 +34,17 @@ ncz_brand_medium_variant() {
     esac
     for _ncz_bd in "$@"; do
         [ -n "$_ncz_bd" ] || continue
-        if [ -f "$_ncz_bd/ncz-fetch-payload.manifest" ]; then
-            echo server; return 0
-        fi
+        # The medium's own marker wins: an ONLINE desktop medium (NCZ_DESKTOP_PAYLOAD=online)
+        # also carries ncz-fetch-payload.manifest but says MEDIUM_VARIANT=desktop.
         if [ -r "$_ncz_bd/MEDIUM_VARIANT" ]; then
             case "$(tr -d ' \t\r\n' < "$_ncz_bd/MEDIUM_VARIANT" 2>/dev/null)" in
                 server) echo server; return 0 ;;
+                desktop) echo desktop; return 0 ;;
             esac
+        fi
+        # Legacy: an online server medium without a marker is identified by its fetch manifest.
+        if [ -f "$_ncz_bd/ncz-fetch-payload.manifest" ]; then
+            echo server; return 0
         fi
     done
     echo desktop

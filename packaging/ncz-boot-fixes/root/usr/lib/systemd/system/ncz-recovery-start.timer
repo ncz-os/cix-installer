@@ -1,0 +1,11 @@
+[Unit]
+Description=Start the NCZ recovery container after boot
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-recovery-selected
+
+[Timer]
+OnBootSec=1s
+
+[Install]
+WantedBy=timers.target

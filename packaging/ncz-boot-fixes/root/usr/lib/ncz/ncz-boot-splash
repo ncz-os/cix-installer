@@ -1,0 +1,303 @@
+#!/bin/sh
+set -eu
+# A tty1 hangup (getty/greetd taking the terminal) must not kill the splash:
+# the unit declares SuccessExitStatus=HUP, so systemd tolerates HUP, but the
+# wrapper should survive it anyway rather than exit prematurely.
+trap '' HUP
+# The KMS boot splash. build-singularity.sh asserts this canonical name; we
+# never fall back to singularity-splash (the Wayland SESSION splash, which
+# cannot paint before a compositor exists). See the header of 60-boot-splash.sh.
+BSP=/opt/singularity/bin/singularity-boot-splash
+install -d -m 1777 /run/singularity
+rm -f /run/singularity/greeter-ready
+card=""
+for status in /sys/class/drm/card*-*/status; do
+    [ -f "$status" ] || continue
+    [ "$(cat "$status" 2>/dev/null || true)" = connected ] || continue
+    name=$(basename "$(dirname "$status")")
+    card="/dev/dri/${name%%-*}"
+    [ -e "$card" ] && break
+    card=""
+done
+if [ -z "$card" ]; then
+    echo "boot-splash: no connected DRM output; skipping"
+    exit 0
+fi
+echo "boot-splash: using connected DRM device $card"
+
+# The greeter's state, used twice: to decide how long to wait for the
+# greeter-ready marker, and to decide whether a later start may still take
+# the DRM (it may not, once the compositor owns it). Three outcomes:
+#   none      systemctl is not installed: no greeter can ever be up
+#   not-found greetd.service is not installed: there is no greeter unit
+#   unknown   systemctl failed to answer (the bus is not up yet, the unit
+#             could not be read): no state was read
+#   otherwise systemd's own words (inactive/activating/active/...)
+# None, not-found and unknown are deliberately distinct: they are different
+# facts (there is no greeter installed vs. systemd has no such unit vs. we
+# could not tell at all), and conflating them invites a caller to read
+# "unknown" as "not installed" and skip the bounded wait. Both callers below
+# treat none of them as "owning DRM", which is the safe direction for a retry.
+#
+# The verdict comes from systemctl's EXIT STATUS, not from whether it happened
+# to print something. `systemctl is-active` exits 0 when it read a state (the
+# state word, even "inactive"/"failed", is then on stdout) and nonzero when it
+# could not read one: 1 with no stdout when it could not query the unit
+# (operational failure -- no bus, no systemd to talk to yet), 3 when the unit
+# is loaded but inactive/failed (it still prints that word), and 4 when the
+# unit is unknown to systemd ("unknown" state: not installed, no such unit).
+# Deriving "unknown" from an EMPTY stdout is not equivalent: it conflates
+# "no such unit" with "no bus", it reads a silent bus failure as a state we
+# simply did not see, and it would misreport a print-nothing-but-ok answer as
+# unknown. Asking the status directly keeps all of these apart, so a bus error
+# never reads as "not installed" and vice versa.
+greetd_state() {
+    command -v systemctl >/dev/null 2>&1 || { echo none; return 0; }
+    # The assignment must not abort the (set -e) caller when systemctl exits
+    # nonzero -- which is the NORMAL "inactive"/"not-found" case -- so the
+    # status is captured in the same conditional idiom as the whole script.
+    if _gst=$(systemctl is-active greetd.service 2>/dev/null); then
+        _grc=0
+    else
+        _grc=$?
+    fi
+    case "$_grc" in
+        0)
+            # A state was read. An empty stdout here is a malformed answer,
+            # not a state: do not pass it on as if it were systemd's word.
+            [ -n "$_gst" ] && { printf '%s\n' "$_gst"; return 0; }
+            echo unknown; return 0 ;;
+        1)
+            # `is-active` exits 1 when it could not query the unit at all:
+            # an operational failure (no bus, no systemd to talk to yet).
+            # No state was read, so we could not tell -- not a definite
+            # "no greeter".
+            echo unknown; return 0 ;;
+        3)
+            # Inactive or failed. systemctl still printed the word; use it,
+            # and fall back to "inactive" if this build prints nothing.
+            [ -n "$_gst" ] && { printf '%s\n' "$_gst"; return 0; }
+            echo inactive; return 0 ;;
+        4)
+            # systemd's "unknown" state: `is-active` exits 4 when the unit
+            # is not loaded (not installed, no such unit). That is a
+            # definite "no greeter", not "no answer".
+            echo not-found; return 0 ;;
+    esac
+    # 2 (usage), 127 (systemctl could not be executed) or anything else:
+    # systemctl is present but did not answer, so we could not tell.
+    echo unknown
+}
+greeter_owns_drm() {  # the greeter/compositor is up: the DRM is not ours
+    case "$(greetd_state)" in
+        activating|active|reloading) return 0 ;;
+    esac
+    return 1
+}
+# Is the start recorded in the "started" stamp still running? Anything we
+# cannot positively identify as that start is treated as dead: the stamp is
+# then cleared and this start retries, which is the safe direction (a retry
+# is gated on the greeter below; a false "in flight" would silence the splash
+# for the whole boot). A pid is NOT enough: it can be reused. The live
+# process must also be a real (non-zombie) shell, whose command line names
+# this wrapper. An empty/unreadable cmdline (a zombie, a kernel thread that
+# picked up the number) is exactly the reused/defunct case, so it is dead.
+once_in_flight() {  # once_in_flight <pid> -> 0 while that start is running
+    once_pid=$1
+    [ "$once_pid" -gt 1 ] 2>/dev/null || return 1
+    kill -0 "$once_pid" 2>/dev/null || return 1
+    # /proc/<pid>/stat is "pid (comm) state ..."; the state is the field after
+    # the LAST ')' (comm may itself contain ')' and spaces). "Z" (zombie, not
+    # yet reaped) and "X"/"x" (dead) are exited processes that still answer
+    # kill -0: they are not an in-flight start.
+    once_stat=$(cat "/proc/$once_pid/stat" 2>/dev/null || true)
+    case "$once_stat" in
+        *") Z "*|*") X "*|*") x "*) return 1 ;;
+    esac
+    # A process whose command line we cannot read at all (a zombie, a reused
+    # pid now a kernel thread) is treated as dead. Note: /proc/<pid>/cmdline
+    # reports st_size 0 even when it has content, so test readability, not size
+    # (an `-s` test would wrongly declare every live start dead).
+    [ -r "/proc/$once_pid/cmdline" ] || return 1
+    # Identify the wrapper robustly under any invocation path. The in-flight
+    # start was launched with its own $0, which may differ from this retry's $0
+    # (a symlink, a relative path, `exec -a`), so a literal whole-string match
+    # is not enough -- that would let a live start be read as dead and a second
+    # splash steal the DRM, the exact defect this guard prevents. Compare the
+    # RESOLVED real path of each argv token instead: a token that resolves
+    # (readlink -f) to the same file as this wrapper is our start. A relative
+    # token (./x, ../x, bare name) is resolved against this process's cwd,
+    # which is a safe superset -- it can only ever make a genuine start match,
+    # never a process that merely mentions the wrapper's name in an argument.
+    once_self=$(readlink -f "$0" 2>/dev/null || true)
+    if [ -z "$once_self" ]; then
+        # Without a resolvable self there is no trustworthy identity to compare
+        # against; a substring fallback could only mis-identify an unrelated
+        # process (a `grep ncz-boot-splash`, an editor) as our start and
+        # silence the retry for the whole boot. Treat the stamp as dead.
+        return 1
+    fi
+    # Read the cmdline as argv tokens and resolve each one. /proc/<pid>/cmdline
+    # is NUL-separated; the shipped shell is dash, whose `read` has no `-d`, so
+    # translate NUL to newline in a temp file and read whole lines. A token that
+    # contains a SPACE (an install path such as "/opt/my dir/ncz-boot-splash")
+    # therefore stays ONE token and still resolves -- the previous `tr '\0' ' '
+    # + `for x in $words` split broke it in two and misread a live start as dead,
+    # letting a second splash steal the DRM. Only an embedded newline in a path
+    # (pathological, and the same false-negative/safe direction) could still
+    # split; a space cannot. A token that does not resolve to an existing file
+    # is skipped. There is deliberately NO basename/substring shortcut: it is
+    # the same class of guess that lets an unrelated process be mistaken for the
+    # wrapper.
+    # Pick a writable scratch dir for the translated cmdline: prefer /run
+    # (tmpfs, writable before /tmp exists in early boot), then TMPDIR, then
+    # /tmp. A directory we cannot write is skipped (not a hard failure).
+    # A previous wrapper that was killed after writing but before its own
+    # cleanup can leave a stale ncz-boot-splash-cmdline.* file behind. Clear
+    # every stale one we own (this pid) before translating, so an interrupted
+    # start never leaks scratch in /run and never leaves a file that a later
+    # start could mistake for its own.
+    for once_dir in /run "${TMPDIR:-}" /tmp; do
+        [ -n "$once_dir" ] || continue
+        rm -f "$once_dir/ncz-boot-splash-cmdline.$$" 2>/dev/null || true
+    done
+    once_args=""
+    for once_dir in /run "${TMPDIR:-}" /tmp; do
+        [ -n "$once_dir" ] || continue
+        [ -d "$once_dir" ] && [ -w "$once_dir" ] || continue
+        if tr '\0' '\n' < "/proc/$once_pid/cmdline" > "$once_dir/ncz-boot-splash-cmdline.$$" 2>/dev/null; then
+            once_args=$once_dir/ncz-boot-splash-cmdline.$$
+            break
+        fi
+    done
+    [ -n "$once_args" ] || return 1
+    once_found=1
+    while IFS= read -r once_arg; do
+        [ -n "$once_arg" ] || continue
+        [ -e "$once_arg" ] || continue
+        if [ "$(readlink -f "$once_arg" 2>/dev/null || true)" = "$once_self" ]; then
+            once_found=0
+            break
+        fi
+    done < "$once_args"
+    rm -f "$once_args" 2>/dev/null || true
+    return "$once_found"
+}
+
+# D2: the splash must not wait out its timeout for a compositor that is not
+# coming. greetd is ordered After= this unit (55-greeter.sh), so it starts the
+# moment the splash releases DRM -- unless greetd can never start on this boot
+# (headless/KVM: its ExecCondition finds no lit output) or has already failed.
+# Then the "greeter-ready" marker never appears and the old wrapper either held
+# DRM for the whole 6 s cap or, worse, waited on a compositor greetd could not
+# start (O6N, 2026-11-25: splash HUP at ~10.9 s while the greetd worker was
+# already dead). Hand off immediately instead: the splash is a handoff device,
+# not a screen of last resort.
+greetd_wait=1
+# --- idempotence guard: paint the splash at most ONCE per boot --------------
+# A Type=oneshot unit is normally run once, but a `systemctl restart` of the
+# unit, an enable/start from a post-install script or a late second start in
+# the same boot would otherwise re-take DRM master AFTER the compositor owns
+# it -- killing the greeter's modeset (the DELL 16 h black panel). The guard
+# is a stamp in the boot-scoped /run (it disappears with the tmpfs on reboot).
+#
+# TWO stamps, because the two questions are different:
+#   boot-splash.started  a start is IN FLIGHT (or died before finishing)
+#   boot-splash.done     the splash actually PAINTED and handed the DRM over
+# Only "done" suppresses a later start. A first start that failed, timed out
+# or was interrupted therefore leaves the boot retryable -- the old code
+# stamped "done" BEFORE the splash ran, so one failed attempt silenced the
+# splash for the whole boot and the recovery path (a later start) could never
+# paint. The retry still respects the compositor: if the greeter is up (it
+# owns DRM now), a later start stays a no-op.
+if [ "${NCZ_BOOT_SPLASH_ONCE:-1}" = 1 ]; then
+    ONCE=1
+    ONCE_DIR=${NCZ_BOOT_SPLASH_STATE_DIR:-/run/ncz}
+    ONCE_DONE="$ONCE_DIR/boot-splash.done"
+    ONCE_STARTED="$ONCE_DIR/boot-splash.started"
+    mkdir -p "$ONCE_DIR" 2>/dev/null || true
+    if [ -e "$ONCE_DONE" ]; then
+        echo "boot-splash: already handed off this boot; not re-taking DRM"
+        exit 0
+    fi
+    if [ -e "$ONCE_STARTED" ]; then
+        once_pid=$(cat "$ONCE_STARTED" 2>/dev/null || echo 0)
+        case "$once_pid" in ''|*[!0-9]*) once_pid=0 ;; esac
+        if once_in_flight "$once_pid"; then
+            echo "boot-splash: a splash start is already running (pid $once_pid); not re-taking DRM"
+            exit 0
+        fi
+        # The previous attempt did not finish. Retry only while nobody else
+        # owns the DRM: the greeter up means the compositor has it and a
+        # second splash would steal the modeset. The dead stamp is cleared
+        # first: a start that we know is over must not be re-examined (pid
+        # liveness) by every later start in this boot.
+        if greeter_owns_drm; then
+            rm -f "$ONCE_STARTED" 2>/dev/null || true
+            echo "boot-splash: the greeter owns the DRM now; not re-taking DRM"
+            exit 0
+        fi
+        rm -f "$ONCE_STARTED" 2>/dev/null || true
+        echo "boot-splash: the previous start did not finish; trying again"
+    fi
+    echo $$ > "$ONCE_STARTED" 2>/dev/null || true
+fi
+if ! command -v systemctl >/dev/null 2>&1; then
+    echo "boot-splash: no systemd to ask about greetd; keeping the bounded wait"
+elif [ ! -f /etc/systemd/system/greetd.service ] && [ ! -f /usr/lib/systemd/system/greetd.service ]; then
+    # No greeter is ever installed on this image: nothing will write the marker.
+    echo "boot-splash: greetd is not installed; handing off at once"
+    greetd_wait=0
+else
+    gstate=$(greetd_state)
+    case "$gstate" in
+        activating|active|reloading)
+            echo "boot-splash: greetd is $gstate; waiting briefly for the greeter-ready marker" ;;
+        *)
+            # "next" = greetd has not started and will start as soon as DRM is
+            # released (it is ordered After= this unit), so waiting can only
+            # time out; worse, a greetd whose ExecCondition skips it (headless)
+            # or that already failed would hold DRM for nothing.
+            echo "boot-splash: greetd is $gstate; handing off at once (a compositor is next, not a wait)"
+            greetd_wait=0 ;;
+    esac
+fi
+set +e
+# The splash paints from this point, owns DRM master and exits immediately when
+# the greeter-ready marker appears (written by the greeter wrapper just before
+# labwc takes over). The total DRM-ownership cap is hard-bounded to 8 s.
+#
+# D2, 2026-11-25: greetd is ordered After= this unit and it
+# can only write greeter-ready once ITS session starts. A splash that waits
+# the full compositor window therefore always waits for something that cannot
+# happen while the splash runs -- the "6 s stuck on the splash frame, then a
+# greetd that never paints" shape. The compositor window is capped at 2 s
+# (--max-life 2; a splash that is ready hands off in well under 1 s), after
+# which the splash releases DRM and exits so greetd starts immediately. The
+# wrapper's own timeout (2 s + kill-after 1 s = 3 s) enforces it even if the
+# splash binary ignores --max-life, and stays under the 8 s DRM-ownership bound
+# from the DELL Inspiron 5521 report of 2026-10-27. A boot where the greeter is
+# genuinely late is caught by ncz-greeter-scanout, not by holding the splash.
+timeout --kill-after=1s 2s "$BSP" --device "$card" --wait-seconds 1 --handoff 0.4 \
+    --max-life 2 --greeter-ready /run/singularity/greeter-ready
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    # The splash painted and handed the DRM over: only NOW is the boot marked
+    # as done, so a later start in this boot leaves the compositor alone.
+    if [ "${ONCE:-0}" = 1 ]; then
+        : > "$ONCE_DONE" 2>/dev/null || true
+        rm -f "$ONCE_STARTED" 2>/dev/null || true
+    fi
+    exit 0
+fi
+# rc=1 (could not open/own DRM), 124 (timeout cap) and 137 (kill-after) are all
+# benign hand-off/headless outcomes -- never fail the unit for them. The
+# "done" stamp is NOT written: the splash did not paint, so a later start in
+# this boot may try again (the greeter check above still keeps it from
+# stealing the DRM from a compositor that is already up).
+if [ "$rc" -eq 1 ] || [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "boot-splash: handoff/headless (rc=$rc); releasing DRM"
+    exit 0
+fi
+exit "$rc"

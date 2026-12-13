@@ -20,7 +20,7 @@
 # WHY this exists (root-cause record, 2026-11-14): the amd64 desktop gate
 # passed with module-abi-probe=modules:0 because 56-t2-dkms is DMI-gated to
 # real T2 hardware and skipped on QEMU -- so no gate ever proved the image
-# can build its T2 modules for its shipped kernel (the test machine 7.3.4 black
+# can build its T2 modules for its shipped kernel (the T2 test laptop 7.3.4 black
 # screen class: t2gmux/t2smc absent, i915 deferred, amdgpu never probed).
 #
 # arm64: the T2 DKMS pair is amd64-only, but the arm64 images ship their own
@@ -94,7 +94,7 @@ check_run() {
             return 1
         fi
         case "$summary" in
-            *' failed:0'*|*' failed:0 '*) : ;;
+            *' failed:0'*) : ;;
             *) say "FAIL: module-abi probe summary reports failures: $summary"; return 1 ;;
         esac
         say "OK -- arm64 5-module set present and probe-verified (aipu amvx mali_kbase memory_group_manager protected_memory_allocator; panthor is not shipped, operator 2026-11-14)"
@@ -104,6 +104,14 @@ check_run() {
         say "ERROR: --arch must be amd64 or arm64 (got '$arch')"
         return 2
     fi
+    local repo expected_kvers kver
+    repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    # KVERs and their order come only from the shared kernel-lines contract.
+    # The evidence is rejected if the hook attempted a different or incomplete set.
+    # shellcheck source=lib/kernel-lines.sh
+    . "$repo/build/lib/kernel-lines.sh"
+    local -a expected_kvers=()
+    mapfile -t expected_kvers < <(ncz_kl_all_kvers amd64) || return 1
     local log="$gatedir/target-logs/cix-install/56-t2-dkms.log"
     if [ ! -f "$log" ]; then
         say "FAIL: no $log -- the install hook chain did not log 56-t2-dkms"
@@ -124,6 +132,22 @@ check_run() {
         say "FAIL: 56-t2-dkms.log has no build attempt ('[56] installing T2 DKMS modules against')"
         return 1
     fi
+
+    # Require attempts and successful builds for each contract KVER, not merely
+    # every KVER the hook happened to report.
+    for kver in "${expected_kvers[@]}"; do
+        grep -Fqx "[56] installing T2 DKMS modules against $kver" "$log" || {
+            say "FAIL: missing T2 DKMS build attempt for $kver"; bad=1; continue;
+        }
+        local line
+        line=$(grep -F "[56] installed for $kver:" "$log" | tail -1)
+        for m in t2smc t2gmux; do
+            if ! printf '%s\n' "$line" | grep -q "$m/"; then
+                say "FAIL: $kver has no successful $m install record"
+                bad=1
+            fi
+        done
+    done
 
     for m in t2smc t2gmux; do
         # Success line: "[56] installed for <kver>: t2smc/ver t2gmux/ver"
@@ -158,28 +182,34 @@ check_run() {
         return 1
     fi
     case "$summary" in
-        *' failed:0'*|*' failed:0 '*) : ;;
+        *' failed:0'*) : ;;
         *) say "FAIL: module-abi probe summary reports failures: $summary"; return 1 ;;
     esac
 
-    say "OK -- t2smc + t2gmux built and probe-verified for the shipped kernel ($summary)"
+    say "OK -- t2smc + t2gmux built for both contract kernels and probe-verified on the booted default ($summary)"
     return 0
 }
 
 # --- self-test -------------------------------------------------------------
 if [ "${SELF_TEST:-0}" = 1 ]; then
     T="$(mktemp -d -t t2dkms-check.XXXXXX)"; trap 'rm -rf "$T"' EXIT
+    _repo_for_test="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    . "$_repo_for_test/build/lib/kernel-lines.sh"
+    _test_stable="$(ncz_kl_kver stable amd64)"
+    _test_next="$(ncz_kl_kver next amd64)"
     r=0
     # mkrun NAME -- creates the evidence skeleton
     mkrun() {
         mkdir -p "$T/$1/kvm-gate/target-logs/cix-install"
     }
-    LOGW='[56] DMI: sys_vendor=QEMU product_name=Standard PC (Q35 + ICH9, 2009) (not a known T2 model); NCZ_T2_DKMS_FORCE=1 -- forcing T2 DKMS build (KVM gate)
-[56] building t2smc/t2gmux against 1 KVER(s) from /usr/local/lib/cix-installer/KVER_LIST_AMD64
-[56] installing T2 DKMS modules against 7.3.4-t2-ncz
-[56] installed for 7.3.4-t2-ncz: t2smc/0.2 t2gmux/0.9
-[56] installed total: [7.3.4-t2-ncz:  t2smc/0.2 t2gmux/0.9]
-[56] DONE'
+    LOGW="[56] DMI: sys_vendor=QEMU product_name=Standard PC (Q35 + ICH9, 2009) (not a known T2 model); NCZ_T2_DKMS_FORCE=1 -- forcing T2 DKMS build (KVM gate)
+[56] building t2smc/t2gmux against 2 KVER(s) from /usr/local/lib/cix-installer/KVER_LIST_AMD64
+[56] installing T2 DKMS modules against $_test_stable
+[56] installed for $_test_stable: t2smc/0.2 t2gmux/0.9
+[56] installing T2 DKMS modules against $_test_next
+[56] installed for $_test_next: t2smc/0.2 t2gmux/0.9
+[56] installed total: [$_test_stable: t2smc/0.2 t2gmux/0.9] [$_test_next: t2smc/0.2 t2gmux/0.9]
+[56] DONE"
     FBRW='# first boot report 2026-11-14T00:00:00Z
 # module-abi: t2smc OK (loaded)
 # module-abi: t2gmux INFO accepted, init failed: ERROR: could not insert t2gmux: No such device
@@ -190,6 +220,14 @@ if [ "${SELF_TEST:-0}" = 1 ]; then
     printf '%s\n' "$FBRW" > "$T/good/kvm-gate/first-boot-report.txt"
     check_run amd64 "$T/good" >/dev/null && say "self-test PASS: good run accepted" || { say "self-test FAIL: good run rejected"; r=1; }
 
+    # A successful build for only one of the two contract lines is incomplete.
+    mkrun oneline
+    grep -vF "against $_test_next" "$T/good/kvm-gate/target-logs/cix-install/56-t2-dkms.log" \
+        | grep -vF "for $_test_next:" > "$T/oneline/kvm-gate/target-logs/cix-install/56-t2-dkms.log"
+    printf '%s\n' "$FBRW" > "$T/oneline/kvm-gate/first-boot-report.txt"
+    check_run amd64 "$T/oneline" >/dev/null && { say "self-test FAIL: one-line DKMS evidence accepted"; r=1; } \
+        || say "self-test PASS: missing second-line DKMS build caught"
+
     # 2. DMI skip (force never reached the hook) fails
     mkrun skipped
     printf '%s\n' '[56] DMI: sys_vendor=QEMU product_name=Standard PC (Q35 + ICH9, 2009) (not a known T2 model); skipping' \
@@ -199,7 +237,7 @@ if [ "${SELF_TEST:-0}" = 1 ]; then
 
     # 3. build failure (gmux FAILED) fails
     mkrun buildfail
-    printf '%s\n' "$LOGW" '[56]   t2gmux/0.9 FAILED to build against 7.3.4-t2-ncz' '[56] WARN: NOT installed for 7.3.4-t2-ncz: t2gmux/0.9' \
+    printf '%s\n' "$LOGW" "[56]   t2gmux/0.9 FAILED to build against $_test_next" "[56] WARN: NOT installed for $_test_next: t2gmux/0.9" \
         > "$T/buildfail/kvm-gate/target-logs/cix-install/56-t2-dkms.log"
     printf '%s\n' "$FBRW" > "$T/buildfail/kvm-gate/first-boot-report.txt"
     check_run amd64 "$T/buildfail" >/dev/null && { say "self-test FAIL: build failure accepted"; r=1; } || say "self-test PASS: FAILED build caught"

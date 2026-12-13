@@ -1,0 +1,128 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+
+case "${1:-}" in
+    ""|--dry-run) ;;
+    *) echo "Usage: $0 [--dry-run]" >&2; exit 2 ;;
+esac
+
+if [ "${1:-}" != --dry-run ]; then
+    removed=0
+    trap 'status=$?; logger -t ncz-repair-efi-entry "EFI entry repair: removed $removed stale entries (status $status)" || :' EXIT
+fi
+
+vars=/sys/firmware/efi/efivars
+opts=$(findmnt -n -M "$vars" -t efivarfs -o OPTIONS) || exit 0
+case ",$opts," in *,rw,*) ;; *) exit 0 ;; esac
+[ -w "$vars" ] || exit 0
+
+esp=${NCZ_ESP_MOUNT:-/boot/efi}
+[ -f "$esp/EFI/BOOT/BOOTAA64.EFI" ] || exit 0
+device=$(findmnt -n -M "$esp" -o SOURCE) || exit 0
+guid=$(lsblk -dnro PARTUUID "$device") || exit 0
+disk=$(lsblk -dnro PKNAME "$device") || exit 0
+part=${device##*[!0-9]}
+[ -n "$disk" ] && [ -n "$part" ] || exit 0
+
+listing=$(efibootmgr -v)
+# An incomplete inventory must never be used to remove entries.
+partuuids=$(lsblk -no PARTUUID) || exit 1
+protected=$(printf '%s\n' "$listing" | sed -nE 's/^Boot(Current|Next):[[:space:]]*([[:xdigit:]]{4})[[:space:]]*$/\2/p' | tr '[:lower:]' '[:upper:]')
+entries() {
+    awk -F '\t' -v guid="$guid" '
+        function uuid(s) {
+            return length(s) == 36 && s ~ /^[0-9a-f-]+$/
+        }
+        # The loader path is matched as a substring so both the File(...) form and a
+        # bare loader path are accepted; the HD(...,GPT,<guid>,...) prefix still gates it.
+        /^Boot[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][* ] NCZ-OS\t/ {
+            path = tolower($2)
+            if (!match(path, /(^|\/)hd\([0-9]+,gpt,[0-9a-f-]+,/)) next
+            split(substr(path, RSTART, RLENGTH), hd, ",")
+            if (!uuid(hd[3]) || !uuid(tolower(guid))) next
+            id = toupper(substr($1, 5, 4))
+            if (hd[3] != tolower(guid)) print "candidate", id, hd[3]
+            else if (index(path, "\\efi\\boot\\bootaa64.efi")) print "correct", id
+        }'
+}
+
+rows=$(printf '%s\n' "$listing" | entries)
+# Give devices that are still enumerating time to appear before removal.
+needs_retry=0
+while read -r kind id uuid; do
+    [ "$kind" = candidate ] || continue
+    if printf '%s\n' "$protected" | grep -Fxiq "$id"; then continue; fi
+    if printf '%s\n' "$partuuids" | grep -Fxiq "$uuid"; then continue; fi
+    if [ -e "/dev/disk/by-partuuid/$uuid" ]; then continue; fi
+    needs_retry=1
+    break
+done <<EOF
+$rows
+EOF
+if [ "$needs_retry" -eq 1 ]; then
+    sleep 5
+    partuuids=$(lsblk -no PARTUUID) || exit 1
+fi
+# stale: a space-separated list of Boot ids; the removal loop below
+# word-splits it, and the dry-run message joins it with commas.
+stale=
+while read -r kind id uuid; do
+    [ "$kind" = candidate ] || continue
+    if printf '%s\n' "$protected" | grep -Fxiq "$id"; then continue; fi
+    if printf '%s\n' "$partuuids" | grep -Fxiq "$uuid"; then continue; fi
+    if [ -e "/dev/disk/by-partuuid/$uuid" ]; then continue; fi
+    stale="$stale $id"
+done <<EOF
+$rows
+EOF
+stale=${stale# }
+[ -n "$stale" ] || exit 0
+correct=$(printf '%s\n' "$rows" | awk '$1 == "correct" {print $2}')
+replacement=$(printf '%s\n' "$correct" | sed -n '1p')
+order=$(printf '%s\n' "$listing" | sed -n 's/^BootOrder: //p')
+printf '%s\n' "$order" | grep -Eq '^[[:xdigit:]]{4}(,[[:xdigit:]]{4})*$' || exit 1
+
+if [ "${1:-}" = --dry-run ]; then
+    # stale is space-separated (built by the loop above), so translate
+    # spaces -- not newlines -- to commas for the message.
+    printf 'Would replace stale NCZ-OS entries (%s) on %s; replacement: %s\n' \
+        "$(printf '%s' "$stale" | tr ' ' ',')" "$device" "${replacement:-new}"
+    exit 0
+fi
+
+if [ -z "$replacement" ]; then
+    # --create-only leaves BootOrder intact until the new entry is verified.
+    efibootmgr --create-only -d "/dev/$disk" -p "$part" -L NCZ-OS -l '\EFI\BOOT\BOOTAA64.EFI'
+    listing=$(efibootmgr -v)
+    replacement=$(printf '%s\n' "$listing" | entries | awk '$1 == "correct" { print $2; exit }')
+    [ -n "$replacement" ] || exit 1
+fi
+
+# If the correct entry is already in BootOrder, retain its existing position.
+# Otherwise replace the first stale slot and drop any additional stale slots.
+new_order=$(awk -v order="$order" -v stale="$stale" -v replacement="$replacement" '
+    BEGIN {
+        n = split(order, ids, ",")
+        split(stale, old, /[[:space:]]+/)
+        for (i in old) remove[old[i]] = 1
+        for (i = 1; i <= n; i++)
+            if (toupper(ids[i]) == replacement) placed = 1
+        for (i = 1; i <= n; i++) {
+            id = ids[i]
+            if (toupper(id) in remove) {
+                if (placed) continue
+                id = replacement
+                placed = 1
+            }
+            result = result (result == "" ? "" : ",") id
+        }
+        if (!placed) result = result (result == "" ? "" : ",") replacement
+        print result
+    }')
+[ "$new_order" = "$order" ] || efibootmgr -o "$new_order"
+for id in $stale; do
+    efibootmgr -b "$id" -B
+    removed=$((removed + 1))
+    logger -t ncz-repair-efi-entry "Removed stale NCZ-OS Boot$id" || :
+done

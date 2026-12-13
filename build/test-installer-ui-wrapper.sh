@@ -117,16 +117,17 @@ if mode in ("text_missing_disk", "amd_missing_disk"):
 if mode == "arm_no_hwsummary":
     steps = [st for st in steps if st[0] != "HARDWARE SUMMARY"]
 erase = [
-    ("ERASE /dev/vda and install", "  Target disk:       /dev/vda\n"
+    ("ERASE and install", "  Target disk:       unknown model 32 GB /dev/vda\n"
      "  Root filesystem:   btrfs\n"
      "  Rescue partition:  %s\n"
      "  Components:        %s" % (
          "no" if mode in ("text_lost_rescue", "amd_lost_rescue") else "yes",
          "no optional components" if mode in ("text_swapped_choices", "amd_swapped_choices")
-         else "Full Singularity desktop + management container + rescue partition")),
+         else "Full Singularity desktop + management container + rescue partition")
+     + ("" if mode == "amd_no_disk_label" else "\n  CONTINUING ERASES EVERYTHING ON unknown model 32 GB /dev/vda. This cannot be undone.")),
 ]
 if mode in ("text_swapped_choices", "amd_swapped_choices"):
-    # 2026-10-17 a test machine: Choices/Choices-C swapped -> the chooser answers its own labels and d-i refuses the value
+    # 2026-10-17 a T2 test laptop: Choices/Choices-C swapped -> the chooser answers its own labels and d-i refuses the value
     erase.append(("not in the candidate set", "ncz/components: 'Full Singularity desktop' is not in the candidate set"))
 rows = steps + erase
 if server:
@@ -144,7 +145,8 @@ if server:
         rows.append(("%s - optional components" % short, "[*] Full Singularity desktop"))
     rows += [("%s - Step 5 of 7: Choose the disk to ERASE" % short, ""),
              ("%s - Step 6 of 7: Choose the file system" % short, "")]
-    review = ("  Target disk:       /dev/vda\n  Root filesystem:   btrfs\n  Rescue partition:  yes\n")
+    review = ("  Target disk:       unknown model 32 GB /dev/vda\n  Root filesystem:   btrfs\n  Rescue partition:  yes\n"
+              "  CONTINUING ERASES EVERYTHING ON unknown model 32 GB /dev/vda. This cannot be undone.\n")
     if mode == "srv_desktop_review":
         review += "  Components:        Full Singularity desktop\n"
     if mode != "srv_no_download":
@@ -165,6 +167,9 @@ for i in range(24):
         body = frame("select your REGION", hdr + "\nselect your REGION")
     w(os.path.join(ss, "%04d-%ds.txt" % (i, t)), "# t=%ds\n%s" % (t, body))
 w(os.path.join(ss, "0099-297s.txt"), "# t=297s\ndiagnostics login: root / set by ncz_diag_pw\n")
+if mode in ("text_valid", "amd_serial_fb_static", "srv_valid"):
+    w(os.path.join(ss, "0100-300s.txt"),
+      "# t=300s\n" + frame("Installing the base system", hdr + "\nprogress"))
 # 2026-10-26 arm64: the erase confirmation answered No (Down does not move off the last button), the chooser
 # aborted, and preseed/command_failed crashed cdebconf on a ${...} in partman/early_command.
 if mode == "arm_erase_declined":
@@ -213,6 +218,7 @@ fail=0
 # --- amd64: the UART text channel is now the judge, exactly like arm64 -------------------------
 # valid capture -> full PASS on amd64 (no more PASS-LIMITED)
 run_case amd_valid amd64 text_valid 0 "UI CHECK PASS (amd64)" || fail=1
+run_case amd_truncated amd64 text_truncated 1 "the last captured state 0099-297s.txt does not match" || fail=1
 # the boot copy, flags and rules the wrapper must pass for the channel to exist
 F="$WORK/amd_valid/work/flags-argv.txt"
 grep -qx 'arch=amd64' "$F" 2>/dev/null && grep -qx 'serial-console=1' "$F" 2>/dev/null \
@@ -224,6 +230,7 @@ run_case amd_missing_disk amd64 amd_missing_disk 1 "never matched" || fail=1
 run_case amd_swapped_choices amd64 amd_swapped_choices 1 "Choices/Choices-C swapped" || fail=1
 # the component defaults are lost at the erase review
 run_case amd_lost_rescue amd64 amd_lost_rescue 1 "default rescue partition was lost" || fail=1
+run_case amd_no_disk_label amd64 amd_no_disk_label 1 "does not name the target disk" || fail=1
 # wrong prompt order is caught on amd64 too
 run_case amd_wrong_order amd64 amd_wrong_order 1 "never matched" || fail=1
 # the framebuffer checks still run and still fail a late blank
@@ -265,7 +272,7 @@ fi
 # the erase confirmation must select Yes: Enter alone answers No and the install never reaches the disk.
 # cdebconf's newt boolean is [Go Back] [text] [Yes] [No] with focus on No and newt does not wrap focus, so
 # only Left (or Up) reaches Yes; Down did nothing and answered No (2026-10-26, Preview4 arm64).
-if grep -qxF 'ERASE /dev/vda and install=\x1b[D\r' "$WORK/arm_valid/work/answers-argv.txt" 2>/dev/null; then
+if grep -qxF 'ERASE and install=\x1b[D\r' "$WORK/arm_valid/work/answers-argv.txt" 2>/dev/null; then
     echo "ok arm_erase_answer (Left, Enter)"
 else
     echo "FAIL arm_erase_answer: the erase rule must send Left then Enter (\\x1b[D\\r) to select Yes"

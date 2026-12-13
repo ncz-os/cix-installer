@@ -1,0 +1,9 @@
+{
+  "name": "ncz-claude-code-pin",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned Claude Code CLI release installed by post-install/40-claude-code.sh",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.332"
+  }
+}

@@ -251,7 +251,7 @@ build_image() {   # <out.img> <mode>
 # ---------------------------------------------------------------- the test
 echo "== shipped-artifact credential gate =="
 
-# credential inventory with BOTH the fake secret and a "clean" fake that never ships
+# key-master with BOTH the fake secret and a "clean" fake that never ships
 cat > "$WORK/keymaster.json" <<JSON
 {"secrets": [{"value": "$FAKE", "label": "fixture-fake-credential"}]}
 JSON
@@ -264,7 +264,7 @@ doc = json.load(open(sys.argv[1]))
 plain = sys.argv[2].encode()
 salt = open(sys.argv[3], "rb").read()
 assert "salt" not in doc and "key_id" in doc, "the list must not carry its key"
-# The three raw forms the credential inventory must have produced, at offsets 0..2.
+# The three raw forms the key master must have produced, at offsets 0..2.
 forms = {plain, urllib.parse.quote_plus(plain).encode(),
          base64.b64encode(plain)}
 digests = {h["sha256"] for h in doc["hashes"]}
@@ -998,6 +998,52 @@ out="$($PY "$SCAN" --image "$WORK/server-dleak.img" --hash-file "$WORK/hashes.js
     || fail "server data-partition leak missed (rc=$rc): $out"
 out="$($PY "$SCAN" --payload "$WORK/clean.img" --variant server --hash-file "$WORK/hashes.json" 2>&1)"; rc=$?
 [ "$rc" = 2 ] && pass "--variant server with --payload is a usage error" || fail "--variant server --payload rc=$rc"
+
+# ----------------------------------------------------------- --variant desktop-online
+# An online desktop medium carries no squashfs layer (its root layers ship off the
+# medium and are scanned with --payload). --variant desktop-online accepts that only
+# when the receipt says desktop + desktop_payload=online, the medium has no layer and
+# it carries the fetch manifest. The medium's own files are still scanned.
+online_receipt() { printf '{"variant":"desktop","ncz_payload":{"desktop_payload":"online"}}\n' > "$1.receipt.json"; }
+SERVER=1 build_image "$WORK/donline.img" clean || { echo "fixture: desktop-online image" >&2; exit 1; }
+online_receipt "$WORK/donline.img"
+out="$($PY "$SCAN" --image "$WORK/donline.img" --hash-file "$WORK/hashes.json" --variant desktop-online \
+       --receipt "$WORK/donline.receipt.json" 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && grep -q '"variant": "desktop-online"' "$WORK/donline.receipt.json"; then
+    pass "online desktop medium + online receipt + --variant desktop-online passes (receipt records variant)"
+else fail "clean online desktop medium did not pass (rc=$rc): $out"; fi
+out="$($PY "$SCAN" --image "$WORK/donline.img" --hash-file "$WORK/hashes.json" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'no squashfs layer at all' <<<"$out" \
+    && pass "without --variant a layerless online desktop medium still fails" || fail "layerless medium passed without --variant (rc=$rc)"
+printf '{"variant":"desktop","ncz_payload":{"desktop_payload":"medium"}}\n' > "$WORK/donline.img.receipt.json"
+out="$($PY "$SCAN" --image "$WORK/donline.img" --hash-file "$WORK/hashes.json" --variant desktop-online 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'does not record desktop_payload=online' <<<"$out" \
+    && pass "--variant desktop-online with a non-online desktop receipt fails" || fail "non-online receipt accepted (rc=$rc): $out"
+receipt_for "$WORK/donline.img" server
+out="$($PY "$SCAN" --image "$WORK/donline.img" --hash-file "$WORK/hashes.json" --variant desktop-online 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'records variant=server' <<<"$out" \
+    && pass "--variant desktop-online with a server receipt fails" || fail "server receipt accepted (rc=$rc): $out"
+rm -f "$WORK/donline.img.receipt.json"
+out="$($PY "$SCAN" --image "$WORK/donline.img" --hash-file "$WORK/hashes.json" --variant desktop-online 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'cannot read the image receipt' <<<"$out" \
+    && pass "--variant desktop-online without a receipt fails" || fail "missing receipt accepted (rc=$rc)"
+online_receipt "$WORK/clean.img"
+out="$($PY "$SCAN" --image "$WORK/clean.img" --hash-file "$WORK/hashes.json" --variant desktop-online 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'carries squashfs layer' <<<"$out" \
+    && pass "a medium that carries a layer fails --variant desktop-online" || fail "layer-carrying medium passed as online desktop (rc=$rc): $out"
+rm -f "$WORK/clean.img.receipt.json"
+SERVER=1 SERVER_NO_MANIFEST=1 build_image "$WORK/donline-nomf.img" clean || exit 1
+online_receipt "$WORK/donline-nomf.img"
+out="$($PY "$SCAN" --image "$WORK/donline-nomf.img" --hash-file "$WORK/hashes.json" --variant desktop-online 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'it is not an online desktop medium' <<<"$out" \
+    && pass "a layerless medium without the fetch manifest is not an online desktop medium" || fail "no-manifest medium passed (rc=$rc): $out"
+SERVER=1 ESP_LEAK=1 build_image "$WORK/donline-leak.img" clean || exit 1
+online_receipt "$WORK/donline-leak.img"
+out="$($PY "$SCAN" --image "$WORK/donline-leak.img" --hash-file "$WORK/hashes.json" --variant desktop-online 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'known-secret' <<<"$out" \
+    && pass "a secret on an online desktop medium's ESP is still caught" || fail "online desktop leak missed (rc=$rc): $out"
+out="$($PY "$SCAN" --payload "$WORK/clean.img" --variant desktop-online --hash-file "$WORK/hashes.json" 2>&1)"; rc=$?
+[ "$rc" = 2 ] && pass "--variant desktop-online with --payload is a usage error" || fail "--variant desktop-online --payload rc=$rc"
 
 if [ "$FAILS" -gt 0 ]; then echo "test-shipped-secret-scan: $FAILS finding(s)" >&2; exit 1; fi
 echo "test-shipped-secret-scan: PASS ✅"

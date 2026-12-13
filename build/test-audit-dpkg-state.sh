@@ -97,5 +97,21 @@ rc=0; "$AUDIT" --bogus >/dev/null 2>&1 || rc=$?
 rc=0; "$AUDIT" --snapshot "$T/does-not-exist" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] && ok "missing snapshot exits 2" || bad "missing snapshot rc=$rc, wanted 2"
 
+echo "=== 9. a target-root audit requires both contract kernel lines ==="
+. "$ROOT/build/lib/kernel-lines.sh"
+KS="$(ncz_kl_kver stable amd64)"; KN="$(ncz_kl_kver next amd64)"
+KR="$T/kernel-root"
+mkdir -p "$KR/etc/ncz" "$KR/var/lib/dpkg" "$KR/boot" "$KR/usr/lib/modules/$KS" "$KR/usr/lib/modules/$KN"
+printf 'server\n' > "$KR/etc/ncz/flavour"
+for k in "$KS" "$KN"; do
+    printf 'initrd\n' > "$KR/boot/initrd.img-$k"
+done
+printf 'Package: linux-image-%s\nStatus: install ok installed\n\nPackage: linux-headers-%s\nStatus: install ok installed\n\nPackage: linux-image-%s\nStatus: install ok installed\n\nPackage: linux-headers-%s\nStatus: install ok installed\n' "$KS" "$KS" "$KN" "$KN" > "$KR/var/lib/dpkg/status"
+rc=0; "$AUDIT" --snapshot "$T/clean" --kernel-root "$KR" --arch amd64 > "$T/kernel-audit" 2>&1 || rc=$?
+[ "$rc" = 0 ] && ok "complete two-line root passes" || bad "complete two-line root rc=$rc" "$(cat "$T/kernel-audit")"
+rm "$KR/boot/initrd.img-$KN"
+rc=0; "$AUDIT" --snapshot "$T/clean" --kernel-root "$KR" --arch amd64 > "$T/kernel-audit" 2>&1 || rc=$?
+[ "$rc" = 1 ] && grep -q "initramfs missing for $KN" "$T/kernel-audit" && ok "missing second initramfs fails" || bad "missing second initramfs accepted or unclear" "$(cat "$T/kernel-audit")"
+
 echo "test-audit-dpkg-state: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

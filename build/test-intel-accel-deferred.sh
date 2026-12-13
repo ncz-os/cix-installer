@@ -2,7 +2,7 @@
 # test-intel-accel-deferred.sh -- Intel GPU/NPU userspace: native NCZ/Forky
 # acquisition, apt simulation gate, and the deferred retry when the network
 # is down (r201) / NPU drivers are missing (r202), plus the deferred
-# publication-lag policy (2026-10-17, a test machine: failed:gave-up-after-36).
+# publication-lag policy (2026-10-17, an Intel test host: failed:gave-up-after-36).
 #
 # GU502LV had no OpenVINO / Level Zero userspace: 54-gpu-accel.sh fetched an
 # Intel key URL that answers 403, skipped the stack with no retry, and asked
@@ -476,7 +476,7 @@ grep -q ' install -y.*libopenvino-intel-gpu-plugin' "$LOG" && [ -f "$P" ] \
     || bad "GPU availability or NPU retry was lost" "$(cat "$W/out")"
 
 # =============================================================================
-# Deferred publication-lag policy (2026-10-17, a test machine gave-up defect)
+# Deferred publication-lag policy (2026-10-17, an Intel test host gave-up defect)
 # =============================================================================
 S="$W/r/var/lib/ncz/intel-accel.status"
 PCIR="$W/pcir"
@@ -501,7 +501,7 @@ arm() {   # arm GPU NPU TRIES
 }
 
 echo "=== deferred policy: rc 75 caused ONLY by unpublished native candidates -> defer, never give up ==="
-# a test machine scenario: NPU D set + NPU plugin missing from the NCZ index, but
+# an Intel test host scenario: NPU D set + NPU plugin missing from the NCZ index, but
 # the index itself fetched fine (NET=up, remote source present).
 mkroot
 NCZ_INTEL_MAX_TRIES=2 NET=up NPUPKGS=1 NPUDRIVERS=0 run ncz_intel_accel_install 1 1

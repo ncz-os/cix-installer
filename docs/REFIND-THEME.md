@@ -84,11 +84,10 @@ the configs) ships only what this design needs:
 outside the repository. `branding/cygnus/tools/make-cygnus-art.py refind` now exports only
 1920x1080.
 
-Both `assets/refind/ncz-refind-refresh.sh` (arm64) and
-`assets/refind/ncz-refind-refresh-amd64.sh` copy the theme directory verbatim and
-add `include themes/cygnus/theme.conf` after the generated banner lines, so the
-theme overrides the fallback `banner ncz-banner.png` / `banner_scale noscale`
-pair. Every default/rescue/entry/icon path is unchanged.
+The Preview 4 generators copied the theme directory verbatim and added a
+top-level include. The packaged ESP writer uses a fixed pointer with two
+menu includes. Its configuration is described in the
+[ESP refresh design](ESP-REFRESH.md).
 
 ## The INSTALLER ESP (`build/iso/build-refind-esp.py`)
 

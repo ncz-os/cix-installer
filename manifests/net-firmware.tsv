@@ -56,9 +56,12 @@ MediaTek MT7925 WiFi+Bluetooth	mt7925e+btmtk	firmware-mediatek	mediatek/mt7925/*
 Realtek RTW89 WiFi (8852BE/8852CE, Sky1 M.2)	rtw89	firmware-realtek	rtw89/*	target
 Realtek RTW88 WiFi	rtw88	firmware-realtek	rtw88/*	target
 Realtek Bluetooth (RTW88/RTW89 combo cards)	btusb+btrtl	firmware-realtek	rtl_bt/*	target
-Intel AX2xx/BE2xx WiFi (amd64 laptops)	iwlwifi	firmware-iwlwifi	iwlwifi-*.ucode	target
-Broadcom/AMPAK WiFi (ARM SBC modules)	brcmfmac	firmware-brcm80211	brcm/brcmfmac*	target
+Intel AX2xx/BE2xx WiFi (M.2 / PCIe)	iwlwifi+iwlmvm+iwlmlde	firmware-iwlwifi	iwlwifi-*.ucode	target
+Intel Bluetooth (Intel WiFi/BT combo cards)	btintel	firmware-iwlwifi	intel/ibt-*.sfi intel/ibt-*.ddc	target
+Broadcom/AMPAK WiFi (M.2 / PCIe / USB)	brcmfmac	firmware-brcm80211	brcm/brcmfmac*	target
+Marvell/NXP mwifiex WiFi (8897/8997 PCIe + USB)	mwifiex_pcie	firmware-libertas	mrvl/pcie8897_uapsta.bin mrvl/pcie8997_wlan_v4.bin mrvl/pcieuart8997_combo_v4.bin mrvl/pcieusb8997_combo_v4.bin mrvl/usbusb8997_combo_v4.bin	target
+Marvell Libertas WiFi (legacy SDIO/USB cards)	libertas	firmware-libertas	libertas/* sd8385.bin sd8385_helper.bin sd8686.bin sd8686_helper.bin sd8688.bin sd8688_helper.bin usb8388.bin libertas_cs.fw libertas_cs_helper.fw lbtf_usb.bin	target
 Qualcomm Atheros QCA6174/QCA9377	ath10k	firmware-atheros	ath10k/**/*	target
-Qualcomm WCN6855/QCN9074	ath11k	firmware-atheros	ath11k/**/*	target
-Qualcomm WCN7850	ath12k	firmware-atheros	ath12k/**/*	target
+Qualcomm WCN6855/QCN9074 (M.2 / PCIe)	ath11k_pci	firmware-atheros	ath11k/**/*	target
+Qualcomm WCN7850 (M.2 / PCIe)	ath12k	firmware-atheros	ath12k/**/*	target
 Intel integrated display + GT firmware (Meteor/Arrow Lake etc.; an Arrow Lake desktop's i915 ran the installer with NO i915 firmware: mtl_dmc.bin, mtl_guc_70.bin and mtl_huc_gsc.bin all failed -ENOENT, the GT wedged, and d-i drew on only part of the 4K panel; the installed system, which carries the full set, is correct)	i915	firmware-intel-graphics	i915/*_dmc*.bin i915/mtl_guc_70.bin i915/mtl_huc_gsc.bin i915/mtl_gsc_1.bin	initrd+target

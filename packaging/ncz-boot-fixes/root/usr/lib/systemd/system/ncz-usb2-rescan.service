@@ -1,0 +1,21 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-usb2-rescan
+Description=NCZ: rebind CIX xhci controllers with failed USB2 enumeration (Sky1 7.2 workaround)
+Documentation=https://github.com/Sky1-Linux
+# Late ordering ON PURPOSE — never place USB/ESP-touching guards in
+# sysinit.target (an early-sysinit ESP guard bricked the O6N once).
+After=systemd-udev-settle.service
+DefaultDependencies=yes
+# Limit controller recovery to Sky1 hardware with the platform xHCI node.
+ConditionArchitecture=arm64
+ConditionPathExistsGlob=/sys/bus/platform/drivers/xhci-hcd/xhci-hcd.*.auto
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/ncz/ncz-usb2-rescan
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

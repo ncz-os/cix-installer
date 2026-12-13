@@ -9,10 +9,10 @@ for the arch of the host it runs on.
 
 | cell | host | build | KVM gate |
 |---|---|---|---|
-| desktop/amd64 | a configured amd64 build host | `NCZ_VARIANT=desktop build-image.sh --arch amd64 --full --sources pinned --substrate pinned --no-publish` | full gate + `norescue norescue-mgmt nodesktop minimal stalefs` |
-| server/amd64 | a configured amd64 build host | same, `NCZ_VARIANT=server` | `server server-offline-negative` |
-| desktop/arm64 | a build host | same, `--arch arm64` | as desktop/amd64 |
-| server/arm64 | a build host | same, `NCZ_VARIANT=server --arch arm64` | as server/amd64 |
+| desktop/amd64 | an amd64 build host | `NCZ_VARIANT=desktop build-image.sh --arch amd64 --full --sources pinned --substrate pinned --no-publish` | full gate + `norescue norescue-mgmt nodesktop minimal stalefs` |
+| server/amd64 | an amd64 build host | same, `NCZ_VARIANT=server` | `server server-offline-negative` |
+| desktop/arm64 | an arm64 build host | same, `--arch arm64` | as desktop/amd64 |
+| server/arm64 | an arm64 build host | same, `NCZ_VARIANT=server --arch arm64` | as server/amd64 |
 
 The other gates are build-image.sh's own stages and run for both variants:
 provenance-predict, provenance-inputs, static gates, provenance gate (for server
@@ -61,11 +61,11 @@ stop the other cells, but the run exits 1.
   line is the pid of the process that runs the whole chain, so the worker build
   gate holds the host's workers off between builds too (clone, compare). A live
   marker blocks a second matrix (exit 3). A stale marker is cleared and named.
-- Hosts: `NCZ_IMAGE_CI_HOSTS_AMD64` (default `amd64-builder amd64-builder-2`), `NCZ_IMAGE_CI_HOSTS_ARM64`
-  (default `arm64-builder arm64-builder-2`). A cell refuses to run on any other host, on the wrong
-  arch, or on macOS (a workstation).
-- Host defaults, applied only when unset and the path exists: the primary amd64 builder uses
-  `NCZ_SUDO_PASS_FILE=~/.config/ncz/sudo-pass.json`; the arm64 builders use
+- Hosts: `NCZ_IMAGE_CI_HOSTS_AMD64` (default `hydra typhon`), `NCZ_IMAGE_CI_HOSTS_ARM64`
+  (default `ultra fedora`). A cell refuses to run on any other host, on the wrong
+  arch, or on macOS (STUDIO).
+- Host defaults, applied only when unset and the path exists: an amd64 build host
+  `NCZ_SUDO_PASS_FILE=~/.config/ncz/sudo-pass.json`; an arm64 build host
   `NCZ_BUILD_INPUTS_DIR=~/ncz-assets`, `NCZ_SUBSTRATE_CACHE_DIRS=~/ncz-assets/substrate`.
 
 Cost: a host runs its two cells one after another, desktop A, B, then server
@@ -77,8 +77,8 @@ A, B, so four full builds per arch. `--no-determinism` (or
 ```
 bash build/image-ci-matrix.sh                          # dry run: all four cells
 bash build/image-ci-matrix.sh --json                   # the same plan as JSON
-bash build/image-ci-matrix.sh --arch amd64 --execute   # on a configured amd64 builder
-bash build/image-ci-matrix.sh --arch arm64 --execute   # on a configured arm64 builder
+bash build/image-ci-matrix.sh --arch amd64 --execute   # on an amd64 build host: detached
+bash build/image-ci-matrix.sh --arch arm64 --execute   # on an arm64 build host: detached
 bash build/image-ci-matrix.sh --status --from DIR ...  # the candidate grid
 ```
 
@@ -99,8 +99,8 @@ A candidate (one commit) is complete only when all four cells are at least
 | shipped | deterministic, and the orchestrator's ship step wrote `CELL/shipped` |
 
 `--status` reads every launch dir of the commit under the run root, plus each
-`--from` dir. The amd64 half is built on a configured amd64 build host and the arm64 half on
-a build host, so copy one launch dir back next to the other, or pass both. For each
+`--from` dir. The amd64 half is built on an amd64 build host and the arm64 half on
+an arm64 build host, so copy one launch dir back next to the other, or pass both. For each
 cell it reports the highest state any run reached. Exit 0 means complete.
 
 ```

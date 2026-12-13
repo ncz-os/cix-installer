@@ -8,19 +8,23 @@ MANIFEST="$REPO/sbom/expected-dkms-modules.txt"
 KVER=""
 ROOT="/"
 LIVE_LOAD=0
+ALL_SHIPPING=0
 FAILED=0
+LOG_DIR="${TMPDIR:-$REPO}"
 
 usage() {
     cat >&2 <<'EOF'
 Usage:
   build/verify-dkms-modules.sh [--manifest FILE]
   build/verify-dkms-modules.sh --kver KVER [--root ROOT] [--live-load]
+  build/verify-dkms-modules.sh --all-shipping --root ROOT
 
 Without --kver, performs the static SBOM check wired into preflight.
 With --kver, verifies DKMS status, module presence, vermagic and modprobe dry-run
 for that kernel. --live-load must run on the target kernel and performs real
 modprobe insert/remove attempts, which is the check that catches MODVERSIONS
 symbol-CRC rejects.
+--all-shipping checks the T2 and NVIDIA DKMS modules against both amd64 lines.
 EOF
 }
 
@@ -30,6 +34,7 @@ while [ $# -gt 0 ]; do
         --kver) KVER="${2:-}"; shift 2 ;;
         --root) ROOT="${2:-}"; shift 2 ;;
         --live-load) LIVE_LOAD=1; shift ;;
+        --all-shipping) ALL_SHIPPING=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "verify-dkms-modules: ERROR: unknown argument: $1" >&2; usage; exit 2 ;;
     esac
@@ -246,21 +251,21 @@ runtime_check() {
                     # panthor live-load must fail rather than being masked.
                     for gpu_mod in mali_kbase protected_memory_allocator memory_group_manager; do
                         if is_loaded "$gpu_mod"; then
-                            if modprobe -r "$gpu_mod" >/tmp/verify-dkms-modules.$mod.unload-$gpu_mod.log 2>&1; then
+                            if modprobe -r "$gpu_mod" >"$LOG_DIR/verify-dkms-modules.$mod.unload-$gpu_mod.log" 2>&1; then
                                 temporarily_unloaded="$gpu_mod $temporarily_unloaded"
                             else
-                                fail "LIVE MODPROBE BLOCKED: $mod cannot unload conflicting $gpu_mod (see /tmp/verify-dkms-modules.$mod.unload-$gpu_mod.log)"
+                                fail "LIVE MODPROBE BLOCKED: $mod cannot unload conflicting $gpu_mod (see $LOG_DIR/verify-dkms-modules.$mod.unload-$gpu_mod.log)"
                             fi
                         fi
                     done
                 fi
                 if is_loaded "$mod"; then
                     ok "$mod already loaded"
-                elif modprobe --first-time "$mod" >/tmp/verify-dkms-modules.$mod.log 2>&1; then
+                elif modprobe --first-time "$mod" >"$LOG_DIR/verify-dkms-modules.$mod.log" 2>&1; then
                     ok "$mod live-load succeeded"
                     newly_loaded="$mod $newly_loaded"
                 else
-                    fail "LIVE MODPROBE FAIL: $mod (see /tmp/verify-dkms-modules.$mod.log)"
+                    fail "LIVE MODPROBE FAIL: $mod (see $LOG_DIR/verify-dkms-modules.$mod.log)"
                 fi
                 live_path="$(modinfo -k "$KVER" -n "$mod" 2>/dev/null || true)"
                 if [ -z "$live_path" ]; then
@@ -280,9 +285,55 @@ runtime_check() {
     done
 }
 
+amd64_shipping_check() {
+    local kver mod mods path vm status state_root version
+    local -a kvers=()
+    . "$REPO/build/lib/kernel-lines.sh"
+    mapfile -t kvers < <(ncz_kl_all_kvers amd64)
+    command -v modinfo >/dev/null 2>&1 || die "modinfo binary not found"
+    command -v modprobe >/dev/null 2>&1 || die "modprobe binary not found"
+    if [ "$ROOT" = "/" ]; then command -v dkms >/dev/null 2>&1 || die "dkms binary not found"; fi
+    for kver in "${kvers[@]}"; do
+        KVER="$kver"
+        [ -d "$(strip_root "/lib/modules/$kver")" ] || [ -d "$(strip_root "/usr/lib/modules/$kver")" ] \
+            || { fail "module tree not found for $kver under $ROOT"; continue; }
+        # The NVIDIA driver is installed only for a detected NVIDIA GPU (54-gpu-accel,
+        # deferred ncz-cuda-setup); require its module only once a dkms tree exists.
+        mods="t2smc t2gmux"
+        [ -d "$(strip_root /var/lib/dkms/nvidia)" ] && mods="$mods nvidia"
+        for mod in $mods; do
+            if [ "$ROOT" = "/" ]; then
+                status="$(dkms status 2>/dev/null | grep -E "^${mod}(/|,)" | grep -F "$kver" || true)"
+            else
+                status=""
+                for version in $(find "$(strip_root "/var/lib/dkms/$mod")" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null); do
+                    state_root="$(strip_root "/var/lib/dkms/$mod/$version/$kver")"
+                    [ -d "$state_root" ] && { status="built"; break; }
+                done
+            fi
+            if [ -n "$status" ]; then ok "dkms has $mod for $kver"; else fail "DKMS NOT BUILT FOR $kver: $mod"; fi
+            path="$(module_path "$mod")"
+            if [ -z "$path" ] || [ ! -e "$path" ]; then
+                fail "MODULE NOT FOUND for $kver: $mod"
+                continue
+            fi
+            assert_dkms_module_path "$mod" "$path" "shipping check"
+            vm="$(modinfo -F vermagic "$path" 2>/dev/null | awk '{print $1}')"
+            [ "$vm" = "$kver" ] || fail "VERMAGIC MISMATCH: $mod has '${vm:-<empty>}' expected $kver"
+            modprobe_args=(-S "$kver" -n -v "$mod")
+            [ "$ROOT" = "/" ] || modprobe_args=(-d "$ROOT" "${modprobe_args[@]}")
+            modprobe "${modprobe_args[@]}" >/dev/null 2>&1 || fail "MODPROBE DRY-RUN FAIL: $mod for $kver"
+        done
+    done
+}
+
 static_check
 if [ -n "$KVER" ]; then
     runtime_check
+fi
+if [ "$ALL_SHIPPING" = 1 ]; then
+    [ "$ROOT" = "/" ] || [ -d "$ROOT" ] || die "target root not found: $ROOT"
+    amd64_shipping_check
 fi
 
 if [ "$FAILED" -ne 0 ]; then

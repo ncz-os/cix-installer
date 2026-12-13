@@ -7,11 +7,11 @@ After=network-online.target
 [Container]
 Image=ghcr.io/nvidia/nemoclaw/sandbox-base:latest
 # Pulled on demand by `ncz install nemoclaw` (arm64 manifest verified 2026-07);
-# intentionally not part of nclawzero-load-agent-images.service or ISO OCI
+# intentionally not part of ncz-load-agent-images.service or ISO OCI
 # tarball bundling — the image is large (~2.4 GB), so it is network-pull only.
 ContainerName=nemoclaw
 Pull=never
-EnvironmentFile=/etc/nclawzero/agent-env
+EnvironmentFile=/etc/ncz/agent-env
 Volume=nemoclaw-data:/data:Z
 # HOST networking (NOT PublishPort). The Cix Sky1 kernel has no veth/bridge
 # (CONFIG_VETH off) so any PublishPort= fails on metal with

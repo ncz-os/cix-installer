@@ -12,6 +12,12 @@ set -euo pipefail
 
 echo "[35] openssh-server (no vendor SSH keys)"
 
+_ncz_ssh_choice=on
+if [ -r /etc/ncz/remote-access.conf ]; then
+    _ncz_saved=$(sed -n 's/^[[:space:]]*ssh[[:space:]]*=//p' /etc/ncz/remote-access.conf | tail -1 | tr -d ' \t\r')
+    case "$_ncz_saved" in on|off) _ncz_ssh_choice=$_ncz_saved;; esac
+fi
+
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     openssh-server sudo
 
@@ -124,10 +130,10 @@ systemctl reenable systemd-networkd 2>/dev/null || true
 # Root login and password authentication stay enabled (documented default
 # access model, see docs/REMOTE-ACCESS.md); key login works for any key the
 # owner installs.
-SSHD_DROPIN=/etc/ssh/sshd_config.d/10-nclawzero.conf
+SSHD_DROPIN=/etc/ssh/sshd_config.d/10-ncz.conf
 install -d -m 0755 /etc/ssh/sshd_config.d
 cat > "$SSHD_DROPIN" <<'EOF'
-# nclawzero factory defaults - see /etc/motd for rotation guidance.
+# NCZ factory defaults - see /etc/motd for rotation guidance.
 PermitRootLogin yes
 PasswordAuthentication yes
 KbdInteractiveAuthentication yes
@@ -136,7 +142,17 @@ PubkeyAuthentication yes
 EOF
 chmod 0644 "$SSHD_DROPIN"
 
+# Upgrade hygiene: pre-rename installs wrote 10-nclawzero.conf here.
+# sshd_config.d is first-match-wins and 10-nclawzero.conf sorts lexically
+# BEFORE 10-ncz.conf, so a stale legacy drop-in would silently shadow every
+# future edit to the new one. Remove only the file this hook used to own.
+rm -f /etc/ssh/sshd_config.d/10-nclawzero.conf
+
 echo ""
 echo "ssh service state:"
+if [ "$_ncz_ssh_choice" = off ]; then
+    systemctl disable --now ssh.service ssh.socket || true
+    echo "SSH remains disabled by /etc/ncz/remote-access.conf"
+fi
 systemctl is-enabled ssh 2>&1 || true
 systemctl is-enabled ssh.socket 2>&1 || true

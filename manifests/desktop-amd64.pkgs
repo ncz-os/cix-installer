@@ -211,6 +211,11 @@ fcitx5
 fcitx5-chinese-addons
 fcitx5-config-qt
 im-config
+
+# Qt6 Wayland shell integration (xdg-shell etc.). libqt6waylandclient6 alone is
+# not enough: without qt6-wayland every Qt6 app aborts under Wayland ("No shell
+# integration named xdg-shell found"): shotcut, fcitx5-config-qt, fcitx5-migrator.
+qt6-wayland
 google-chrome-stable
 mpv
 # crash traceability for the desktop session (post-install/20-desktop.sh diagnostics;

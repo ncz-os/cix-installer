@@ -6,5 +6,5 @@
 # snapshot does not authorize the substrate, or if the substrate is
 # older than NCZ_SUBSTRATE_MAX_AGE_DAYS at build time.
 # arch	substrate_sha256	substrate_date	snapshot	coverage_pct	source_url
-amd64	d1eb69349237e6738ea2354cb15314069ae91ed5dffb116e903fd0bc28af26d0	Mon, 09 Nov 2026 02:09:22 UTC	20261109T022520Z	100.0	https://cdimage.debian.org/cdimage/weekly-builds/amd64/iso-cd/debian-testing-amd64-netinst.iso
-arm64	446bdd9c98fabef7ee24c09058637615986784e4ed3b2a8e209f7f7ebff558f0	Mon, 09 Nov 2026 02:09:22 UTC	20261109T022520Z	100.0	https://cdimage.debian.org/cdimage/weekly-builds/arm64/iso-cd/debian-testing-arm64-netinst.iso
+amd64	9ea4e7143c3e175b84bdbe91b90c824b6e0ba535a0a0413b89d428036726ff45	Mon, 07 Dec 2026 02:13:42 UTC	20261207T024029Z	100.0	https://cdimage.debian.org/cdimage/weekly-builds/amd64/iso-cd/debian-testing-amd64-netinst.iso
+arm64	af50d2b87f71bc84a6a78980010ed6219af7f6f40925e148f0e76af63f3ea7a1	Mon, 07 Dec 2026 02:13:42 UTC	20261207T024029Z	100.0	https://cdimage.debian.org/cdimage/weekly-builds/arm64/iso-cd/debian-testing-arm64-netinst.iso

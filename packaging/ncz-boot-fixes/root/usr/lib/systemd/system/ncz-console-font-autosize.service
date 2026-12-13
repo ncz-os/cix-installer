@@ -1,0 +1,24 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-console-font-autosize
+Description=Size the console font to the connected display
+# Early-boot unit: the font can only be changed while tty1 is in text mode.
+# The KMS boot splash (and later greetd's compositor) switch tty1 to graphics
+# mode, so run before them. Runs after vconsole-setup (keymap) and udev
+# coldplug, so the KMS driver has bound and fb0/virtual_size reflects the
+# negotiated mode. VTs opened later (getty on tty2..) start from this font.
+DefaultDependencies=no
+After=systemd-vconsole-setup.service systemd-udev-trigger.service systemd-udev-settle.service local-fs.target
+Before=singularity-boot-splash.service getty@tty1.service greetd.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/ncz/ncz-console-font-autosize
+RemainAfterExit=yes
+# Never hold the splash or greetd for long.
+TimeoutStartSec=10s
+
+[Install]
+WantedBy=sysinit.target

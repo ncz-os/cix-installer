@@ -69,7 +69,7 @@
 #   * Apt index update is fail-closed (ErrorMode-any) yet an offline
 #     install with already-seeded Debian packages still works.
 #
-# Retry policy (mirrors intel-accel.sh 2026-10-17, a test machine defect:
+# Retry policy (mirrors intel-accel.sh 2026-10-17, an Intel test host defect:
 # failed:gave-up-after-36-attempts on a Preview2-era install whose native
 # candidates were simply not yet published -- 10-minute retries are
 # exhausted long before the native packages are published, and the pending
@@ -486,7 +486,7 @@ ncz_amd_setup() {
     # Best-effort refresh; offline already-seeded Debian packages still
     # resolve on the mirror with a stale index. Don't fatal on a
     # network-only failure before the staging/debian path runs. No metadata
-    # date-check override (`Acquire::Check-Date=false`) -- that is an
+    # date-check skip (`Acquire::Check-Date=false`) -- that is an
     # unrelated TUF/Release-date weakness; a cached signed index already
     # on disk is used as-is.
     #
@@ -790,7 +790,7 @@ _ncz_amd_accel_run_locked() {
     # or the update hook refreshes the index, provided the hardware is
     # still there. Run it BEFORE the pending check: the marker is gone on
     # a gave-up system, so without this the unit would stay a no-op forever
-    # (the exact a test machine dead-end this fixes).
+    # (the exact an Intel test host dead-end this fixes).
     ncz_amd_recover
     [ -r "$_pf" ] || { ncz_amd_log "nothing pending"; return 0; }
     # Slow retry while deferred: the 10-min timer keeps firing on the

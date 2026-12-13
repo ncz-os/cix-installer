@@ -314,10 +314,10 @@ for s in $SHELLS; do
     check "[$s] not under 07preseed: runs clean" no_shell_errors "$d"
     d=$(scenario "$s" fallbacktitle 1 DEBCONF_OK=1 REJECT=finish-install/progress/title)
     check "[$s] finish-install title refused: falls back to the NCZ title and still drives the bar" \
-        sh -c 'grep -q "^MODE rescale" "$1" && grep -q "^PROGRESS START 0 920 nclawzero/install-progress" "$1"' _ "$d/rec"
+        sh -c 'grep -q "^MODE rescale" "$1" && grep -q "^PROGRESS START 0 920 ncz/install-progress" "$1"' _ "$d/rec"
     check "[$s] finish-install title refused: model clean, ends at 100%" \
         sh -c '! grep -q "^ERR" "$1" && [ "$(awk "/^V /{v=\$3} END{print v}" "$1")" = 100000 ]' _ "$d/model"
-    d=$(scenario "$s" norestart 1 DEBCONF_OK=1 "REJECT=finish-install/progress/title nclawzero/install-progress")
+    d=$(scenario "$s" norestart 1 DEBCONF_OK=1 "REJECT=finish-install/progress/title ncz/install-progress")
     check "[$s] every START refused: text-only, no SET/STEP from late.sh" \
         sh -c 'grep -q "^MODE text" "$1" && ! sed -n "/^MODE/,/^LATE-END/p" "$1" | grep >/dev/null "^PROGRESS \(SET\|STEP\)"' _ "$d/rec"
 done

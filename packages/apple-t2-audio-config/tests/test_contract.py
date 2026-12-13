@@ -684,7 +684,7 @@ class RefusalTests(GeneratorTestCase):
     def test_relative_output_path_is_refused(self):
         self.assert_refused("relative/staging", "absolute")
 
-    def test_parent_path_is_refused(self):
+    def test_parent_traversal_is_refused(self):
         self.assert_refused(self._tmp + "/../staging", "'..'")
 
     def test_root_and_system_paths_are_refused(self):

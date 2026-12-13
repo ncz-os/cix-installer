@@ -89,7 +89,7 @@ policy_marker() { env -i "$FEED_BIN" --print-policy 2>/dev/null | head -1; }
 # that advertises LFS_FLAG_PAUSE in its HELLO, reads NCZ_SAVER_AUTO_FPS and runs
 # the 30 fps / full-resolution policy. A staged 0.8.15 feed cannot drive the
 # T6b/T15/T19/T20 cases; when it is what is installed those cases record XSKIP
-# ("pending ncz-screensavers 0.8.16") instead of a FAIL, so a pre-rebuild a workstation
+# ("pending ncz-screensavers 0.8.16") instead of a FAIL, so a pre-rebuild studio
 # does not report a regression that the saver source has not shipped yet.
 saver_pause_capable() {
     local m; m="$(policy_marker)"

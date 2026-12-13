@@ -45,6 +45,19 @@
 # NCZ_NET_SETTLE, NCZ_NET_CARRIER_SETTLE, NCZ_NET_NOIF_WAIT, NCZ_NET_TTY, NCZ_IP, NCZ_IS_MAC.
 . "${NCZ_CONFMODULE:-/usr/share/debconf/confmodule}" 2>/dev/null || . /usr/lib/cdebconf/confmodule 2>/dev/null || true
 
+# Shared wired-network wording: boot-progress.sh is the single source (NCZ_NET_NEED_1/2, ncz_net_notice). Found at
+# $NCZ_BOOT_PROGRESS (test seam), /ncz (baked), or next to this script; inline fallback keeps the helper working alone.
+for _bp in "${NCZ_BOOT_PROGRESS:-}" /ncz/boot-progress.sh "$(dirname "$0")/boot-progress.sh" ; do
+    [ -n "$_bp" ] && [ -f "$_bp" ] && { . "$_bp" ; break ; }
+done
+NCZ_NET_NEED_1="${NCZ_NET_NEED_1:-This installer requires a plugged-in wired Ethernet connection.}"
+NCZ_NET_NEED_2="${NCZ_NET_NEED_2:-Wi-Fi is not supported in the installer. USB Ethernet adapters work. Connect a cable now.}"
+type ncz_net_notice >/dev/null 2>&1 || ncz_net_notice() {
+    for _V in /dev/tty1 /dev/tty3 /dev/console ; do
+        printf '[NCZ] %s\n[NCZ] %s\n' "$NCZ_NET_NEED_1" "$NCZ_NET_NEED_2" >> "$_V" 2>/dev/null || true
+    done
+}
+
 SYSNET="${NCZ_SYS_NET:-/sys/class/net}"
 SYSPCI="${NCZ_SYS_PCI:-/sys/bus/pci/devices}"
 STATE="${NCZ_NET_STATE:-/tmp/.ncz-picked-if}"
@@ -53,6 +66,7 @@ MAXWAIT="${NCZ_NET_MAXWAIT:-20}"
 CARRIER_SETTLE="${NCZ_NET_CARRIER_SETTLE:-5}"
 NOIF_WAIT="${NCZ_NET_NOIF_WAIT:-10}"
 TTY="${NCZ_NET_TTY:-/dev/tty3}"
+TTY1="${NCZ_NET_TTY1:-/dev/tty1}"
 IP="${NCZ_IP:-ip}"
 FAST_WAIT=10
 
@@ -64,6 +78,17 @@ _rank() {
     case "$_kd" in *"/usb"*) echo 2 ; return ;; esac
     case "$_kd" in /sys/devices/pci*|*/pci[0-9]*:*) echo 1 ; return ;; esac
     echo 3
+}
+
+# Per-adapter link status on the main screen (tty1) and the diag VT: the operator must see WHY the installer waits.
+_status_block() {
+    for _if in "$SYSNET"/* ; do
+        _ifn=${_if##*/} ; [ "$_ifn" = lo ] && continue ; [ -e "$_if" ] || continue
+        [ "$(_rank "$_ifn")" -lt 9 ] || continue
+        if [ "$(cat "$_if/carrier" 2>/dev/null)" = 1 ] ; then _m="link up"
+        else _m="NO CABLE DETECTED - plug in an Ethernet cable" ; fi
+        for V in "$TTY1" "$TTY" ; do echo "[NCZ] $_ifn: $_m" >> "$V" 2>/dev/null || true ; done
+    done
 }
 
 if [ "${1:-}" = scan ] ; then
@@ -97,24 +122,27 @@ if [ "${1:-}" = scan ] ; then
         [ "$PICKED_RANK" -le 1 ] && break
         [ "$PICKED_RANK" -le 2 ] && [ "$_i" -ge "$CARRIER_SETTLE" ] && break
         [ -n "$PICKED_IF" ] && [ "$_i" -ge "$SETTLE" ] && break
+        [ "$_i" = 1 ] && echo "[NCZ] Waiting up to ${MAXWAIT}s for a wired network link..." >> "$TTY1" 2>/dev/null
         echo "[ncz] Waiting for a wired network link... (${_i}s of at most ${MAXWAIT}s)" > "$TTY" 2>/dev/null || true
         sleep "$TICK"
     done
     if [ -n "$PICKED_IF" ] ; then
         echo "early_command: selected $PICKED_IF (rank $PICKED_RANK) after ${_i}s"
         printf '%s\n' "$PICKED_IF" > "$STATE"
+        _status_block
     elif [ "$NOIF" = 1 ] ; then
         echo "early_command: no wired network adapter after ${_i}s (only lo/wireless in $SYSNET), leaving netcfg/choose_interface=auto"
         : > "$STATE"
-        for V in /dev/tty1 "$TTY" ; do
-            echo "[ncz] No wired network adapter was detected (${_i}s). The installer downloads its components over a wired link: connect a supported Ethernet adapter and reboot. Diagnostics: Alt+F2 opens a shell, Alt+F4 shows the log; on Sky1 boards the serial console (ttyAMA0, 115200) has a root shell." > "$V" 2>/dev/null || true
+        for V in "$TTY1" "$TTY" ; do
+            echo "[ncz] No wired network adapter was detected (${_i}s). The installer downloads its components over a wired link: connect a supported Ethernet adapter and reboot. Diagnostics: Alt+F2 opens a shell, Alt+F4 shows the log; on Sky1 boards the serial console (ttyAMA0, 115200) has a root shell." >> "$V" 2>/dev/null || true
         done
+        ncz_net_notice
     else
         echo "early_command: no wired carrier after ${_i}s, leaving netcfg/choose_interface=auto"
         : > "$STATE"
-        if [ "${NCZ_IS_MAC:-0}" = 1 ] ; then
-            for V in /dev/tty1 "$TTY" ; do echo "[ncz] No wired link found. On Apple hardware this installer requires a wired adapter." > "$V" 2>/dev/null || true ; done
-        fi
+        for V in "$TTY1" "$TTY" ; do echo "[NCZ] No wired network link was found (${_i}s). The installer keeps waiting for a cable." >> "$V" 2>/dev/null || true ; done
+        _status_block
+        ncz_net_notice
     fi
 fi
 

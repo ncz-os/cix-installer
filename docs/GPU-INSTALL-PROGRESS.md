@@ -144,7 +144,7 @@ post-install, and finish-install's last scripts take it to 100%.
 | each run-all step | moves through the step's weighted share | `Installing NCZ-OS: <step> (i/total, Ns) - ...` |
 | apt inside a step | in-step package percent | `... packages 37%: <package>` |
 | GPU step (weight 12) | module compile count, plus creep in flat stretches | `[m:ss *...] GPU drivers ...` |
-| run-all done | E (end of the late.sh range) | `nclawzero post-install complete - finalizing...` |
+| run-all done | E (end of the late.sh range) | `NCZ post-install complete - finalizing...` |
 | finish-install entries after 07preseed | E to 100% | finish-install's own |
 
 **Flat stretches.** One large file compiling, modpost, an initramfs
@@ -257,9 +257,9 @@ unconfigured:
 
 ### End of the install
 
-`preseed/late.sh` shows the `nclawzero/remove-media-gpu` variant of the last
+`preseed/late.sh` shows the `ncz/remove-media-gpu` variant of the last
 dialog (the remove-the-USB note) when there is a notice. Otherwise it shows
-the unchanged `nclawzero/remove-media`. The same text goes to the tty banner
+the unchanged `ncz/remove-media`. The same text goes to the tty banner
 and the install log. Possible paragraphs:
 
 - needed: `First boot will finish setting up your GPU drivers (a DKMS build

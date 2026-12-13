@@ -70,6 +70,11 @@ ncz_ui_brand() {
     echo "$_ncz_lbl"
 }
 
+# ncz_ui_unified_brand -- on-screen identity for the converged profile chooser.
+ncz_ui_unified_brand() {
+    ncz_ui_brand
+}
+
 # _ncz_ui_brand_lib -- source the medium's post-install/lib/ncz-brand.sh, the one
 # place that names the server edition. NCZ_BRAND_SH overrides (tests). Returns 1
 # when it cannot be found.
@@ -101,12 +106,14 @@ ncz_ui_variant() {
     # medium (no manifest) identifies itself with MEDIUM_VARIANT=server.
     for _ncz_vd in "${NCZ_MEDIA_DIR:-}" "$_ncz_vdir"; do
         [ -n "$_ncz_vd" ] || continue
-        [ -f "$_ncz_vd/ncz-fetch-payload.manifest" ] && { echo server; return 0; }
+        # The marker wins (an online DESKTOP medium also carries the manifest).
         if [ -r "$_ncz_vd/MEDIUM_VARIANT" ]; then
             case "$(tr -d ' \t\r\n' < "$_ncz_vd/MEDIUM_VARIANT" 2>/dev/null)" in
                 server) echo server; return 0 ;;
+                desktop) echo desktop; return 0 ;;
             esac
         fi
+        [ -f "$_ncz_vd/ncz-fetch-payload.manifest" ] && { echo server; return 0; }
     done
     echo desktop
 }
@@ -139,8 +146,122 @@ ncz_ui_diag_login() {
 # locale-keyboard-chooser.sh is not invoked by early_command) so they are not
 # numbered and do not count toward TOTAL.
 NCZ_UI_TOTAL_STEPS=8
+ncz_ui_converged() {
+    _ncz_vdir=${NCZ_MEDIA_DIR:-$(_ncz_ui_dir)}
+    [ -r "$_ncz_vdir/MEDIUM_VARIANT" ] && [ "$(tr -d ' \t\r\n' < "$_ncz_vdir/MEDIUM_VARIANT")" = converged ]
+}
+ncz_ui_step_total() {
+    if ncz_ui_converged; then
+        case "${NCZ_UI_DISK_COUNT:-1}" in *[!0-9]*|'') echo 8 ;; 1) echo 8 ;; *) echo 9 ;; esac
+    else echo "$NCZ_UI_TOTAL_STEPS"; fi
+}
 ncz_ui_step() {
-    echo "[${1}/${NCZ_UI_TOTAL_STEPS}] "
+    _ncz_step=$1
+    if ncz_ui_converged; then
+        case "$_ncz_step" in 1|2|3|4|5|6|7|8) _ncz_step=$((_ncz_step + 1)) ;; esac
+        # The converged profile chooser is step 1; disk selection is optional.
+        [ "$_ncz_step" -eq 9 ] && [ "$(ncz_ui_step_total)" = 8 ] && _ncz_step=8
+    fi
+    echo "[${_ncz_step}/$(ncz_ui_step_total)] "
+}
+
+# ncz_disk_label <dev> -- one consistent disk identity used on EVERY installer
+# page that names a disk (the hardware summary, the target-disk selector, the
+# erase confirmation, the progress bar).
+#
+# The bare device path is NOT a safe identity: Linux nvme numbering can swap
+# between boots (nvme0n1 / nvme1n1), so the operator is shown model, size,
+# device and the last six characters of the serial.
+#
+#   <model> <size>GB  <dev>  serial <last-6 chars>
+#
+#   model:  /sys/block/<d>/device/model, cleaned (commas become spaces, spaces
+#           collapsed, no tabs/newlines). "unknown model" when absent. Truncated
+#           (never the device path or the serial tail) so the whole text stays
+#           under 70 columns.
+#   size:   /sys/block/<d>/size in 512-byte sectors -> integer GB. "?" when absent.
+#   dev:    the path as given, unchanged.
+#   serial: /sys/block/<d>/device/serial when present (NVMe has it; SATA disks
+#           usually do not). The tail is the last 6 characters. The "serial ..."
+#           part is OMITTED CLEANLY when there is no serial -- never printed empty.
+#
+# NCZ_SYSFS_ROOT overrides /sys for tests (it is used only here).
+NCZ_SYSFS_ROOT="${NCZ_SYSFS_ROOT:-/sys}"
+# The live value always wins: a caller that exports NCZ_SYSFS_ROOT (tests, or a
+# later . ncz-ui.sh) must not be overridden by the value baked in at source time.
+_ncz_sysfs_live="${NCZ_SYSFS_ROOT:-}"
+ncz_disk_label() {
+    # Re-read the live root on every call so an environment change made after
+    # sourcing is honoured (the tests set NCZ_SYSFS_ROOT per fixture).
+    NCZ_SYSFS_ROOT="${NCZ_SYSFS_ROOT:-$_ncz_sysfs_live}"
+    _dl_dev="$1"
+    _dl_base="${_dl_dev##*/}"
+    # _dl_root is a PRIVATE copy: it is never named SYS, so it cannot be shadowed
+    # by hw-summary.sh's global SYS="${NCZ_HW_SYS:-/sys}" assignment or by any
+    # future `local SYS` inside the probe functions (dash/bash local is dynamic).
+    _dl_root="${NCZ_SYSFS_ROOT:-/sys}"
+    _dl_sys="$_dl_root/block/$_dl_base"
+    # -- model (cleaned, truncated) --
+    _dl_m=""
+    if [ -r "$_dl_sys/device/model" ]; then
+        _dl_m=$(tr -d '\t\r\n' < "$_dl_sys/device/model" 2>/dev/null)
+        _dl_m=$(printf '%s' "$_dl_m" | sed 's/  */ /g; s/^ //; s/ $//; s/,/ /g')
+    fi
+    [ -n "$_dl_m" ] || _dl_m="unknown model"
+    # -- size --
+    _dl_s=""
+    if [ -r "$_dl_sys/size" ]; then
+        _dl_sz=$(cat "$_dl_sys/size" 2>/dev/null)
+        case "$_dl_sz" in
+            ''|*[!0-9]*) _dl_s="?" ;;
+            *) _dl_s=$(awk -v s="$_dl_sz" 'BEGIN{printf "%.0f", s*512/1e9}') ;;
+        esac
+    else
+        _dl_s="?"
+    fi
+    # -- serial (tail only; omit the part when absent) --
+    # The tail is taken with cut, not ${var##*?????}: busybox ash does not
+    # support '?' in shell pattern strips and treats them as literal '?'.
+    _dl_ser=""
+    if [ -r "$_dl_sys/device/serial" ]; then
+        _dl_se=$(tr -d '\t\r\n' < "$_dl_sys/device/serial" 2>/dev/null)
+        if [ -n "$_dl_se" ]; then
+            # Last 6 characters: start at length-5 (or 1 for shorter serials).
+            _dl_ln=$(printf '%s' "$_dl_se" | wc -c | tr -d ' ')
+            _dl_st=$(($_dl_ln - 5))
+            [ "$_dl_st" -lt 1 ] && _dl_st=1
+            _dl_se=$(printf '%s' "$_dl_se" | cut -c"$_dl_st-")
+            _dl_ser="serial $_dl_se"
+        fi
+    fi
+    # -- assemble "<model> <size>GB <dev>" --
+    _dl_core="$_dl_m $_dl_s GB $_dl_dev"
+    # Truncate the MODEL (never the device path or the serial tail) so that
+    # "core + optional '  serial tail'" stays under 70 columns:
+    #   with serial:  len(core) + 2 + len(_dl_ser) <= 70
+    #   without:      len(core) <= 70
+    if [ -n "$_dl_ser" ]; then _dl_limit=$((70 - ${#_dl_ser} - 2)); else _dl_limit=70; fi
+    if [ ${#_dl_core} -gt "$_dl_limit" ]; then
+        # core is "<model> <size>GB <dev>". Shorten the model; keep the rest intact.
+        # 4 = "  GB " separator + at least one model character.
+        _dl_cut=$((${#_dl_core} - ${#_dl_s} - 4 - ${#_dl_dev} + 1))
+        [ "$_dl_cut" -lt 1 ] && _dl_cut=1
+        _dl_m=$(printf '%s' "$_dl_m" | cut -c1-"$_dl_cut")
+        _dl_core="$_dl_m $_dl_s GB $_dl_dev"
+        # If the size grew unexpectedly, trim the model again (still never the dev).
+        _dl_left=$(($_dl_limit - ${#_dl_core}))
+        if [ "$_dl_left" -lt 0 ]; then
+            _dl_cut=$(( ${#_dl_m} + _dl_left - 1 ))
+            [ "$_dl_cut" -lt 1 ] && _dl_cut=1
+            _dl_m=$(printf '%s' "$_dl_m" | cut -c1-"$_dl_cut")
+            _dl_core="$_dl_m $_dl_s GB $_dl_dev"
+        fi
+    fi
+    if [ -n "$_dl_ser" ]; then
+        printf '%s  %s\n' "$_dl_core" "$_dl_ser"
+    else
+        printf '%s\n' "$_dl_core"
+    fi
 }
 
 # ncz_ui_title N DESKTOP_TEXT SERVER_ACTION -- one dialog title (debconf Description).
@@ -152,6 +273,10 @@ ncz_ui_step() {
 #                   component dialog (step 5): disk / root fs / erase confirm are
 #                   steps 5, 6 and 7 of 7. N empty: "Magnetar Server - SERVER_ACTION".
 ncz_ui_title() {
+    if ncz_ui_converged; then
+        [ -n "$1" ] && echo "$(ncz_ui_step "$1")$(ncz_ui_unified_brand) - $2" || echo "$(ncz_ui_unified_brand) - $2"
+        return 0
+    fi
     if [ "$(ncz_ui_variant)" = server ] && _ncz_ui_brand_lib; then
         if [ -n "$1" ]; then
             _ncz_sn=$1

@@ -16,6 +16,10 @@
 #     wget applet answers, else a loud failure before any fetch (2026-10-26:
 #     d-i's busybox has no wget applet and every attempt failed rc=127).
 #
+#   * the converged profile path survives a slow or unreliable link (section 9:
+#     resets, a stall, a damaged range, Range ignored, HTTP 429) with wget, and
+#     with the pinned static aria2c when it runs on this host.
+#
 # Skips (exit 77) when python3 or a downloader (GNU wget or busybox wget) is
 # unavailable.
 set -u
@@ -23,12 +27,13 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/../../.." && pwd)
 FETCH="$REPO/preseed/ncz-fetch-payload.sh"
-WORK=${NCZ_TEST_DIR:-$(mktemp -d "${TMPDIR:-$PWD}/ncz-fetch-test.XXXXXX")}
+WORK=${NCZ_TEST_DIR:-$(mktemp -d "${TMPDIR:-$HOME/Projects}/ncz-fetch-test.XXXXXX")}
 PORT=${NCZ_TEST_PORT:-8931}
 FAILS=0
 
 cleanup() {
     [ -n "${SRV_PID:-}" ] && kill "$SRV_PID" 2>/dev/null
+    [ -n "${PX_PID:-}" ] && kill "$PX_PID" 2>/dev/null
     rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
@@ -274,6 +279,236 @@ if [ "$_rc" != 0 ] && grep -qE '\[FETCH\] (HARD FAIL|FATAL)' "$WORK/con-fail/ser
     ok "a terminal fetch failure is loud on the operator console (the headless-box contract)"
 else
     fail "run8e: terminal failure not loud on the console (rc=$_rc)"; sed -n '1,10p' "$WORK/con-fail/serial.log"
+fi
+
+# --- 9. converged profile pins on a slow or unreliable link ---------------
+# The converged path (fetch_converged_pins) downloads 0.6-2.1 GB layers. One
+# reset or stall used to end the install (single attempt, no resume). These
+# cases put the real script behind tools/slowproxy.py, which serves a local
+# file and injects the fault, and require a verified file at the end:
+#   * wget: a mid-file reset is resumed, not restarted; a stall longer than
+#     the read limit is cut and resumed; a damaged resumed range and a server
+#     that ignores Range both end in a discarded partial and a clean file;
+#     HTTP 429 is waited out with a [FETCH] BACKOFF line and its error body
+#     is never kept; a spent retry budget fails loudly and leaves nothing;
+#   * aria2c (the pinned static binary, when it runs on this host): fetches
+#     through resets with several connections, leaves no control file, falls
+#     back to wget on HTTP 429, and a result with the wrong sha256 is refused.
+PROXY="$REPO/tools/slowproxy.py"
+MIB=1048576
+mkdir -p "$WORK/pin"
+python3 -I -c '
+import hashlib, sys
+out = open(sys.argv[1], "wb"); block = b""
+for i in range(6 * 16):
+    block = hashlib.sha256(block + bytes([i])).digest()
+    out.write(block * 2048)        # 64 KiB per round, 6 MiB total
+' "$WORK/pin/base.squashfs"
+printf 'server assets\n' > "$WORK/pin/ncz-assets-amd64.tar.gz"
+printf 'server pool\n'   > "$WORK/pin/ncz-pool-amd64.tar.gz"
+PIN_SHA=$(sha256sum "$WORK/pin/base.squashfs" | cut -d' ' -f1)
+PIN_SIZE=$(wc -c < "$WORK/pin/base.squashfs" | tr -d ' ')
+PX_PID=""; PX_PORT=""
+px_start() {   # <proxy args...>: serve the 6 MiB layer with the given faults
+    : > "$WORK/px.log"   # emptied here, not by the child: the port below must be the new one
+    python3 -I "$PROXY" --file "$WORK/pin/base.squashfs" --port 0 "$@" >> "$WORK/px.log" 2>&1 &
+    PX_PID=$!
+    PX_PORT=""
+    i=0; while [ $i -lt 50 ] && [ -z "$PX_PORT" ]; do
+        PX_PORT=$(sed -n '1s/.*"listening": \([0-9][0-9]*\).*/\1/p' "$WORK/px.log" 2>/dev/null)
+        [ -n "$PX_PORT" ] || sleep 0.1
+        i=$((i + 1))
+    done
+    [ -n "$PX_PORT" ]
+}
+px_stop() { [ -z "$PX_PID" ] || { kill "$PX_PID" 2>/dev/null; wait "$PX_PID" 2>/dev/null; PX_PID=""; }; }
+# pin_run <name> <sha256> <env assignments...>: run the converged server
+# profile with base.squashfs pinned to the proxy URL; the two small server
+# archives are pinned as already-present files.
+pin_run() {
+    _n=$1; _s=$2; shift 2
+    rm -rf "$WORK/$_n"; mkdir -p "$WORK/$_n/root"
+    cp "$WORK/pin/ncz-assets-amd64.tar.gz" "$WORK/pin/ncz-pool-amd64.tar.gz" "$WORK/$_n/root/"
+    {
+        printf 'base.squashfs\t%s\t%s\thttp://127.0.0.1:%s/base.squashfs\n' "$_s" "$PIN_SIZE" "$PX_PORT"
+        for _f in ncz-assets-amd64.tar.gz ncz-pool-amd64.tar.gz; do
+            printf '%s\t%s\t%s\n' "$_f" "$(sha256sum "$WORK/pin/$_f" | cut -d' ' -f1)" \
+                "$(wc -c < "$WORK/pin/$_f" | tr -d ' ')"
+        done
+    } > "$WORK/$_n/profile-server.tsv"
+    env NCZ_MEDIUM_VARIANT=converged NCZ_PROFILE=server NCZ_PROFILE_MANIFEST="$WORK/$_n/profile-server.tsv" \
+        NCZ_PAYLOAD_DIR="$WORK/$_n/root" NCZ_FETCH_CONSOLES=/dev/null NCZ_FETCH_TMPDIR="$WORK/$_n/tmp" \
+        NCZ_FETCH_RETRY_WAIT=0 NCZ_FETCH_THROTTLE_WAIT=1 NCZ_FETCH_PROGRESS_INTERVAL=1 "$@" \
+        sh "$FETCH" > "$WORK/$_n.log" 2>&1
+}
+pin_good() {   # <name>: the delivered layer is the pinned bytes and nothing else is left behind
+    [ "$(sha256sum "$WORK/$1/root/base.squashfs" 2>/dev/null | cut -d' ' -f1)" = "$PIN_SHA" ] || return 1
+    [ -z "$(ls -A "$WORK/$1/root" | grep -v -x -e base.squashfs -e ncz-assets-amd64.tar.gz \
+              -e ncz-pool-amd64.tar.gz -e .ncz-fetch-transcript.log)" ]
+}
+pin_show() { sed -n '1,25p' "$WORK/$1.log"; sed -n '1,12p' "$WORK/px.log"; }
+
+if [ "$HAVE_GNU" = 1 ]; then
+    # 9a. one reset after 3 MiB: the retry resumes the partial file with a
+    #     Range request from a non-zero offset (a reset discards what the
+    #     client had not read yet, so the exact offset varies)
+    px_start --resets 1 --reset-after $((3 * MIB))
+    if pin_run pin-reset "$PIN_SHA" NCZ_FETCH_DOWNLOADER=wget && pin_good pin-reset \
+       && grep -qE "retry 2/6: resumed at [0-9] MB of 6 MB" "$WORK/pin-reset.log" \
+       && grep -qE "\"req\": \[[1-9][0-9]*, $((PIN_SIZE - 1)), true\]" "$WORK/px.log"; then
+        ok "wget: a mid-file reset is retried and resumed where it stopped"
+    else
+        fail "run9a: a mid-file reset was not survived by resume"; pin_show pin-reset
+    fi
+    px_stop
+
+    # 9b. a 14 s stall after 1 MiB with a 2 s read limit: cut, then resumed
+    px_start --stall-after "$MIB" --stall-s 14
+    START=$(date +%s)
+    if pin_run pin-stall "$PIN_SHA" NCZ_FETCH_DOWNLOADER=wget NCZ_FETCH_READ_TIMEOUT=2 && pin_good pin-stall \
+       && grep -qE "retry 2/6: resumed at [0-9]+ MB of 6 MB" "$WORK/pin-stall.log"; then
+        ELAPSED=$(( $(date +%s) - START ))
+        [ "$ELAPSED" -lt 12 ] && ok "wget: a stalled transfer is cut at the read limit and resumed (${ELAPSED}s)" \
+            || fail "run9b: took ${ELAPSED}s -- the stall was waited out, not cut at the read limit"
+    else
+        fail "run9b: a stalled transfer was not survived"; pin_show pin-stall
+    fi
+    px_stop
+
+    # 9c. the resumed range arrives damaged: sha256 fails, the file is
+    #     discarded and fetched again from zero
+    px_start --resets 1 --reset-after $((2 * MIB)) --corrupt-ranges 1
+    if pin_run pin-corrupt "$PIN_SHA" NCZ_FETCH_DOWNLOADER=wget && pin_good pin-corrupt \
+       && grep -qF "sha256 mismatch for base.squashfs" "$WORK/pin-corrupt.log" \
+       && grep -qF "the complete file failed its sha256 check; discarded, starting again" "$WORK/pin-corrupt.log" \
+       && grep -qF "retry 3/6: starting again from 0 MB" "$WORK/pin-corrupt.log"; then
+        ok "wget: a damaged resumed range is caught by sha256, discarded and fetched again"
+    else
+        fail "run9c: a damaged range was not recovered"; pin_show pin-corrupt
+    fi
+    px_stop
+
+    # 9d. the server ignores Range: the retry gets the whole file again (a
+    #     200), and what is delivered is the pinned file, not partial + whole
+    px_start --resets 1 --reset-after $((2 * MIB)) --no-range
+    if pin_run pin-norange "$PIN_SHA" NCZ_FETCH_DOWNLOADER=wget && pin_good pin-norange \
+       && grep -qE "retry 2/6: resumed at [0-9] MB of 6 MB" "$WORK/pin-norange.log" \
+       && grep -qF "\"req\": [0, $((PIN_SIZE - 1)), false], \"wrote\": $PIN_SIZE" "$WORK/px.log"; then
+        ok "wget: a server that ignores Range ends in a whole, verified file"
+    else
+        fail "run9d: Range ignored was not recovered"; pin_show pin-norange
+    fi
+    px_stop
+
+    # 9e. HTTP 429 twice: waited out, said so, the error body never kept
+    px_start --status 429 --status-first 2
+    if pin_run pin-429 "$PIN_SHA" NCZ_FETCH_DOWNLOADER=wget && pin_good pin-429 \
+       && [ "$(grep -cF "[FETCH] BACKOFF base.squashfs: the server answered HTTP 429/503" "$WORK/pin-429.log")" = 2 ]; then
+        ok "wget: HTTP 429 is waited out with a BACKOFF line and no error page is kept"
+    else
+        fail "run9e: HTTP 429 was not backed off"; pin_show pin-429
+    fi
+    px_stop
+
+    # 9f. every response drops before it writes a byte (nothing to resume) and
+    #     the budget is 3: loud failure, nothing left. reset-after 0 keeps the
+    #     fault non-progressing, so the retry budget is genuinely spent rather
+    #     than relying on how a client's -O/-c writes fragment a partial file.
+    px_start --resets 99 --reset-after 0
+    if pin_run pin-budget "$PIN_SHA" NCZ_FETCH_DOWNLOADER=wget NCZ_FETCH_PIN_TRIES=3; then
+        fail "run9f: a file that never completed was reported as fetched"
+    elif grep -qE "retry 3/3: (resumed at|starting again from) [0-9] MB of 6 MB" "$WORK/pin-budget.log" \
+         && grep -qF "not fetched after 3 attempt(s) of 3" "$WORK/pin-budget.log" \
+         && grep -qF "[FETCH] FATAL: profile payload fetch failed" "$WORK/pin-budget.log" \
+         && [ -z "$(ls -A "$WORK/pin-budget/root" | grep base.squashfs)" ]; then
+        ok "wget: a spent retry budget fails loudly and leaves no partial file"
+    else
+        fail "run9f: the spent budget was not reported or a partial file was left"; pin_show pin-budget
+    fi
+    px_stop
+else
+    echo "skip - converged slow-link wget cases (no GNU wget on this host)"
+fi
+
+if [ "$HAVE_BB" = 1 ]; then
+    # 9g. the busybox-wget fallback resumes too
+    mkpath "$WORK/p-bb9" 0 1
+    for t in env python3 stat ls uname kill cp chmod; do
+        p=$(command -v "$t" 2>/dev/null) && [ -x "$p" ] && ln -sf "$p" "$WORK/p-bb9/$t"
+    done
+    px_start --resets 1 --reset-after $((3 * MIB))
+    if pin_run pin-bb "$PIN_SHA" PATH="$WORK/p-bb9" NCZ_FETCH_DOWNLOADER=wget && pin_good pin-bb \
+       && grep -qF "downloader: busybox wget" "$WORK/pin-bb.log" \
+       && grep -qE "retry 2/6: resumed at [0-9] MB of 6 MB" "$WORK/pin-bb.log"; then
+        ok "busybox wget: a mid-file reset is retried and resumed"
+    else
+        fail "run9g: busybox wget did not survive a reset"; pin_show pin-bb
+    fi
+    px_stop
+else
+    echo "skip - converged slow-link busybox case (this host's busybox has no wget applet)"
+fi
+
+case "$(uname -m)" in x86_64) A2=$REPO/assets/fetch/aria2c-amd64 ;; aarch64) A2=$REPO/assets/fetch/aria2c-arm64 ;; *) A2="" ;; esac
+if [ -n "$A2" ] && [ -x "$A2" ] && "$A2" --version 2>/dev/null | grep >/dev/null "^aria2 version" && [ "$HAVE_GNU" = 1 ]; then
+    # 9h. the pinned static aria2c through two resets on a 4 Mbit/s-per-connection link
+    px_start --resets 2 --reset-after "$MIB" --conn-rate 16
+    if pin_run pin-aria "$PIN_SHA" NCZ_FETCH_ARIA2C="$A2" && pin_good pin-aria \
+       && grep -qF "downloader: aria2c (4 connections), fallback GNU wget" "$WORK/pin-aria.log" \
+       && grep -qF "base.squashfs aria2c run 1/2: 4 connection(s)" "$WORK/pin-aria.log" \
+       && ! grep -qF "falling back to wget" "$WORK/pin-aria.log" \
+       && [ "$(grep -c '"req": \[[0-9]*, [0-9]*, true\]' "$WORK/px.log")" -ge 4 ]; then
+        ok "aria2c (pinned static binary): fetches through resets on several connections, no leftovers"
+    else
+        fail "run9h: the pinned aria2c did not fetch through resets"; pin_show pin-aria
+    fi
+    px_stop
+
+    # 9i. HTTP 429 to every aria2c request: back off, fewer connections, then wget finishes
+    px_start --status 429 --status-first 3
+    if pin_run pin-aria-429 "$PIN_SHA" NCZ_FETCH_ARIA2C="$A2" && pin_good pin-aria-429 \
+       && grep -qF "[FETCH] BACKOFF base.squashfs: the server answered HTTP 429/503" "$WORK/pin-aria-429.log" \
+       && grep -qF "[FETCH] BACKOFF base.squashfs: reducing aria2c from 4 connections to 1" "$WORK/pin-aria-429.log" \
+       && grep -qF "base.squashfs: falling back to wget" "$WORK/pin-aria-429.log"; then
+        ok "aria2c: HTTP 429 is backed off, connections are reduced and wget finishes the file"
+    else
+        fail "run9i: aria2c did not back off and fall back on HTTP 429"; pin_show pin-aria-429
+    fi
+    px_stop
+
+    # 9j. a wrong pin: the aria2c result is refused, wget is tried, nothing is installed
+    px_start
+    if pin_run pin-aria-bad "2222222222222222222222222222222222222222222222222222222222222222" NCZ_FETCH_ARIA2C="$A2"; then
+        fail "run9j: a wrong sha256 was accepted from aria2c"
+    elif grep -qF "the aria2c result failed its size or sha256 check; discarding it" "$WORK/pin-aria-bad.log" \
+         && grep -qF "base.squashfs: falling back to wget" "$WORK/pin-aria-bad.log" \
+         && grep -qF "[FETCH] FATAL: profile payload fetch failed" "$WORK/pin-aria-bad.log" \
+         && [ -z "$(ls -A "$WORK/pin-aria-bad/root" | grep base.squashfs)" ]; then
+        ok "aria2c: a result with the wrong sha256 is refused, retried by wget and never installed"
+    else
+        fail "run9j: wrong sha256 from aria2c not handled"; pin_show pin-aria-bad
+    fi
+    px_stop
+else
+    echo "skip - pinned static aria2c cases (assets/fetch/aria2c for this host arch does not run here, or no GNU wget)"
+fi
+px_stop
+
+# 9k. a pin URL that starts with '-' is refused before any client sees it: it
+#     would otherwise be parsed as an option, not a URL. Needs no proxy.
+mkdir -p "$WORK/pin-dash/root"
+{
+    printf 'base.squashfs\t%s\t%s\t--post-file=/etc/shadow\n' "$PIN_SHA" "$PIN_SIZE"
+} > "$WORK/pin-dash/profile-server.tsv"
+if env NCZ_MEDIUM_VARIANT=converged NCZ_PROFILE=server NCZ_PROFILE_MANIFEST="$WORK/pin-dash/profile-server.tsv" \
+       NCZ_PAYLOAD_DIR="$WORK/pin-dash/root" NCZ_FETCH_CONSOLES=/dev/null NCZ_FETCH_TMPDIR="$WORK/pin-dash/tmp" \
+       sh "$FETCH" >"$WORK/pin-dash.log" 2>&1; then
+    fail "run9k: a leading-dash pin URL was accepted"
+elif grep -qF "[FETCH] FATAL: invalid pin URL" "$WORK/pin-dash.log" \
+     && [ -z "$(ls -A "$WORK/pin-dash/root" | grep base.squashfs)" ]; then
+    ok "a pin URL that begins with '-' is refused and nothing is fetched"
+else
+    fail "run9k: the leading-dash URL guard did not fire"; sed -n '1,15p' "$WORK/pin-dash.log"
 fi
 
 echo

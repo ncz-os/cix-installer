@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+root=${DPKG_ROOT:-}
+root=${root%/}
+table=$1
+note=$2
+[ -f "$root/etc/ncz/enable-fixes" ] && [ ! -e "$root/etc/ncz/no-auto-fixes" ] || exit 0
+
+record_drift() {
+    note_file="$root/var/lib/ncz/$note"
+    mkdir -p "${note_file%/*}"
+    if ! grep -Fxq -- "$1" "$note_file" 2>/dev/null; then
+        printf '%s\n' "$1" >> "$note_file"
+    fi
+}
+
+awk '!/^#/ && NF {print $2}' "$table" | sort -u | while IFS= read -r path; do
+    old="$root$path"
+    if [ -L "$old" ]; then
+        target=$(readlink -- "$old")
+        [ "$target" != "/usr/share/ncz-boot-fixes/defaults/${path#/etc/}" ] || continue
+        digest=$(readlink -n -- "$old" | sha256sum)
+        kind=link
+    elif [ -f "$old" ]; then
+        digest=$(sha256sum -- "$old") || { record_drift "$path"; continue; }
+        kind=file
+    elif [ -e "$old" ]; then
+        record_drift "$path"
+        continue
+    else
+        continue
+    fi
+    if awk -v sum="${digest%% *}" -v path="$path" -v kind="$kind" '
+        $1 == sum && $2 == path && (($3 == "link") == (kind == "link")) { found=1 }
+        END { exit !found }' "$table"; then
+        rm -f -- "$old"
+    else
+        record_drift "$path"
+    fi
+done

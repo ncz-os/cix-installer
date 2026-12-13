@@ -56,7 +56,7 @@ Nothing in the image names a driver point release or a CUDA minor version.
   and installed module for any installed kernel is never removed. A version
   already known not to build for a kernel, its config and the local patches is
   never offered as a downgrade target for that kernel. Before 2026-11-16 a new
-  kernel whose build failed (a test machine, ASUS RTX 2060) walked the ladder down to
+  kernel whose build failed (the ASUS test laptop, ASUS RTX 2060) walked the ladder down to
   `610.57.04` and removed `nvidia-kernel-open-dkms`, deleting the working
   modules of the running 7.3.4 kernel.
 - **Build records.** Each failed version is remembered with the kernel, its

@@ -77,9 +77,14 @@ grep -q '^Wants=.*systemd-modules-load\.service' "$W/ordering.conf" \
 grep -qx '\[Service\]' "$W/ordering.conf" \
     && ok "drop-in has [Service]" \
     || bad "drop-in missing [Service]"
-grep -q '^ExecStartPre=.*udevadm settle.*--type=net' "$W/ordering.conf" \
-    && ok "ExecStartPre runs 'udevadm settle ... --type=net' (net-only settle)" \
-    || bad "ExecStartPre does not run a net-limited udevadm settle"
+grep -q '^ExecStartPre=.*udevadm settle --timeout=' "$W/ordering.conf" \
+    && ok "ExecStartPre runs a bounded 'udevadm settle'" \
+    || bad "ExecStartPre does not run a bounded udevadm settle"
+# udevadm settle has no --type option (that belongs to trigger): it errors out at once, so the settle never ran
+# (a T2 test laptop 2026-11-29: "udevadm: unrecognized option '--type'" on every boot).
+grep -q 'udevadm settle[^|]*--type' "$W/ordering.conf" \
+    && bad "settle is passed --type, which udevadm settle rejects" \
+    || ok "settle is not passed the unsupported --type option"
 t=$(sed -n 's/.*--timeout=\([0-9][0-9]*\).*/\1/p' "$W/ordering.conf" | head -1)
 [ -n "$t" ] && [ "$t" -le 30 ] \
     && ok "udevadm settle is bounded (--timeout=$t s, <=30; not an open-ended boot stall)" \

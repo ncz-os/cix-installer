@@ -156,7 +156,7 @@ echo "$out" | grep -q "fixture.gguf" \
     && ok "unknown-name error lists the catalog" \
     || bad "unknown-name error did not list the catalog: $out"
 
-# --- catalog path, URL and checksum checks ---------
+# --- catalog rows are untrusted data: traversal/URL/pin rejected ---------
 DOT=$(printf '\x2e')
 DD="$DOT$DOT"
 printf '%s\n' "${DD}/evil.gguf"$'\t'"file:///etc/passwd"$'\t'"3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7"$'\t'"1"$'\t'"MIT" >> "$T/catalog.tsv"
@@ -164,14 +164,14 @@ printf '%s\n' "badurl.gguf"$'\t'"ftp://example.com/x"$'\t'"3e24342164b3d94991ba9
 printf '%s\n' "badsha.gguf"$'\t'"file://$T/fixture.gguf"$'\t'"ZZZ"$'\t'"1"$'\t'"MIT" >> "$T/catalog.tsv"
 out=$("$T/ncz" models pull "${DD}/evil.gguf" 2>&1); rc=$?
 [ "$rc" != "0" ] \
-    && ok "path outside the models directory is refused (rc=$rc)" \
-    || bad "path outside the models directory exit=$rc (expected non-zero)"
+    && ok "catalog traversal name exits non-zero (rc=$rc)" \
+    || bad "catalog traversal name exit=$rc (expected non-zero)"
 echo "$out" | grep -qi "unsafe filename" \
-    && ok "diagnostic identifies the filename" \
-    || bad "missing filename diagnostic: $out"
+    && ok "traversal refusal names the unsafe filename" \
+    || bad "traversal refusal gave no unsafe-filename diagnostic: $out"
 [ ! -e "$T/evil.gguf" ] \
-    && ok "no file was written outside the models directory" \
-    || bad "a file was written outside the models directory"
+    && ok "traversal write stayed inside the models dir" \
+    || bad "traversal wrote outside the models dir"
 out=$("$T/ncz" models pull badurl.gguf 2>&1); rc=$?
 [ "$rc" != "0" ] \
     && ok "non-http(s)/file catalog URL exits non-zero (rc=$rc)" \
@@ -204,8 +204,8 @@ grep -q 'this system is offline' "$HOOK" \
 #
 # `ncz models pull <name>` (NG-NC-30) can only reach rows in the
 # shipped catalog.tsv. A user with their own artifact had no supported
-# path. Manually copying the file into the models directory leaves it
-# unchecked. The catalog is maintained by the project.
+# path: hand-copying the file into the models dir skips the hash
+# check entirely, and hand-editing the catalog is not a user workflow.
 #
 # The supported path pins the SAME verification the catalog pull does:
 #   - `add` REQUIRES --sha256; without it, nothing is installed
@@ -312,8 +312,8 @@ out=$("$T/ncz" models add "file://$T/other.gguf" --sha256 "not-a-hash" 2>&1); rc
     || bad "models add with a malformed pin exit=$rc (expected non-zero)"
 
 # --- an unsafe destination filename is refused ---------------------------
-# The install name comes from the URL basename. Refuse paths outside
-# the models directory.
+# The install name comes from the URL basename; a traversal name must not
+# escape the models directory.
 DOT=$(printf '\x2e')
 DD="$DOT$DOT"
 out=$("$T/ncz" models add "file://$T/$DD/evil.gguf" --sha256 "$user_sha" 2>&1); rc=$?

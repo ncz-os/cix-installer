@@ -15,9 +15,10 @@ assets/gpu/*.tar.gz
 assets/gpu/*.tar.zst
 assets/kernel/*.bin
 assets/kernel/mainline/
-# the build-local link (build/link-kernel-mainline.sh); the release is in
-# assets/kernel/mainline.release
+# the build-local links (build/link-kernel-mainline.sh); the releases are in
+# assets/kernel/mainline.release and assets/kernel/stable.release
 /assets/kernel/mainline
+/assets/kernel/stable
 assets/kernel/edge/
 assets/kernel/legacy/
 assets/kernel/retired-*/
@@ -61,6 +62,8 @@ assets/rootfs/
 assets/singularity-boot-splash/singularity-boot-splash
 assets/singularity/*.tgz
 assets/sinty-nm/sinty-nmd
+# sinty-schedd daemon -- build-time blob (packaging/ncz-sinty-scheduler/build.sh; pinned per arch in manifests/build-inputs.tsv)
+assets/sinty-scheduler/sinty-schedd
 assets/sky1-firmware/
 assets/sky1-firmware.tar.zst
 assets/cix-debs.tar.zst
@@ -182,6 +185,7 @@ assets/kernel/*/headers-dir/
 # convention as assets/cix-debs/*.deb and assets/wallpaper-debs/*.deb.
 # KVER sidecars stay tracked; the .debs themselves do not.
 assets/kernel/amd64-stable/*.deb
+assets/kernel/amd64-next/*.deb
 assets/kernel/amd64-edge/*.deb
 build/.sqfs-work/
 build/.ncz-tmp/
@@ -211,6 +215,7 @@ build/iso-cache/v1/*/
 # Bare mirrors of the pinned Singularity upstream repos (build/singularity-pins.sh fetch-cache)
 build/.singularity-pin-cache/
 build/ncz-apt-policy-deb/
+build/ncz-fixes-deb/
 
 # Build mirrors rotated aside by make when stale (Makefile mv desktop-mirror ->
 # desktop-mirror.stale-<ts>, kernel-debs -> kernel-debs.stale-<ts>, kept for inspection).
@@ -228,3 +233,29 @@ build/.debootstrap-cache/
 # evidence lives in the run logs; never committed). Same LINT-COVER rule as
 # build/chrome-deb-cache/: lint-platform enumerates untracked, non-ignored files.
 build/dkms-debs-pre-rev5/
+# singularity carry rebuild scratch (build/singularity-carry.sh)
+.singularity-carry-scratch.*
+
+build/ncz-boot-refresh-debs/
+
+# INT-GLUE local orchestration + img/r3 baseline evidence (agent-local working
+# files; the committed deliverables are the build/test scripts themselves).
+.glue-run/
+.img-r3-baseline/
+.scratch-run/
+# Runtime test scratch (created under the repo by the kernel tests, cleaned on
+# exit; ignored so an interrupted run never pollutes the branch). Same convention
+# as .singularity-carry-scratch.* above.
+.kernel-line-switch-test.*/
+.stage-amd64-kernel-test.*/
+.amd64-manifest-check-test.*/
+build/.amd64-manifest-check-test.*/
+# Runtime artifacts that an interrupted gate/test run leaves behind:
+# build/kvm-kernel-gate.sh writes a mktemp kvm-kernel-gate.XXXXXX log in the repo
+# root, and build/test-default-kernel-gate.sh builds its fixture tree under
+# $TMPDIR (default $ROOT/.scratch). build/static-gates.sh and
+# build/refresh-ncz-ledger.sh (and their test suites) also anchor per-process
+# scratch under $ROOT/.scratch and build/.scratch. All are never part of the
+# tree; the pattern matches at any depth, so it covers both locations.
+kvm-kernel-gate.*
+.scratch/

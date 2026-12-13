@@ -77,8 +77,9 @@ package pool on the install media is used only during installation.
 New installs get the pin from `post-install/24-apt-sources.sh` before any NCZ
 source is enabled. Installed systems get it from the `ncz-apt-policy` package
 (`build/build-ncz-apt-policy-deb.sh`), which rewrites the pin in its postinst
-and migrates a configuration that had both NCZ-OS repositories enabled. The
-update manager installs `ncz-apt-policy` after every index refresh, before an
+and migrates a configuration that had both NCZ-OS repositories enabled. It
+owns `/usr/sbin/ncz-apt-source` and its policy library, and upgrades
+independently of the fix package. The update manager installs `ncz-apt-policy` after every index refresh, before an
 upgrade is planned.
 
 ## Labelled updates

@@ -1,0 +1,153 @@
+{
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "creationInfo": {
+  "created": "2026-11-28T00:00:00Z",
+  "creators": [
+   "Organization: NCZ-OS",
+   "Tool: fixture"
+  ]
+ },
+ "dataLicense": "CC0-1.0",
+ "documentNamespace": "https://ncz-os.invalid/spdx/ncz-os-desktop-layers-amd64",
+ "name": "ncz-os-desktop-layers-amd64",
+ "packages": [
+  {
+   "SPDXID": "SPDXRef-Package-deb-ncz-singularity-desktop-0000",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/ncz-singularity-desktop@1.2-3?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "ncz-singularity-desktop",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000000"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "1.2-3"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-greetd-0001",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/greetd@1.4-2?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "greetd",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000001"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "1.4-2"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-libgtk-4-1-0002",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/libgtk-4-1@4.20-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "libgtk-4-1",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000002"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "4.20-1"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-layer-only-package-0003",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/layer-only-package@0.1-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "layer-only-package",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000003"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "0.1-1"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-shared-pkg-0004",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/shared-pkg@2.0-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "shared-pkg",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000004"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "2.0-1"
+  }
+ ],
+ "relationships": [
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-ncz-singularity-desktop-0000",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-greetd-0001",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-libgtk-4-1-0002",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-layer-only-package-0003",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-shared-pkg-0004",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  }
+ ],
+ "spdxVersion": "SPDX-2.3"
+}

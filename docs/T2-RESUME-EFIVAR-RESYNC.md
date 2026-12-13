@@ -1,8 +1,8 @@
-# T2 (a test machine, MacBookPro16,1) — `efivarfs: removing variable …` flood after S3 resume
+# T2 (a T2 test laptop, MacBookPro16,1) — `efivarfs: removing variable …` flood after S3 resume
 
 Date: 2026-10-17. Task: T2-RESUME-2 (code-level investigation; no test-host changes).
 
-Symptom (a test machine, kernel `7.3.0-rc7-t2-ncz`): right after S3 resume the kernel logs
+Symptom (a T2 test laptop, kernel `7.3.0-rc7-t2-ncz`): right after S3 resume the kernel logs
 `efivarfs: resyncing variable state`, then ~60 lines of
 `efivarfs: removing variable <name>-<guid>` — including `PK`, `KEK`, `db`, `dbx`,
 `AppleSecureBoot*`, `BridgeOS*`, `MLB`, `ROM`, `SrNm` — then one or more
@@ -391,7 +391,7 @@ cgit; each id resolves in `24a19b953e2a`):
 
 Two consequences:
 
-- The *pre-6.16* code is not what a test machine ran. Before `support freeze/thaw`
+- The *pre-6.16* code is not what a T2 test laptop ran. Before `support freeze/thaw`
   there was no `->unfreeze_fs`; the resync was a `pm_notifier` on
   `PM_POST_HIBERNATION` and pointed `efivar_entry_size()`'s error at
   `size = 0` already, but it **did not run on S3** — it ran from
@@ -436,7 +436,7 @@ tool "repair" a boot entry, key enrollment or `gpu-power-prefs` from such a
 read. If a tool must write, reading the variable first without this rule can
 turn a transient view into a real change.
 
-**If the next a test machine session proves it is deterministic** (same list every
+**If the next T2 test laptop session proves it is deterministic** (same list every
 resume, still absent at 30 s): file upstream on **linux-efi** with the kernel
 version and the `journalctl -k` excerpt, and ask for (i) the status code in
 the `removing variable` message and (ii) not deleting on a non-`EFI_NOT_FOUND`
@@ -450,7 +450,7 @@ noise. Do not ship it.
 
 ## Unproven / residual uncertainty
 
-- **Which of the hypothesised firmware behaviours is true on a test machine** —
+- **Which of the hypothesised firmware behaviours is true on a T2 test laptop** —
   transient post-resume `GetVariable()` failure, per-namespace disagreement
   between `GetVariable()` and `GetNextVariable()`, or genuine deletion. The
   kernel discards the evidence (§a.2 items 1 and 3); §(a.5) says how to
@@ -458,7 +458,7 @@ noise. Do not ship it.
 - **No upstream/mailing-list search was possible from this host** (lore 403).
   The absence of a known-report claim in §(d.2) is therefore a statement about
   the code, not about the mailing lists.
-- **No a test machine hardware access:** all timing statements about T2 RT service
+- **No T2 test laptop hardware access:** all timing statements about T2 RT service
   readiness are inference from the log pattern and the shipped T2 patch set
   (§a.6), not measurement.
 - **The `apple-bce`/`t2bce` driver is not in v7.3-rc7's tree** (`drivers/staging/`

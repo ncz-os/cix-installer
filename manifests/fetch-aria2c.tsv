@@ -1,0 +1,15 @@
+# manifests/fetch-aria2c.tsv -- pin of the installer's static aria2c (the first-choice downloader of
+# preseed/ncz-fetch-payload.sh on converged media; wget remains the fallback).
+# assets/fetch/aria2c-<arch> is built from the upstream release tarball in the "source" row by
+# build/build-aria2c-static.sh (Alpine/musl container pinned by digest, exact apk versions, the
+# patches in build/aria2c/, HTTP/HTTPS only, OpenSSL, static, stripped). The build record of each
+# binary is assets/fetch/aria2c-<arch>.buildinfo. build/stage-fetch-aria2c.sh --check verifies the
+# committed binaries offline; --install DIR takes a new build and rewrites the arch rows. The image
+# writer (build/iso/write-usb-image.py stage_fetch_aria2c) refuses a missing or different binary.
+# Nothing downloads aria2c or its source during an image build.
+# Licence: GPL-2.0-or-later with the OpenSSL linking exception; see assets/fetch/licenses/ and
+# docs/SOURCE-RELEASES.md.
+# Rows (TAB): source, version, url, sha256, size   |   <arch>, dest, sha256, size
+source	1.37.0	https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz	60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b	1705256
+amd64	assets/fetch/aria2c-amd64	eec7af77104ac069277dd91c900675cbb66cd351b657e17f0da1bc58d0d70d9b	7515968
+arm64	assets/fetch/aria2c-arm64	7ee5398c965eb9197a1b92f650f351a9b1f38c088a6c0812ce03fb4971f59ed4	7104168

@@ -280,6 +280,7 @@ if [ -f "$CDM_ORIG" ]; then
     mkdir -p /tmp/cdm-patch
     dpkg-deb -R "$CDM_ORIG" /tmp/cdm-patch
     if [ -f /tmp/cdm-patch/DEBIAN/postinst ]; then
+        install -d -m0755 /etc/systemd/user/default.target.wants || exit 1
         # Comment any mv touching /usr/share/initramfs-tools/{init,scripts/...,original/cix_*}
         sed -i -E '\#^[[:space:]]*mv[[:space:]]+/usr/share/initramfs-tools/(init|scripts/init-(top|premount)/(udev|plymouth)|original/cix_(init|udev|plymouth))#s|^|# [25-patched] |' \
             /tmp/cdm-patch/DEBIAN/postinst

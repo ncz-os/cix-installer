@@ -1,0 +1,16 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+Description=Repair stale NCZ-OS EFI boot entries
+ConditionArchitecture=arm64
+ConditionPathExists=/usr/lib/ncz/repair-efi-entry
+ConditionPathIsMountPoint=/sys/firmware/efi/efivars
+RequiresMountsFor=/boot/efi
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/lib/ncz/repair-efi-entry
+TimeoutStartSec=15
+
+[Install]
+WantedBy=multi-user.target

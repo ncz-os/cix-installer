@@ -90,36 +90,16 @@ partition) blacklists all of: `armchina_npu,panthor,mali,bifrost,cix_vpu,linlon_
   removable-media fallback path **`/boot/efi/EFI/BOOT/BOOTAA64.EFI`** (Sky1/MS-R1
   firmware often cannot persist NVRAM EFI vars, so the fallback path is the
   reliable boot route).
-- The menu is defined by **manual `menuentry` blocks** in a single
-  **`/boot/efi/EFI/BOOT/refind.conf`** (`scanfor manual`,
-  `scan_all_linux_kernels false`). Kernels/initrds are staged on the ESP root as
-  `/boot/efi/vmlinuz-*` + `/boot/efi/initrd.img-*`; each `menuentry` references
-  them as `loader /vmlinuz-...` + `initrd /initrd.img-...`.
-- Default via `default_selection "<token>"` (substring of the entry title —
-  `"Mali"` when the primary 7.2 kernel is staged, else `"stable"`). `timeout
-  10`. `resolution max` forces a graphical GOP mode so the NCZ-OS 26.7 banner
-  + icons paint (else rEFInd goes text-only).
-- Entries (when all present; see `assets/refind/ncz-refind-refresh.sh` for
-  the generator, which is the source of truth if this drifts again):
-  - `…· stable` — the 7.0.12 secondary/fallback kernel
-  - `…· 7.2 (Mali) [DEFAULT]` — the primary kernel (CIX `mali_kbase` GPU driver)
-  - `…· rescue` — `rescue.target` on a pinned copy of the "stable" (7.0.12)
-    kernel, NPU/GPU/VPU/KMS blacklisted, **shared** production root
-  - `…· RESCUE PARTITION` — **this** environment: boots with the "stable"
-    (7.0.12) kernel from the main ESP against this partition's own
-    `root=PARTUUID` (the legacy 7.0.12 kernel — there is no separate deep-rescue kernel
-    was built around — see §2 for that distinction)
-- Root is referenced by `root=PARTUUID=...` (not subvol, not /dev path).
-- **WARNING:** the installer's `70-bootloader.sh` **wipes and rewrites**
-  `refind.conf` + the staged ESP `vmlinuz-*` on every install. Hand-edits to
-  `refind.conf` do not survive a reinstall.
+- `ncz-boot-refresh` publishes the installed menu through
+  `/boot/efi/EFI/BOOT/refind.conf`. The pointer includes two generation slots.
+- The menu includes the selected kernel, Previous kernel and Rescue. When a
+  rescue partition is present, its entry uses that partition's PARTUUID.
+- See [ESP refresh](../../docs/ESP-REFRESH.md) for the installed layout.
 
-### Force a known-good default
-```sh
-# from this rescue env, with the main ESP mounted at /mnt/esp:
-sed -i 's/^default_selection .*/default_selection "stable"/' \
-    /mnt/esp/EFI/BOOT/refind.conf
-```
+### Boot a known-good kernel
+
+Select **Previous kernel** from the rEFInd menu. Select **Rescue Partition**
+to return to this environment.
 
 ---
 

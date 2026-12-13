@@ -3,7 +3,7 @@
 Container images bundled into the ISO so `ncz install` works **offline** (no
 registry pull). Each `*.oci.tar` here is copied to the target at install time
 (`/usr/local/lib/cix-installer/assets/agent-images/` via `late.sh`, and to
-`/var/lib/nclawzero/agent-images/` by `30-agents.sh`), and loaded on demand:
+`/var/lib/ncz/agent-images/` by `30-agents.sh`), and loaded on demand:
 
 - `ncz install mnemos` → `podman load` of `mnemos.oci.tar`, then starts the
   `mnemos.container` quadlet (`Pull=never`) on `:5002`.

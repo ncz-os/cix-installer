@@ -9,23 +9,40 @@
 <h1 align="center">NCZ-OS</h1>
 <p align="center"><em>Debian for Arm64 (CIX Sky1) and AMD64 (Intel/AMD PCs and Apple T2 Macs) — with working GPU, VPU and NPU drivers</em></p>
 
-> ### NCZ-OS 26.10 "Cygnus" — Preview 4 (images of 2026-11-19)
+> ### NCZ-OS 26.10 "Cygnus" — Preview 5 (images of 2026-12-12)
 >
-> **Download from [GitHub Releases](https://github.com/ncz-os/cix-installer/releases) or
-> [GitLab Releases](https://gitlab.com/ncz-os/cix-installer/-/releases/permalink/latest).**
-> · [Release notes and checksums](docs/releases/26.10-cygnus-preview4.md)
+> **[Download from the Releases page](https://github.com/ncz-os/cix-installer/releases)** (NCZ-OS 26.10 Cygnus, Preview 5)
+> · [Release notes](docs/releases/26.10-cygnus-preview5.md)
 > · [Hardware tested](#hardware-support--testing-status)
+> · [Documentation index](docs/INDEX.md)
 >
-> Build `2026.11.19-4b51adc1` (`v26.10-preview4`) includes four Debian Testing
-> (Forky) images. Back up your data before installing the release candidate kernel.
->
-> | Architecture | For | Images |
+> | Image | For | Default kernel |
 > |---|---|---|
-> | amd64 | Intel/AMD PCs and Apple T2 Macs | Desktop and Magnetar Server |
-> | arm64 | CIX Sky1 boards | Desktop and Magnetar Server |
+> | `ncz-os-arm64-20261212-5c4b67605-converged.img` | CIX Sky1 boards (Radxa Orion O6N, Minisforum MS-R1) | `7.4.0-rc6-sky1-ncz` (Desktop), `7.3.8-sky1-ncz` (Server) |
+> | `ncz-os-amd64-20261212-f44e5d7d4-converged.img` | Intel/AMD PCs and Apple T2 Macs | `7.4.0-rc6-t2-ncz` (Desktop), `7.3.8-t2-ncz` (Server) |
 >
-> Desktop includes the 2026-11-18 Singularity snapshot with the NCZ-OS patch set.
-> Magnetar Server installs over a wired network. See [Quick start](#quick-start-install-on-hardware).
+> | Image | sha256 of the `.img` |
+> |---|---|
+> | arm64 | `b8fdff572a32428c7f5855269d3c7527695ee625b24ac2ff8f3a8eebc47c6279` |
+> | amd64 | `fb99851ff454f8dc9c67c13c14824fa19a1f26d6684fdf5821ebec1a081e2a46` |
+>
+> One image per architecture installs either the Desktop or the Server
+> profile: you choose in the first installer dialog. **The image is an online
+> installer:** it downloads the system (about 3.4 to 3.7 GB) from the project's
+> public storage while it installs and verifies every file with SHA-256, so
+> connect wired Ethernet before powering on and keep it connected.
+> **There is no in-place upgrade from an earlier preview: install Preview 5 fresh.**
+> Download the one `.img.zst` file for your architecture (links and
+> checksums are in the [Preview 5 release notes](docs/releases/26.10-cygnus-preview5.md#download)),
+> unpack it with `zstd -d`, then write the `.img` to a drive of at least 16 GB (see
+> [Quick start (install on hardware)](#quick-start-install-on-hardware)).
+>
+> Both images carry two kernels (Linux 7.3.8 and a 7.4.0-rc6 release candidate);
+> see the release notes. The amd64 Desktop was installed and reached the
+> desktop on two laptops. The arm64 Desktop was installed on a
+> Radxa Orion O6N and reached the desktop, with video and audio playback working.
+> Other boards and machines have no recorded Preview 5 test here. Back up anything you care
+> about before you install.
 
 ## Why NCZ-OS exists
 
@@ -35,7 +52,7 @@ NCZ-OS brings current Linux drivers and a Debian desktop to CIX Sky1 boards, Int
 
 > **🌐 Language:** English · [简体中文](README.zh-CN.md)
 >
-> **📚 Start here:** [Documentation index](docs/INDEX.md) · [26.10 Preview 4 release notes](docs/releases/26.10-cygnus-preview4.md) · [Design rationale — why it is built this way](docs/DESIGN-RATIONALE.md) · [AI/ML Stack Reference](docs/AI-ML-STACK.md) ([中文](docs/AI-ML-STACK.zh-CN.md)) · [Source releases](docs/SOURCE-RELEASES.md) · [Download the image](https://github.com/ncz-os/cix-installer/releases)
+> **📚 Start here:** [Documentation index](docs/INDEX.md) · [26.10 Preview 5 release notes](docs/releases/26.10-cygnus-preview5.md) · [Design rationale — why it is built this way](docs/DESIGN-RATIONALE.md) · [AI/ML Stack Reference](docs/AI-ML-STACK.md) ([中文](docs/AI-ML-STACK.zh-CN.md)) · [Source releases](docs/SOURCE-RELEASES.md) · [Download the image](https://github.com/ncz-os/cix-installer/releases)
 
 **The installer and image build for the NCZ-OS Linux distribution.**
 
@@ -62,30 +79,29 @@ hand-patching d-i itself. The installer extracts a pre-built **Debian Testing
 userspace, the Singularity desktop and the opt-in NCZ agent stack, and brands
 it as NCZ-OS. See [Architecture](#architecture).
 
-> **Current release: NCZ-OS 26.10 "Cygnus", Preview 4** —
-> Desktop and Magnetar Server editions, one kernel per image, all on
-> the Linux 7.4 kernel line:
+> **Current release: NCZ-OS 26.10 "Cygnus", Preview 5** — the Singularity
+> desktop (labwc/wlroots) in the Cygnus theme, two kernel lines on every image:
 >
 > | | Sky1 (Arm64) | Intel/AMD PCs and T2 Macs (AMD64) |
 > |---|---|---|
-> | **Kernel** | `7.4.0-rc3-sky1-ncz` (+r303) | `7.4.0-rc3-t2-ncz` (package `7.4.0-rc3-4`) |
+> | **Stable kernel** | `7.3.8-sky1-ncz` (+r315) | `7.3.8-t2-ncz` (package `7.3.8-1`) |
+> | **Next kernel (release candidate)** | `7.4.0-rc6-sky1-ncz` (+r316) | `7.4.0-rc6-t2-ncz` (package `7.4.0-rc6-1`) |
 >
-> The default, installer and rescue boot entries all boot that one kernel; the
-> rescue entry blacklists the GPU/accelerator drivers
-> (`assets/kernel/KERNEL-POLICY`). 7.4.0-rc3 is a **release candidate**.
-> **Preview 4 carries the 7.4 kernel only.** NCZ-OS provides both a 7.4 and a
-> 7.3 kernel: 7.4 is the default on the desktop and 7.3 is the default on the
-> server, from the next preview (see the
-> [design rationale, section 8.3](docs/DESIGN-RATIONALE.md#83-why-there-are-two-kernel-lines)). The earlier 7.3 builds
-> (7.3.4 and before, including the old 7.3 T2 kernel), the 7.2 line and the old
-> "edge" update channel stay retired.
+> The Desktop default is the 7.4 release candidate with the 7.3.8 kernel as a
+> "Stable" boot entry; the Server default is 7.3.8 with the 7.4 kernel as an
+> "Edge" boot entry. The installer and the rescue entries use 7.3.8 on every
+> image; the rescue entry blacklists the GPU/accelerator drivers
+> (`assets/kernel/KERNEL-POLICY`, `assets/kernel/KERNEL-LINES`). "Edge" is a boot
+> menu label only, not an apt channel.
 >
-> **Release notes:** [26.10 "Cygnus" Preview 4](docs/releases/26.10-cygnus-preview4.md) ·
+> Preview 5 went through substantial CVE remediation: packages were updated to the latest available versions, using a mix of tooling and SBOM scanning.
+>
+> **Release notes:** [26.10 "Cygnus" Preview 5](docs/releases/26.10-cygnus-preview5.md) ·
 > [Download from the Releases page](https://github.com/ncz-os/cix-installer/releases)
 
 > ### Remote access defaults
 >
-> By default, telnet on port 23, a failsafe root console on port 2323, SSH with password and root login, and the `ncz-recovery` container are enabled. The failsafe console and container use published default passwords. The container has its own LAN address. The recovery option can be deselected during installation. Change the passwords or disable services you do not need before connecting to a shared network. See [Remote access](docs/REMOTE-ACCESS.md).
+> By default, telnet on port 23, a failsafe root console on port 2323, SSH with password and root login, and the `ncz-recovery` container are enabled. Use `sudo ncz-remote-access telnet|ssh|failsafe on|off|status` to manage installed listeners; the installer asks which of SSH, telnet and the failsafe console to enable (all on by default), and unattended installs can pass `ncz_ssh=off`, `ncz_telnet=off` and `ncz_failsafe=off` on the kernel command line. See [Remote access](docs/REMOTE-ACCESS.md).
 
 ## What's in 26.10 "Cygnus"
 
@@ -101,7 +117,7 @@ it as NCZ-OS. See [Architecture](#architecture).
   it again, delete `~/.local/state/ncz/tour-seen` and log in again. The tour
   runs at idle CPU priority with animations off, so it does not heat the
   machine while it is open.
-- **Screensavers:** NCZ Screensavers 0.8.22 (settings plugin 0.3.27) with 74
+- **Screensavers:** NCZ Screensavers 0.8.27 (settings plugin 0.3.30) with 74
   savers, including the Black Hole (the default, in the Cygnus palette),
   Fractasia and Magmasimplex. Choose and preview them in Settings →
   *Screensaver and Lock*. Heavy savers are best on a stronger GPU.
@@ -123,9 +139,10 @@ it as NCZ-OS. See [Architecture](#architecture).
 - **Browsers:** on Sky1, Chromium NCZ Sky1 Edition (default) with hardware
   video decode for H.264, VP9 and AV1, plus Google Chrome and Vivaldi; on
   amd64, Vivaldi (default) and Google Chrome.
-- **Sky1:** Mali GPU driver (Mali only), VPU hardware video decode (verified in earlier releases on the Radxa Orion O6N and MS-R1), the
+- **Sky1:** Mali GPU driver (Mali only), VPU hardware video decode (verified on the Radxa Orion O6N and MS-R1), the
   NPU runtime, and automatic HDMI/DP audio switching.
-- **Apple T2 Macs:** a kernel with Apple T2 support, a CPU package power cap
+- **Apple T2 Macs:** a kernel with Apple T2 support (tested on
+  MacBookPro16,1), a CPU package power cap
   ([docs/T2-POWER-CAP.md](docs/T2-POWER-CAP.md)), the T2 fan/SMC drivers, and Apple Wi-Fi/Bluetooth firmware and
   audio configuration fetched from the t2-ubuntu-repo at first boot.
 - **Updates and recovery:** an NCZ-OS update manager, a rescue boot entry on
@@ -141,15 +158,15 @@ it as NCZ-OS. See [Architecture](#architecture).
   to end ([docs/NCZ-AGENT-STACK.md](docs/NCZ-AGENT-STACK.md)).
 
 - **Singularity desktop snapshot:** upstream Singularity built on
-  2026-11-18 with the NCZ-OS patch set (including login screen,
+  2026-12-01 (GTK4-based; the newer SIT toolkit work is not in Preview 5) with the NCZ-OS patch set (including login screen,
   greeter, boot splash, lock-screen and idle-backlight fixes). Its system core is built for a
   baseline CPU, so it runs on any supported x86-64 or arm64 processor.
 
-What is new in Preview 4 is listed in the
-[Preview 4 release notes](docs/releases/26.10-cygnus-preview4.md). The
+What is new in Preview 5 is listed in the
+[Preview 5 release notes](docs/releases/26.10-cygnus-preview5.md). The
 [2026-10-13 notes](docs/releases/26.10-cygnus-20261013.md) and the
 [Preview 1 notes](docs/releases/26.10-cygnus-preview1.md) are kept as a
-historical record of the earlier 7.3 kernel builds, which stay retired.
+historical record.
 
 ### Artist packs
 
@@ -278,14 +295,9 @@ All screenshots are from NCZ-OS 26.10 images.
 
 ### Why this exists, and why it is built this way
 
-Short version: NCZ-OS aims to be an exemplar of a modern Linux distribution. It
-began on ARM systems whose GPU, VPU and NPU are the point, and it has expanded to
-AMD64 (Intel and AMD PCs, and Apple T2 Macs). It specializes in older systems
-that their maker no longer supports well, such as PCs that ran Windows 10 and T2
-Macs, and it aims to support NVIDIA, AMD and Intel GPUs and NPUs fully (it provides
-NPU support for Intel and AMD, installs ROCm, OpenVINO and CUDA when it detects
-the hardware, and the hardware section below says what is tested). It is not a board-support layer with a
-desktop bolted on, and not a lightweight desktop ported to new silicon.
+Short version: NCZ-OS targets ARM systems whose GPU, VPU and NPU are the point
+— not a board-support layer with a desktop bolted on, and not a lightweight
+desktop ported to new silicon.
 
 Every non-obvious decision here (the GPU stack, the codec path, dropping
 X/XFCE for Singularity, the base distribution, the initramfs, the release
@@ -297,17 +309,6 @@ and their evidence are written up in full:
 Claims there are tagged MEASURED, DECIDED or OPEN, so you can re-litigate them
 on evidence rather than taste.
 
-**Why it is beta, why there are two kernels, and what we threw out.** NCZ-OS
-combines several young projects (Linux 7.4, Debian Forky, the Singularity
-desktop and the device patches), so expect to reinstall between previews.
-NCZ-OS provides both a 7.4 and a 7.3 kernel: 7.4 is the default on the desktop
-and 7.3 is the default on the server. It offers both btrfs (the default) and
-ext4 for the root filesystem. It also drops most of the older Linux stack where
-something newer already does the job. The project aims to have an updateable distribution and a
-long-term-support kernel by January 2027, and a stable Debian base by June 2027. The CIX Sky1 patches are carried by hand
-today, and we expect upstream integration by mid-2027. It makes a best effort to carry the latest Sky1 and T2 patches, forward-ports them as it tests each kernel, and sends the fixes it finds to the kernel projects. All of it is in
-[section 8 of the design rationale](docs/DESIGN-RATIONALE.md#8-beta-two-kernels-two-filesystems-and-the-legacy-we-dropped).
-
 ## Vendor-neutral by design
 
 NCZ is **vendor-neutral by design and intent.** Goal: support every
@@ -318,7 +319,7 @@ x86 platform, when sample hardware is obtainable for validation.
 shared desktop, shared agent stack):**
 
 - **Arm64 — CIX Sky1 / CP8180** — **Radxa Orion O6N** and **Minisforum
-  MS-R1**, both tested on earlier releases. This is where the CIX proprietary
+  MS-R1**, both tested on real hardware. This is where the CIX proprietary
   userspace (`libmali`, NOE, VPU firmware) and the three DKMS accelerator
   modules (`mali_kbase`, `amvx`, `aipu`) are wired in (Mali only). Other Sky1
   boards (Orange Pi 6, the MetaComputing Framework mainboard) are untested.
@@ -326,15 +327,15 @@ shared desktop, shared agent stack):**
   project scope does not.
 - **AMD64 — Apple T2 Mac** — the Intel Macs with the T2 coprocessor
   (MacBookPro 15,x/16,x and MacBookAir 8,x/9,1, 2018–2020, among others);
-  Detection is by PCI `106b:1801` — Apple's own T2 bridge
+  only the MacBookPro16,1 has been tested. Detection is by PCI `106b:1801` — Apple's own T2 bridge
   device ID, the same identifier `t2linux`'s `linux-t2-patches` keys off
   of (verified directly in the
   `9001-ACPI-x86-Apple-T2-systems-need-early-CPU-offlining.patch` source).
   On a T2 Mac, NCZ-OS wires `apple-bce`, `applesmc`, HID and APFS in-tree
-  (our own `7.4.0-rc3-t2-ncz` kernel) and pulls Apple firmware + audio config
+  (our own `t2-ncz` kernels, 7.3.8 and 7.4.0-rc6) and pulls Apple firmware + audio config
   from AdityaGarg8's real, signed `t2-ubuntu-repo` at first boot.
 - **AMD64 — generic x86-64 PC** — same build, same userland, no CIX
-  stack. Preview 4 offers Desktop and Server images. The
+  stack. The same image boots a normal Intel/AMD desktop or server; the
   vendor-specific accelerator repos (NVIDIA CUDA, AMD ROCm, Intel
   OpenVINO) wire automatically based on `lspci -nn` PCI-class detection
   in `post-install/54-gpu-accel.sh`. A machine with no discrete GPU is
@@ -379,17 +380,9 @@ source tree.
 
 ## Hardware support & testing status
 
-> On build `2026.11.19-4b51adc1`, arm64 Server completed installation and
-> first boot on a Radxa Orion O6N. amd64 Server ran on an Apple MacBookPro16,1
-> (T2). amd64 Desktop reached the desktop on an Apple MacBookPro16,1 (T2)
-> and an ASUS ROG Zephyrus M15 GU502LV laptop with an NVIDIA GeForce RTX 2060.
-> These runs had zero failed units.
-> Build `2026.11.19-4b51adc1` passed the automated virtual-machine install and boot check on both architectures: the desktop images with five sets of installer options and the installer screen check, and the server images with the server rescue-partition and offline-negative sets.
-> On an earlier Preview 4 build, arm64 Desktop reached the desktop on a CIX
-> Sky1 board. The tables below record earlier 26.10 results.
+> Preview 5 (amd64 Desktop) was installed on two laptops and reached the desktop. Preview 5 (arm64 Desktop) was installed on a Radxa Orion O6N and reached the desktop, with video and audio playback working. The tables below include earlier releases.
 
-
-### Supported GPUs and earlier 26.10 test results
+### Supported GPUs and tested machines (26.10)
 
 NCZ-OS 26.10 ships drivers for **AMD, NVIDIA and Intel GPUs on amd64**, **Arm Mali on CIX Sky1 (Mali only)**, and the **CIX Sky1 NPU and VPU**. Machines we ran it on:
 
@@ -445,11 +438,8 @@ their own, tighter hardware floors:
 | **NVIDIA** | Proprietary driver and CUDA installed per GPU family at install time ([docs/CUDA-DYNAMIC-INSTALL.md](docs/CUDA-DYNAMIC-INSTALL.md)) | **2012+ / solid 2014+** (Kepler and newer); pre-Kepler falls back to nouveau, no CUDA | The proprietary driver was installed on an ASUS ROG GU502LV (RTX 2060 Mobile) on 26.10; CUDA itself was not tested. |
 | **Intel** | oneAPI / Level-Zero (open `i915` + Mesa) | **~2015+** (Skylake-class iGPU and newer) | |
 
-**NPU support on x86 covers 2023+ silicon**: Intel AI Boost and AMD XDNA (Ryzen AI).
-NCZ-OS installs the Intel NPU driver stack and OpenVINO, or the AMD `amdxdna`
-driver and XRT runtime, when the install hook detects the NPU. We have tested the
-Intel NPU stack on two Intel Core Ultra desktop PCs (an Arrow Lake NPU in each). AMD XDNA
-hardware has not been tested yet, and the hardware is new, so report problems.
+**NPU support on x86 is bleeding-edge only (2023+)** — Intel AI Boost / AMD
+XDNA-class silicon. Treat it as best-effort, not a support commitment.
 
 ### Board-specific parts of the build
 
@@ -464,11 +454,11 @@ way to change a ⏳ to a ✅.**
 
 ### Driver support matrix — Sky1 (ARM64)
 
-> **Which kernel is this table about?** NCZ-OS 26.10 ships **one**
-> Sky1 kernel, `7.4.0-rc3-sky1-ncz` (build r303;
-> the pin is `assets/kernel/sky1-manifest.json`). The default, installer and
-> rescue boot entries all boot it; the 7.2 line and the old "edge" channel are
-> gone. Most rows below were first measured on the 7.2 kernel of 26.7 and
+> **Which kernel is this table about?** NCZ-OS 26.10 Preview 5 ships **two**
+> Sky1 kernels, `7.3.8-sky1-ncz` (r315) and `7.4.0-rc6-sky1-ncz` (r316); the
+> pins are in `assets/kernel/KERNEL-LINES`. The table was last measured on
+> the 7.4.0-rc3 kernel of an earlier preview and has not been re-measured on these two
+> kernels. The 7.2 line and the old "edge" channel are gone. Most rows below were first measured on the 7.2 kernel of 26.7 and
 > re-checked at the system level on 7.3.0-rc7 on the Radxa Orion O6N and MS-R1.
 >
 > **Mali only.**
@@ -520,7 +510,12 @@ re-verified driver-by-driver on every kernel.
 kernel and firmware set serves the MS-R1 and the Radxa Orion O6N alike (and the Radxa Orion O6, confirmed by a community tester). The firmware that
 must be present is `rtl_nic` (RTL8125/8126), `mali_csffw.bin` (Mali-G720), the
 NPU firmware consumed by the `aipu` DKMS module, and the VPU firmware consumed
-by `amvx`. The installer sets the rEFInd kernel command line.
+by `amvx`. The installer writes the ACPI kernel command line into the rEFInd
+entry automatically:
+
+```
+acpi=force efi=noruntime arm-smmu-v3.disable_bypass=0 clk_ignore_unused panic=30
+```
 
 ### GPU drivers and boot options
 
@@ -647,9 +642,9 @@ the gating table, and what still needs hardware confirmation.
 - `ARCH=amd64` routes through the AMD64 package manifests
   (`manifests/installer-base-amd64.pkgs`, `desktop-amd64.pkgs`,
   `rescue-amd64.pkgs`).
-- The kernel is the pinned `linux-image-7.4.0-rc3-t2-ncz` package
-  (`assets/kernel/amd64-stable/KVER`, `PKGVERSION`); it serves T2 Macs and
-  generic PCs alike, and it is also the installer's boot kernel.
+- The kernels are the pinned `linux-image-7.3.8-t2-ncz` and
+  `linux-image-7.4.0-rc6-t2-ncz` packages (`assets/kernel/KERNEL-LINES`); they
+  serve T2 Macs and generic PCs alike. The installer's boot kernel is 7.3.8.
 - The CIX DKMS accelerator hooks (`post-install/80-npu.sh`, `81-vpu.sh`,
   `82-mali-gpu.sh`, `83-panthor-gpu.sh`) are no-ops on AMD64; the hook lists
   `post-install/hooks.list.amd64` and `hooks.list.sky1-arm64` say which hooks
@@ -699,31 +694,40 @@ it — there is no MS-R1 NPU on x86 hardware.
 > autoconfiguration failed" (plug in a cable and Retry) rather than looping
 > silently.
 >
-> Desktop carries the base system on the image. Magnetar Server downloads
-> the system payload during installation and verifies its SHA-256.
+> **Preview 5 images are online installers.** The system files are not on the
+> image: the installer downloads the base system and the files of the profile
+> you choose (about 3.4 to 3.7 GB) from the project's public storage over
+> HTTPS and verifies each one against a SHA-256 hash recorded on the image. Keep
+> the wired connection up for the whole install. There is no
+> network-dependent package resolution for the base system, but a dropped
+> link during the download stops the install (it resumes partial downloads).
+> Some post-install steps use apt, and a few optional components (for example
+> the NVIDIA driver) fetch from the network.
 
-1. **Get the image.** From [GitHub Releases](https://github.com/ncz-os/cix-installer/releases) or
-   [GitLab Releases](https://gitlab.com/ncz-os/cix-installer/-/releases/permalink/latest), download the zstd parts for your
-   architecture and flavour. Each part is under 2 GiB. Put them in one
-   folder with `PARTS-<arch>-<flavor>.sha256`, `SHA256SUMS-<arch>-<flavor>`
-   and `ncz-join-image.sh`. Run the matching command with `zstd` installed.
-
-   ```sh
-   sh ncz-join-image.sh amd64 desktop
-   sh ncz-join-image.sh amd64 server
-   sh ncz-join-image.sh arm64 desktop
-   sh ncz-join-image.sh arm64 server
-   ```
-
-   The script verifies the parts, unpacks them and verifies the raw image.
-
-2. **Write the image to a USB drive of at least 16 GB.** Writing erases the
-   drive. Desktop images unpack to about 7.2 GB (amd64) or 8.7 GB (arm64).
-   Balena Etcher works on any OS. On Linux, substitute your image and whole
-   USB device in the command below after checking the device name.
+1. **Get the image.** Download the single `.img.zst` file for your
+   architecture from the links in the
+   [Preview 5 release notes](docs/releases/26.10-cygnus-preview5.md#download)
+   (the files are stored on the project's public storage, not attached to the
+   release pages, because each is over 2 GiB). Check and unpack it (needs
+   `zstd`):
 
    ```bash
-   sudo dd if=ncz-os-amd64-20261119-4b51adc1-desktop.img of=/dev/sdX \
+   sha256sum ncz-os-<arch>-<date>-<build>-converged.img.zst   # macOS: shasum -a 256
+   zstd -d ncz-os-<arch>-<date>-<build>-converged.img.zst
+   sha256sum ncz-os-<arch>-<date>-<build>-converged.img
+   ```
+
+   Compare the first hash with the download table and the second with the
+   unpacked-image table in the release notes. On Windows install `zstd` first
+   (`winget install --id Meta.Zstandard`). An image you build yourself has a
+   `.sha256` beside it instead.
+
+2. **Write it to a USB drive of at least 16 GB** (the Preview 5 images are
+   about 3.7 GB for amd64 and 4.8 GB for arm64; writing erases the drive). Balena Etcher works on any OS. On Linux, copy the raw GPT
+   image to the **whole device** (`/dev/sdX`), not a partition (`/dev/sdX1`):
+
+   ```bash
+   sudo dd if=ncz-os-<arch>-<date>-<sha>.img of=/dev/sdX \
         bs=4M status=progress oflag=direct conv=fsync
    sync
    ```
@@ -798,34 +802,32 @@ installed system.
 
 ### Boot menu on the installed system
 
-| Entry | arm64 (Sky1) | amd64 |
-|---|---|---|
-| Default | **7.4 Mali (Default)** — desktop on the CIX Mali driver | **7.4 (Default)** |
-| Console | **7.4 Console (All Accelerators, Mali)** — no desktop, all accelerators | **7.4 Console** |
-| Rescue | **7.4 Rescue / No Accelerators (Console)** — same kernel, GPU/VPU/NPU drivers blacklisted | **7.4 Rescue / No Accelerators (Console)** — same kernel, discrete GPU/compute drivers blacklisted (on T2 Macs `amdgpu` is kept, because it drives the panel) |
-| Rescue partition | **7.4 Rescue Partition (Console)** | **Rescue Partition (Console)** |
-
-The refresh scripts use the kernel series in boot menu labels.
-
-Entries are generated by `assets/refind/ncz-refind-refresh.sh` (arm64) and
-`assets/refind/ncz-refind-refresh-amd64.sh` (amd64), and regenerated when the
-kernel is upgraded.
+The `ncz-boot-refresh` package publishes the default kernel, Previous kernel
+and Rescue entries. When a rescue partition is present it also publishes
+Rescue Partition. Console-only installs default to the Console entry.
+Kernel and initramfs packages queue the `ncz-boot-refresh` dpkg trigger.
+See the [ESP refresh design](docs/ESP-REFRESH.md) for recovery and adoption.
 
 ## Architecture
 
-Preview 4 ships **raw GPT disk images** for **amd64** (Intel/AMD PCs and
-Apple T2 Macs) and **arm64** (CIX Sky1 boards). Both architectures have a
-Desktop and a Magnetar Server image. Desktop includes a prebuilt, layered
-squashfs payload. Magnetar Server downloads its system payload during installation.
+NCZ-OS ships as a **raw GPT disk image** (`ncz-os-<arch>-<date>-<sha>.img`),
+one per architecture: **amd64** (Intel/AMD PCs and Apple T2 Macs) and
+**arm64** (CIX Sky1 boards). There is no ISO. The image carries a stock Debian
+Installer plus the pins of a pre-built, layered squashfs payload, so an install
+unpacks a finished system instead of running debootstrap and hundreds of
+package postinst scripts on the device. In Preview 5 the layers are fetched
+from the project's public storage during the install and checked against the
+pinned SHA-256 and size (see [docs/converged-image.md](docs/converged-image.md));
+earlier previews carried the layers on the image.
 
 ![Architecture diagram](docs/architecture.svg)
 
-### What is on the Desktop image
+### What is on the image
 
 | Partition | Contents |
 |---|---|
 | 1 — `NCZESP` (EFI system partition, FAT) | rEFInd with the installer menu (**Install**, **Install (expert)**, **Rescue mode**), the NCZ kernel, and the Debian Installer initrd with the NCZ preseed and dialogs (`build/iso/build-refind-esp.py`, `build/iso/patch-initrd-t2-kernel.py`). |
-| 2 — `NCZDATA` (ext4) | `/ncz-payload/`: the `base`, `desktop` and `desktop-hotfix` squashfs layers with their overlay manifests, a static `unsquashfs`, and the install-time assets (kernel, firmware, packages for the post-install hooks, the rescue and recovery-container root filesystems, the screensaver plugin). `/dists` + `/pool`: the offline apt mirror the install uses. |
+| 2 — `NCZDATA` (ext4) | `/ncz-payload/`: the pins (URL, SHA-256 and size) for the `base`, `desktop` and `desktop-hotfix` squashfs layers and the Server archives, which the installer downloads during the install, plus a static `unsquashfs` and the install-time assets that stay on the image (hooks, shared runtime assets). `/dists` + `/pool`: the offline apt mirror the Desktop install uses. |
 
 The layers stack like an overlay: `base.squashfs` is a Debian Testing
 (`forky`) root filesystem with the NCZ kernel and firmware;
@@ -855,9 +857,9 @@ After the layers are on disk, `post-install/run-all.sh` runs the numbered
 `post-install/*.sh` hooks inside the target chroot, with apt pointed at the
 offline mirror on the image. `post-install/hooks.list.amd64` and
 `post-install/hooks.list.sky1-arm64` list which hooks run on which
-architecture. A few optional components (for example the NVIDIA driver) fetch
-from the network. Desktop includes its base system. Server downloads its
-system payload over wired Ethernet.
+architecture. In Preview 5 the base system and the layers of the chosen profile are
+downloaded during the install; a few optional components (for example the
+NVIDIA driver) also fetch from the network.
 
 The installed disk gets an EFI system partition (2 GB), the optional
 `NCZRESCUE` rescue partition (4 GB, ext4) and the root filesystem: **btrfs**
@@ -865,10 +867,11 @@ The installed disk gets an EFI system partition (2 GB), the optional
 
 ### The installed system
 
-- **One kernel**, Linux 7.4: `7.4.0-rc3-sky1-ncz` (+r303) on arm64
-  and `7.4.0-rc3-t2-ncz` on amd64, which serves T2 Macs and generic PCs alike.
-  The default, console and rescue boot entries all use it (see
-  [Boot menu on the installed system](#boot-menu-on-the-installed-system)).
+- **Two kernels**: Linux 7.3.8 (`7.3.8-sky1-ncz` on arm64, `7.3.8-t2-ncz` on
+  amd64) and the 7.4.0-rc6 release candidate (`7.4.0-rc6-sky1-ncz`,
+  `7.4.0-rc6-t2-ncz`). The Desktop boots 7.4 by default and offers 7.3.8 as
+  "Stable"; the Server boots 7.3.8 and offers 7.4 as "Edge". The rescue entries
+  boot 7.3.8 (see [Boot menu on the installed system](#boot-menu-on-the-installed-system)).
 - **Singularity desktop**, native Wayland on labwc, with the greetd-based
   Singularity greeter and a KMS boot splash in place of Plymouth. There is no
   X11 desktop session; Xwayland is kept for X applications.
@@ -891,15 +894,7 @@ The installed disk gets an EFI system partition (2 GB), the optional
   installed by `post-install/25-cix-proprietary.sh`); see
   [OTA channel](#ota-channel-kernel--driver-updates--persistent-apt-sources).
 
-Desktop has a Console boot option. Use `ncz desktop off` to keep that setting
-and `ncz desktop on` to restore the desktop.
-
-Magnetar Server is available for both architectures. It requires wired
-Ethernet to download and verify its system payload. For amd64, the image is
-about 0.6 GB and the payload about 3.3 GB, or about 3.9 GB total. For arm64, the
-image is about 1.0 GB and the payload about 3.8 GB, or about 4.7 GB total. Server
-runs headless with a text console, SSH on port 22 and a colour ASCII black hole
-screensaver after 180 seconds of console idle.
+Preview 5 has one converged image per architecture: choose Desktop or Server (Magnetar) in the first installer dialog. On a Desktop install, choose Console to boot without the desktop. Use `ncz desktop off` to keep that setting and `ncz desktop on` to restore the desktop.
 
 ### The build pipeline
 
@@ -917,7 +912,7 @@ layer build.
 | 30 | `refresh-sources` | Resolves the Singularity desktop sources (`--sources latest`) or reproduces the committed pins (`--sources pinned`), then builds or stages the desktop payload package. | `build/refresh-singularity-sources.sh`, `build/stage-singularity-payload.sh` (`manifests/singularity-payload.tsv`), `build/build-singularity.sh`, `build/build-singularity-deb.sh` |
 | 40 | `offline-mirror` | Builds the offline apt closure that goes on the image. | `make offline-mirror` |
 | 50 | `provenance-inputs` | Every package that will enter the image must have exactly one origin: the pinned Debian snapshot, an NCZ build, or a reviewed vendor package. No Debian kernel may be present. | `build/check-forky-provenance.sh`, `build/verify-no-debian-kernel.sh` |
-| 55 | `static-gates` | MANDATORY static gate suites on the pinned tree, before any layer or image work: the AMD64 NVIDIA CUDA design gates (`build/test-amd64-cuda-gates.sh`, amd64 only) and the greeter console-fallback gates (`build/test-greeter-console-fallback.sh`, both arches). A failure aborts the build; the stage cannot be skipped — a `--resume-from` point at or after it re-runs the suites first instead of skipping them, so every run that produces an image runs them. | `build/test-amd64-cuda-gates.sh`, `build/test-greeter-console-fallback.sh` |
+| 55 | `static-gates` | MANDATORY static gate suites on the pinned tree, before any layer or image work: the AMD64 NVIDIA CUDA design gates (`build/test-amd64-cuda-gates.sh`, amd64 only) and the greeter console-fallback gates (`build/test-greeter-console-fallback.sh`, both arches). A failure aborts the build; the stage cannot be skipped — a `--resume-from` point at or after it re-runs the suites first instead of skipping them, so no run that can still produce an image skip them. | `build/test-amd64-cuda-gates.sh`, `build/test-greeter-console-fallback.sh` |
 | 60 | `layers` | Builds and checks the `base`, `desktop` and `desktop-hotfix` squashfs layers. | `build/layers-preflight.sh`, `build/build-squashfs-layers.sh all` (desktop packages via `build/build-role-delta-mkosi.sh`), `build/check-layers.sh`; package lists in `manifests/*.pkgs` |
 | 70 | `image` | Assembles the raw GPT image from the substrate, the kernel, the layers and the offline mirror. | `make image` → `build/build-installer-image.sh`, `build/iso/{import-substrate,patch-initrd-t2-kernel,patch-debootstrap-stub,stage-ncz-payload,build-refind-esp,write-usb-image}.py` |
 | 80 | `provenance-gate` | The same origin and one-kernel checks over the finished image. | `build/check-forky-provenance.sh --image` |
@@ -994,8 +989,8 @@ library is for, how to route a workload across the four compute engines
 | Path | Source | Notes |
 |---|---|---|
 | `assets/cix-debs/` | Staged CIX proprietary and NCZ-built `.deb`s (gitignored), checked against `manifests/vendor-debs.tsv` and `manifests/ncz-packages.tsv` | Partly in the public NCZ apt repository (21 of the 37 vendor packages and 5 of the 58 NCZ-built rows have the pinned sha256 there; see docs/SOURCE-RELEASES.md) |
-| `assets/kernel/mainline` → Sky1 kernel | Yocto build of `meta-cix:linux-cix-sky1-ncz` (`7.4.0-rc3-sky1-ncz`, +r303), pinned in `assets/kernel/sky1-manifest.json`; the release name is in `assets/kernel/mainline.release`; `build/link-kernel-mainline.sh` links `assets/kernel/mainline` to it under the site kernel-staging pool (`NCZ_YOCTO_SHARED_DIR`) — the link is gitignored and is left out of the image layers | the kernel `Image`, the modules tarball and `KVER`, plus a `modules-overlay/$KVER/` subdir for the rebuilt accelerator `.ko`s (see `post-install/80-npu.sh`, `81-vpu.sh`, `82-mali-gpu.sh`). Older dated kernel dirs in `assets/kernel/` are not used by the build. |
-| `assets/kernel/amd64-stable/` → amd64 kernel | `linux-image-7.4.0-rc3-t2-ncz` `7.4.0-rc3-4`, built from [`linux-t2-ncz`](https://gitlab.com/ncz-os/linux-t2-ncz), pinned by `KVER` / `PKGVERSION` and `assets/kernel/amd64-stable-manifest.json` | Staged by `build/stage-amd64-kernel.sh`; there is no amd64 edge channel. |
+| `assets/kernel/mainline` → Sky1 kernel | Yocto build of `meta-cix:linux-cix-sky1-ncz` (`7.3.8-sky1-ncz` r315 and `7.4.0-rc6-sky1-ncz` r316), pinned in `assets/kernel/KERNEL-LINES` and `assets/kernel/sky1-manifest.json`; the release name is in `assets/kernel/mainline.release`; `build/link-kernel-mainline.sh` links `assets/kernel/mainline` to it under the site kernel-staging pool (`NCZ_YOCTO_SHARED_DIR`) — the link is gitignored and is left out of the image layers | the kernel `Image`, the modules tarball and `KVER`, plus a `modules-overlay/$KVER/` subdir for the rebuilt accelerator `.ko`s (see `post-install/80-npu.sh`, `81-vpu.sh`, `82-mali-gpu.sh`). Older dated kernel dirs in `assets/kernel/` are not used by the build. |
+| `assets/kernel/amd64-stable/` → amd64 kernel | `linux-image-7.3.8-t2-ncz` `7.3.8-1` and `linux-image-7.4.0-rc6-t2-ncz` `7.4.0-rc6-1`, built from [`linux-t2-ncz`](https://gitlab.com/ncz-os/linux-t2-ncz), pinned by `KVER` / `PKGVERSION` and `assets/kernel/amd64-stable-manifest.json` | Staged by `build/stage-amd64-kernel.sh`; there is no amd64 edge channel. |
 | `assets/agent-stack/*` | This repo | systemd quadlets for the optional agent runtimes (all opt-in) |
 | `assets/branding/*` | This repo | os-release, motd, wallpapers, rEFInd banner/icons |
 | `preseed/preseed.cfg`, `preseed/late.sh` | This repo | d-i unattended preseed + late_command (pre-chroot, install-time-only) |
@@ -1105,8 +1100,8 @@ install-media source is stripped post-install, and the old GHCR/squashfs OTA
 (`ncz-update-manager`, with a session notifier and `ncz-update-check`;
 `post-install/50-update-manager.sh`) shows and applies pending updates. From a
 shell, `sudo apt update && sudo apt upgrade` does the same. Moving to a new
-kernel does not require a reinstall; the rEFInd menu is rebuilt by
-`ncz-refind-refresh` (`assets/refind/`).
+kernel does not require a reinstall. The `ncz-boot-refresh` dpkg trigger
+updates the rEFInd menu.
 
 ## Upstream contributions
 
@@ -1184,10 +1179,10 @@ no bundled image is found, with 3 retries and a clear offline diagnostic.
 Embeddings are computed in-process on the CPU (nomic-embed-text-v1.5, 768
 dimensions) on both architectures; the Sky1 NPU embedder is opt-in
 (`NCZ_MNEMOS_NPU=1`). The install writes a per-install audit token, an MCP
-token and an API key for a default admin user to `/etc/nclawzero/`:
+token and an API key for a default admin user to `/etc/ncz/`:
 
 ```bash
-. /etc/nclawzero/mnemos.env
+. /etc/ncz/mnemos.env
 curl -H "Authorization: Bearer $MNEMOS_API_TOKEN" http://127.0.0.1:5002/stats
 ```
 
@@ -1241,7 +1236,7 @@ See [Remote access](docs/REMOTE-ACCESS.md) for recovery setup. To disable the co
 
 ## Sister projects
 
-- [`gitlab.com/ncz-os/cix-gen`](https://gitlab.com/ncz-os/cix-gen) — script-based image builder; runs from a working aarch64 system, uses its own installer flow. Different use case (in-place rebuild vs fresh install).
+- [`gitlab.com/ncz-os/cix-gen`](https://gitlab.com/ncz-os/cix-gen) — script-based image builder; runs from a working aarch64 system, skips the d-i flow. Different use case (in-place rebuild vs fresh install).
 - [meta-cix](https://gitlab.com/ncz-os/meta-cix) provides Sky1 board support and CIX userspace recipes.
 - [linux-t2-ncz](https://gitlab.com/ncz-os/linux-t2-ncz) provides kernel source for Intel/AMD PCs and Apple T2 Macs.
 
@@ -1249,12 +1244,12 @@ See [Remote access](docs/REMOTE-ACCESS.md) for recovery setup. To disable the co
 ## Releases
 
 Current and past release notes live in **[`docs/releases/`](docs/releases/)**.
-The latest is **[26.10 "Cygnus" Preview 4](docs/releases/26.10-cygnus-preview4.md)** (images of 2026-11-19, Linux 7.4); they
+The latest is **[26.10 "Cygnus" Preview 5](docs/releases/26.10-cygnus-preview5.md)** (images of 2026-12-12, Linux 7.3.8 and 7.4.0-rc6); they
 are published on the [Releases page](https://github.com/ncz-os/cix-installer/releases). The earlier
 [26.10 images of 2026-10-13](docs/releases/26.10-cygnus-20261013.md) and
 [26.10 Preview 1](docs/releases/26.10-cygnus-preview1.md) notes (2026-10-12)
-are kept as a historical record; they describe the earlier 7.3 kernel builds, which
-stay retired.
+are kept as a historical record; they describe the 7.3 kernel line, which is
+no longer maintained.
 
 Earlier releases (26.7 "Maximilian" and before) are archived in
 [`docs/RELEASE-HISTORY.md`](docs/RELEASE-HISTORY.md). Every document in the

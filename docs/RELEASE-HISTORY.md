@@ -12,16 +12,20 @@ are not maintained.
 
 ---
 
+## 26.10 "Cygnus" Preview 5 (2026-12-12)
+
+One converged online installer image per architecture,
+`ncz-os-amd64-20261212-f44e5d7d4-converged.img` (build `2026.12.12-f44e5d7d4`) and
+`ncz-os-arm64-20261212-5c4b67605-converged.img` (build `2026.12.12-5c4b67605`).
+Desktop or Server is chosen at install time and the system files are
+downloaded during the install. Every image carries two kernel lines (7.3.8
+and 7.4.0-rc6). Fresh installs only; there is no in-place upgrade from
+an earlier preview. See the full notes:
+[releases/26.10-cygnus-preview5.md](releases/26.10-cygnus-preview5.md).
+
 ## 26.10 "Cygnus" Preview 4 (2026-11-19)
 
-Tag `v26.10-preview4`, build `2026.11.19-4b51adc1`. Four Debian Testing
-(Forky) images cover Desktop and Magnetar Server on amd64 and arm64.
-Server downloads a SHA-256-verified system payload over wired Ethernet.
-All four use the Linux 7.4 kernel line. amd64 ships `7.4.0-rc3-t2-ncz`
-(package `7.4.0-rc3-4`) and arm64 ships `7.4.0-rc3-sky1-ncz` (+r303).
-Desktop includes the 2026-11-18 Singularity snapshot with the NCZ-OS patch
-set, NCZ Screensavers 0.8.22 and settings plugin 0.3.27.
-See the [Preview 4 release notes](releases/26.10-cygnus-preview4.md).
+Desktop images for amd64 and arm64 on the Linux 7.4 kernel line. Superseded by Preview 5.
 
 ## 26.10 "Cygnus" (images of 2026-10-13)
 
@@ -78,7 +82,7 @@ What changed since the r147 baseline:
   documented "`apt upgrade` pulls new kernels, no reinstall" — true of the
   *design*, but not of what actually happened on a running system: the
   installer staged the kernel by raw-copying files (`install -D` + `tar
-  xzf`) straight into `/boot` and `/usr/lib/modules`, without registering the files with
+  xzf`) straight into `/boot` and `/usr/lib/modules`, completely skipping
   dpkg. `apt-cache policy linux-image-cixmini-lts` showed `Installed:
   (none)` even on a box actively running that exact kernel, so `apt
   upgrade` had nothing it thought needed upgrading — confirmed live on
@@ -159,7 +163,8 @@ What changed since the r147 baseline:
 - **r124 — agents are opt-in; NPU gating hardened.** All agents (including
   `zeroclaw`) now install on demand via `ncz agent install` (desktop icon +
   first-login notice) instead of auto-activating, removing the first-boot
-  crash-loop. The NPU SSDT override is applied only on identified boards.
+  crash-loop. NPU SSDT injection gating was tightened so it no longer misfires
+  on unidentified boards.
 - **r113 — first full release** with the Mesa 26.1.3 GPU compute stack
   (panvk + rusticl), validated NPU embeddings, and the A/B kernel program
   (6.18 LTS default + 7.0.x edge).

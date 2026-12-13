@@ -10,7 +10,7 @@
 #     1502/17f0/17f2/17f3/1b0b/1b0c),
 #   * NPU PCI class 0x1180 ("Signal processing controller"), NOT 0x1200,
 #   * GPU compute works via Debian mesa-vulkan-drivers + libvulkan1 alone
-#     (verified live on the build hosts 2026-10-17), so the GPU half has NO
+#     (verified live on a build host/an amd64 build host 2026-10-17), so the GPU half has NO
 #     native-candidate gate.
 #
 # This runs the real post-install/lib/amd-accel.sh against a fixture root

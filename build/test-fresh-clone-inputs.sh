@@ -23,6 +23,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TSV="$ROOT/manifests/build-inputs.tsv"
 NCZ="$ROOT/manifests/ncz-packages.tsv"
+. "$ROOT/build/screensavers-version.env"
 T="$(mktemp -d "${TMPDIR:-/var/tmp}/freshclone.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
@@ -37,11 +38,11 @@ STORE="$(. "$ROOT/build/lib/ncz-site.sh"; ncz_site_value NCZ_BUILD_INPUTS_DIR bu
 [ -n "$STORE" ] && [ -d "$STORE" ] || STORE=""
 
 # --- #1 the screensavers ENGINE deb is pinned for both arches, sha == the ledger ---
+ver="$NCZ_SCREENSAVERS_MIN_VERSION"
 for a in amd64 arm64; do
-    ver="$(awk -F'\t' -v a="$a" '$1=="ncz-screensavers" && $3==a {print $2}' "$NCZ" | head -1)"
     dest="build/ncz-screensavers-out/ncz-screensavers_${ver}_${a}.deb"
     sha="$(pin_sha "$a" "$dest")"; size="$(pin_size "$a" "$dest")"
-    led="$(awk -F'\t' -v a="$a" '$1=="ncz-screensavers" && $3==a {print $4}' "$NCZ" | head -1)"
+    led="$(awk -F'\t' -v a="$a" -v v="$ver" '$1=="ncz-screensavers" && $2==v && $3==a {print $4; exit}' "$NCZ")"
     if is_sha "$sha" && [ "${size:-0}" -gt 1000 ] && [ "$sha" = "$led" ]; then
         ok "build-inputs.tsv pins the ncz-screensavers engine deb $a (sha256 == ncz-packages.tsv)"
     else bad "no valid $a engine-deb pin (sha='$sha' ledger='$led' size='$size')"; fi
@@ -88,7 +89,9 @@ grep -q 'bash build/stage-arm64-assets.sh' "$ROOT/build/build-image.sh" \
     || bad "build-image.sh does not materialize the arm64 asset groups"
 
 # functional: stage-arm64-assets.sh verifies the pin and extracts, refusing a tampered tarball
-if command -v zstd >/dev/null 2>&1 && tar --zstd -tf /dev/null >/dev/null 2>&1; then
+if command -v zstd >/dev/null 2>&1 \
+   && tar --zstd -cf "$T/probe.tar.zst" -T /dev/null >/dev/null 2>&1 \
+   && tar --zstd -tf "$T/probe.tar.zst" >/dev/null 2>&1; then
     A="$T/tree"; mkdir -p "$A/build" "$A/manifests" "$A/assets" "$T/src/sky1-firmware" "$T/src/cix-debs"
     cp "$ROOT/build/stage-arm64-assets.sh" "$A/build/"
     echo fw > "$T/src/sky1-firmware/dsp_fw.bin"; echo deb > "$T/src/cix-debs/x_arm64.deb"

@@ -67,10 +67,14 @@ for mode in tamper break-history retired-current; do
     mkreg "$W/bad.json" "7.3.1-t2-ncz+r295" "" "$mode"
     res --arch amd64 --registry "$W/bad.json" >/dev/null; [ $? -eq 3 ] && ok "refused: $mode" || no "accepted $mode"
 done
-grep -q 'resolve-kernel-from-registry.py' "$ROOT/build/build-image.sh" && grep -q -- '--kernel-from-manifests' "$ROOT/build/build-image.sh" \
-    && ok "build-image.sh resolves the kernel from the registry" || no "build-image.sh wiring"
-grep -q 'NCZ_KERNEL_KVER' "$ROOT/build/stage-amd64-kernel.sh" && grep -q 'NCZ_KERNEL_STAGED_DIR' "$ROOT/build/stage-amd64-kernel.sh" \
-    && ok "stage-amd64-kernel.sh stages the resolved kernel" || no "stage-amd64-kernel.sh wiring"
+# Wiring: on the two-kernel integration branch KERNEL-LINES is the single
+# source of kernel versions (the registry resolver above remains the kernel-ci
+# tool; build-image.sh / stage-amd64-kernel.sh now resolve through the
+# ncz_kl_* contract accessors instead of NCZ_KERNEL_* registry exports).
+grep -q 'ncz_kl_kver' "$ROOT/build/build-image.sh" && grep -q -- '--kernel-from-manifests' "$ROOT/build/build-image.sh" \
+    && ok "build-image.sh resolves both kernel lines from KERNEL-LINES" || no "build-image.sh wiring"
+grep -q 'ncz_kl_kver' "$ROOT/build/stage-amd64-kernel.sh" && grep -q 'ncz_kl_pkg' "$ROOT/build/stage-amd64-kernel.sh" \
+    && ok "stage-amd64-kernel.sh stages the contract-resolved kernels" || no "stage-amd64-kernel.sh wiring"
 grep -q 'NCZ_KERNEL_RELEASE' "$ROOT/build/link-kernel-mainline.sh" && ok "link-kernel-mainline.sh links the resolved release" || no "link wiring"
 echo "test-kernel-registry-resolve: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

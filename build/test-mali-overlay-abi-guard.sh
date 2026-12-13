@@ -93,5 +93,65 @@ dkms_stub "cix-gpu-kmd/1.0, $K, aarch64: installed"
 PATH="$T/bin:$PATH" KVER_NEXT=$K DKMS_VER=1.0 bash "$T/force.sh" > "$T/force.out" 2>&1
 [ ! -s "$T/dkms.log" ] && ok "status 'installed' -> no reinstall" || no "installed module was reinstalled"
 
+# A kernel the deb's autoinstall has not built yet ("added") is built, then forced in
+# (the first child of the per-kernel dispatch runs before the later dpkg -i builds it).
+mkdir -p "$T/kd/build"; : > "$T/kd/build/Makefile"
+rm -f "$T/built.flag" "$T/installed.flag"
+cat > "$T/bin/dkms" <<STUB
+#!/bin/sh
+case "\$1" in
+    status) if [ -f "$T/installed.flag" ]; then echo "cix-gpu-kmd/1.0, $K, aarch64: installed"; elif [ -f "$T/built.flag" ]; then echo "cix-gpu-kmd/1.0, $K, aarch64: built"; else echo "cix-gpu-kmd/1.0, $K, aarch64: added"; fi ;;
+    build) echo "\$*" >> "$T/dkms.log"; [ -f "$T/build-fails" ] && exit 10; : > "$T/built.flag" ;;
+    install) echo "\$*" >> "$T/dkms.log"; : > "$T/installed.flag" ;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/dkms"; rm -f "$T/dkms.log" "$T/build-fails"
+PATH="$T/bin:$PATH" KDIR="$T/kd" KVER_NEXT=$K DKMS_VER=1.0 REF_TM= bash "$T/force.sh" > "$T/force.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q -- "build -m cix-gpu-kmd -v 1.0 -k $K" "$T/dkms.log" && grep -q -- "install -m cix-gpu-kmd -v 1.0 -k $K --force" "$T/dkms.log" \
+    && ok "an unbuilt ('added') kernel is built, then force-installed" || { no "unbuilt kernel not built+forced (rc=$rc)"; cat "$T/force.out" "$T/dkms.log"; }
+rm -f "$T/built.flag" "$T/installed.flag" "$T/dkms.log"; : > "$T/build-fails"
+PATH="$T/bin:$PATH" KDIR="$T/kd" KVER_NEXT=$K DKMS_VER=1.0 REF_TM= bash "$T/force.sh" > "$T/force.out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "ERROR: dkms build cix-gpu-kmd/1.0 failed for $K" "$T/force.out" && ok "a failed dkms build for the kernel exits 1 with an ERROR" || { no "failed build not reported (rc=$rc)"; cat "$T/force.out"; }
+rm -f "$T/build-fails" "$T/dkms.log" "$T/installed.flag"
+# a forced install that leaves the kernel not 'installed' (dkms rc 0, state unchanged) is still caught
+: > "$T/built.flag"
+cat > "$T/bin/dkms" <<STUB
+#!/bin/sh
+case "\$1" in status) echo "cix-gpu-kmd/1.0, $K, aarch64: built" ;; esac
+exit 0
+STUB
+PATH="$T/bin:$PATH" KDIR="$T/kd" KVER_NEXT=$K DKMS_VER=1.0 REF_TM= bash "$T/force.sh" > "$T/force.out" 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "is not 'installed' for $K" "$T/force.out" && ok "end-state assertion: a kernel left 'built' exits 1 naming it" || { no "end-state assertion missing (rc=$rc)"; cat "$T/force.out"; }
+rm -f "$T/built.flag"
+# The dkms deb is installed ONCE per image: a second dpkg -i of the same version runs the old prerm
+# (dkms remove --all), which wiped the first kernel's install (arm64 gate, 2026-11-24).
+sed -n '/^MALI_DEB=\$(ls /,/^if \[ -z "\$MALI_DEB" \] && \[ -d "\$DKMS_SRC"/p' "$HOOK" | sed '$d' > "$T/deb.sh"
+grep -q 'dpkg -i' "$T/deb.sh" && ok "deb-install step extracted" || no "no deb-install step in 82-mali-gpu.sh"
+mkdir -p "$T/assets/cix-debs"; : > "$T/assets/cix-debs/cix-gpu-kmd-dkms_1.0+ncz5_all.deb"
+sed -i.bak "s#/usr/local/lib/cix-installer/assets/cix-debs/#$T/assets/cix-debs/#" "$T/deb.sh"
+cat > "$T/bin/dpkg-deb" <<STUB
+#!/bin/sh
+echo "1.0+ncz5"
+STUB
+cat > "$T/bin/dpkg" <<STUB
+#!/bin/sh
+echo "dpkg \$*" >> "$T/dpkg.log"; exit 0
+STUB
+chmod +x "$T/bin/dpkg-deb" "$T/bin/dpkg"
+dpkg_state() {  # dpkg_state <query output>
+    printf '#!/bin/sh\necho "%s"\n' "$1" > "$T/bin/dpkg-query"; chmod +x "$T/bin/dpkg-query"; rm -f "$T/dpkg.log"
+}
+dpkg_state ""
+PATH="$T/bin:$PATH" bash "$T/deb.sh" > "$T/deb.out" 2>&1
+grep -q 'dpkg -i' "$T/dpkg.log" 2>/dev/null && ok "package absent -> dpkg -i runs" || { no "deb not installed when absent"; cat "$T/deb.out"; }
+dpkg_state "1.0+ncz5|installed"
+PATH="$T/bin:$PATH" bash "$T/deb.sh" > "$T/deb.out" 2>&1
+[ ! -s "$T/dpkg.log" ] && grep -q 'not reinstalling' "$T/deb.out" && ok "same version already installed -> no second dpkg -i (its prerm would wipe the other kernel)" || { no "deb reinstalled on the second kernel"; cat "$T/deb.out" "$T/dpkg.log"; }
+dpkg_state "0.9|installed"
+PATH="$T/bin:$PATH" bash "$T/deb.sh" > "$T/deb.out" 2>&1
+grep -q 'dpkg -i' "$T/dpkg.log" 2>/dev/null && ok "different version installed -> upgraded with dpkg -i" || no "newer deb not installed over an older one"
+rm -f "$T/bin/dpkg" "$T/bin/dpkg-deb" "$T/bin/dpkg-query"
+
 echo "test-mali-overlay-abi-guard: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

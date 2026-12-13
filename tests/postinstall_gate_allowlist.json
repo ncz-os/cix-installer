@@ -73,6 +73,9 @@
     "57-qotd.sh": {
       "strict": "declares set +e: deliberate best-effort/forensics style; adding errexit is unproven without executing the hook, which is forbidden"
     },
+    "58-screensaver-shader.sh": {
+      "strict": "grandfathered without set -e at base main (2026-11-24 verify-fix run); adding errexit is unproven without executing the hook, which is forbidden"
+    },
     "59-desktop-curate.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
     },
@@ -81,6 +84,9 @@
     },
     "61-chromium-icon.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
+    },
+    "61-ncz-console-saver.sh": {
+      "strict": "grandfathered without set -e at base main (2026-11-24 verify-fix run); adding errexit is unproven without executing the hook, which is forbidden"
     },
     "62-cygnus-screensaver-default.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
@@ -96,6 +102,9 @@
     },
     "65-ncz-titlebar-buttons.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
+    },
+    "66-ncz-lite-profile.sh": {
+      "strict": "grandfathered without set -e at base main (2026-11-24 verify-fix run); adding errexit is unproven without executing the hook, which is forbidden"
     },
     "72-rescue-partition.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"

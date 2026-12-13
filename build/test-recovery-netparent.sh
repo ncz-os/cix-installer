@@ -7,7 +7,7 @@
 # exercises the shipped text rather than a copy.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GEN="$ROOT/post-install/38-recovery-container.sh"
+GEN="$ROOT/packaging/ncz-boot-fixes/root/usr/lib/ncz/ncz-recovery-netparent"
 fails=0
 ok()  { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; fails=$((fails+1)); }
@@ -16,12 +16,12 @@ bad() { printf 'FAIL %s\n' "$1"; fails=$((fails+1)); }
 
 # 1. the generated script and unit must carry the fast-boot guards
 grep -q 'udevadm settle' "$GEN" && ok "resolver settles udev" || bad "resolver does not settle udev"
-grep -q 'systemd-udev-settle.service' "$GEN" && ok "unit orders after udev-settle" || bad "unit does not order after udev-settle"
-grep -q 'NCZ_ROUTE_WAIT_S' "$GEN" && ok "route wait is bounded and overridable" || bad "no bounded route wait"
+! grep -q 'systemd-udev-settle.service' "${GEN%/ncz/*}/systemd/system/ncz-recovery-netparent.service" && ok "unit does not depend on udev-settle" || bad "unit depends on udev-settle"
+grep -Fxq 'WAIT=${NCZ_ROUTE_WAIT_S:-20}' "$GEN" && ok "route wait defaults to 20 seconds" || bad "route wait default is not 20 seconds"
 
 # 2. extract the resolver body exactly as it is written
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-awk "/cat > \/usr\/local\/sbin\/ncz-recovery-netparent <<'EOF'/{f=1;next} f&&/^EOF\$/{exit} f{print}" "$GEN" > "$W/netparent"
+cp "$GEN" "$W/netparent"
 [ -s "$W/netparent" ] || { echo "FATAL: could not extract the resolver"; exit 2; }
 chmod +x "$W/netparent"
 
@@ -62,7 +62,7 @@ run_case "no route, only eth0 left"      "eth0"        ""                       
 run_case "route on eth (still correct)"  "eth0"        "default via 10.0.0.1 dev eth0"   "eth0"
 
 # 3. the resolver must actually have called udevadm settle
-grep -q 'settle' "$W/udevadm.log" && ok "resolver invoked udevadm settle" || bad "resolver never called udevadm settle"
+grep -Fxq 'settle --timeout=2' "$W/udevadm.log" && ok "resolver honors the wait override" || bad "resolver ignored the wait override"
 
 if [ "$fails" -ne 0 ]; then echo "$fails check(s) failed"; exit 1; fi
 echo "all checks passed"

@@ -4,7 +4,7 @@
 
 # NCZ Agentic Linux — AI/ML Stack Reference (Cix Sky1)
 
-> Preview 4 uses `7.4.0-rc3-sky1-ncz` and the Mali GPU driver. The measurements below are from 26.7.
+> Preview 5 uses `7.3.8-sky1-ncz` and `7.4.0-rc6-sky1-ncz` and the Mali GPU driver. The measurements below are from 26.7.
 >
 > **Scope note (26.7).** NCZ-OS ships one kernel, `7.2.0-sky1-ncz`, and
 > **both GPU drivers**:
@@ -39,6 +39,8 @@
 > caveats · 🧪 dev/optional.
 
 ---
+
+Sky1 images default the CPU frequency governor to `performance` for lower NPU job dispatch latency; remove `/etc/tmpfiles.d/ncz-cpu-performance.conf` to stop the default at boot (and write another governor to the cpufreq files for the running system).
 
 ## 0. The four engines at a glance
 

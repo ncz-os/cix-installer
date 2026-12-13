@@ -58,6 +58,9 @@ case "${NCZ_DKMS_DEB_EPOCH:-}" in
             3) DKMS_DEB_EPOCH=1791921600 ;;   # 2026-10-13T20:00:00Z, when +ncz3 was cut
             4) DKMS_DEB_EPOCH=1794530400 ;;   # 2026-11-13T00:40:00Z, fixed epoch for +ncz4
             5) DKMS_DEB_EPOCH=1794598200 ;;   # 2026-11-13T19:30:00Z, fixed epoch for +ncz5
+            6) DKMS_DEB_EPOCH=1796034600 ;;   # 2026-11-30T10:30:00Z, fixed epoch for +ncz6
+            7) DKMS_DEB_EPOCH=1797098400 ;;   # 2026-12-12T18:00:00Z, fixed epoch for +ncz7
+            8) DKMS_DEB_EPOCH=1797112800 ;;   # 2026-12-12T22:00:00Z, fixed epoch for +ncz8
             *) DKMS_DEB_EPOCH="" ;;
         esac ;;
     *[!0-9]*) echo "ERROR: NCZ_DKMS_DEB_EPOCH must be an integer" >&2; exit 1 ;;
@@ -107,6 +110,27 @@ for drv in "${DRIVERS[@]}"; do
     fi
     [ -f "$SRCDIR/dkms.conf" ] || { echo "SKIP $drv: no dkms.conf staged" >&2; rm -rf "$WORK"; continue; }
 
+    # cix-gpu-kmd: the kernel packages ship prebuilt mali_kbase, memory_group_manager and
+    # protected_memory_allocator in <kver>/updates/, built from this source at this version, and
+    # dkms refuses to install a module of the same version over them ("Installation aborted",
+    # exit 6). That refusal hit every path that does not pass --force: dkms autoinstall and the
+    # /etc/kernel hooks on a new kernel, and this package's own postinst on an upgrade, which left
+    # the package "built" and failed ncz-boot-refresh's DKMS gate. dkms 3.x reads
+    # <module>_version-override from this directory and then skips its module version comparison:
+    # the same-version refusal and also the "is not newer than" downgrade guard (the obsolete-by
+    # check still runs). The archived prebuilt goes to /var/lib/dkms/<module>/original_module and
+    # comes back on uninstall. The struct-module check that decides whether a build may replace
+    # the prebuilt modules runs inside the build (dkms.conf MAKE[0] -> ncz-dkms.mk ->
+    # ncz-dkms-abi-check.sh), so it holds with and without --force.
+    if [ "$NAME" = cix-gpu-kmd ]; then
+        for _f in ncz-dkms.mk ncz-dkms-abi-check.sh; do
+            [ -f "$SRCDIR/$_f" ] \
+                || { echo "ERROR: $drv: src/$_f missing (dkms.conf MAKE[0] runs it)" >&2; rm -rf "$WORK"; exit 1; }
+        done
+        install -d "$WORK/usr/share/dkms/modules_to_force_install"
+        printf '%s_version-override\n' "$NAME" > "$WORK/usr/share/dkms/modules_to_force_install/$NAME"
+    fi
+
     find "$WORK" -type d -exec chmod 0755 {} +
     # File modes come from the checkout umask (0664 on one host, 0644 on another): keep only
     # the executable bit, which is what git records.
@@ -127,7 +151,7 @@ Priority: optional
 Architecture: all
 Maintainer: Jason Perlow <jperlow@gmail.com>
 Installed-Size: ${SIZE_KB}
-Depends: dkms (>= 2.1.0.0)
+Depends: dkms (>= 3.0)
 Provides: ${NAME}
 Description: ${NAME} kernel module (DKMS source)
  DKMS source for the ${NAME} module used by NCZ-OS on CIX Sky1 hardware.
@@ -148,11 +172,31 @@ case "\$1" in
     # matching kernel headers should still end up with the source staged and
     # dkms aware of it, so a later 'dkms autoinstall' picks it up. Failure is
     # reported rather than hidden.
+    #
+    # Install for EVERY kernel whose headers are present, not only the running
+    # one. On an upgrade the old prerm ran 'dkms remove --all', and the
+    # per-module autoinstall used here before only covers uname -r, so every
+    # other kernel was left without the package while ncz-boot-refresh requires
+    # it "installed" for each kernel it deploys.
     if command -v dkms >/dev/null 2>&1; then
         dkms add -m "\$NAME" -v "\$VER" >/dev/null 2>&1 || true
-        if ! dkms autoinstall -m "\$NAME" -v "\$VER" >/dev/null 2>&1; then
-            echo "\$NAME: dkms build deferred (no matching kernel headers?)." >&2
-            echo "  run: dkms autoinstall -m \$NAME -v \$VER" >&2
+        RUNNING="\$(uname -r)"; running_ok=0; failed=""
+        for _mk in /lib/modules/*/build/Makefile; do
+            [ -f "\$_mk" ] || continue
+            _k="\${_mk#/lib/modules/}"; _k="\${_k%/build/Makefile}"
+            if dkms status -m "\$NAME" -v "\$VER" -k "\$_k" 2>/dev/null | grep -q ': installed' \\
+               || dkms install -m "\$NAME" -v "\$VER" -k "\$_k" >/dev/null 2>&1; then
+                [ "\$_k" != "\$RUNNING" ] || running_ok=1
+            else
+                failed="\$failed \$_k"
+            fi
+        done
+        if [ -n "\$failed" ]; then
+            echo "\$NAME: dkms build or install failed for:\$failed (see the make.log under /var/lib/dkms/\$NAME/\$VER/)." >&2
+            echo "  run: dkms install -m \$NAME -v \$VER -k <kernel>" >&2
+        fi
+        if [ "\$running_ok" != 1 ]; then
+            [ -n "\$failed" ] || echo "\$NAME: no kernel headers for the running kernel \$RUNNING; dkms builds it when they are installed." >&2
         else
             # Refresh the boot image so the newly-built module is actually
             # loaded at boot, not shadowed by a stale copy embedded in the

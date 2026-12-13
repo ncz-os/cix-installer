@@ -1,0 +1,9 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "small-image-fixture",
+  "documentNamespace": "https://example.invalid/spdx/small-image-fixture",
+  "creationInfo": {"creators": ["Tool: fixture"], "created": "2026-11-27T00:00:00Z"},
+  "packages": [{"name": "fixture-package", "SPDXID": "SPDXRef-Package", "versionInfo": "1.0", "sourceInfo": "/usr/bin/fixture", "downloadLocation": "NOASSERTION", "filesAnalyzed": false, "licenseConcluded": "NOASSERTION", "licenseDeclared": "NOASSERTION", "copyrightText": "NOASSERTION"}]
+}

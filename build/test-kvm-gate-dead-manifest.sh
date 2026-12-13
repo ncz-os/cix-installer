@@ -18,7 +18,7 @@ REPO=$(CDPATH='' cd -- "$HERE/.." && pwd)
 REWRITE="$HERE/kvm-gate-dead-manifest.sh"
 FETCH="$REPO/preseed/ncz-fetch-payload.sh"
 DEBUGFS=${DEBUGFS:-$(command -v debugfs 2>/dev/null || echo /usr/sbin/debugfs)}
-WORK=${NCZ_TEST_DIR:-$(mktemp -d "${TMPDIR:-$PWD}/ncz-dead-manifest-test.XXXXXX")}
+WORK=${NCZ_TEST_DIR:-$(mktemp -d "${TMPDIR:-$HOME/Projects}/ncz-dead-manifest-test.XXXXXX")}
 FAILS=0
 
 cleanup() { rm -rf "$WORK"; }

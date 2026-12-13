@@ -9,7 +9,7 @@ which one stays an operator opt-in. Code: `post-install/lib/amd64-boot-noise.sh`
 
 ## pcspkr / snd_pcsp: automatic on every amd64 host
 
-Measured on a test machine (ASUS GU502LV, not a T2 Mac), 2026-11-02:
+Measured on the ASUS test laptop (GU502LV, not a T2 Mac), 2026-11-02:
 
 ```
 Error: Driver 'pcspkr' is already registered, aborting...
@@ -33,7 +33,7 @@ is idempotent (rewritten only when the bytes differ). T2 Macs keep their older
 
 ## ucsi_ccg on an NVIDIA dGPU: opt-in only
 
-Measured on a test machine (RTX 2060 Mobile TU106; UCSI function `01:00.3`,
+Measured on the ASUS test laptop (RTX 2060 Mobile TU106; UCSI function `01:00.3`,
 `10de:1adb`, driver `i2c_nvidia_gpu`):
 
 ```

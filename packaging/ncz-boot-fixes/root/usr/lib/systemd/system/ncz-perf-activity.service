@@ -1,0 +1,18 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-perf-activity
+ConditionArchitecture=arm64
+Description=NCZ activity-driven CPU performance policy
+
+[Service]
+Type=simple
+# Idle threshold: long enough that a pause in typing does not throttle mid-use,
+# short enough that an unattended login screen stops burning power.
+Environment=NCZ_PERF_IDLE_SEC=120
+ExecStart=/usr/lib/ncz/ncz-perf-activity
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

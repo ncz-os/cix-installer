@@ -135,6 +135,13 @@ expect "boot-progress fails when one phase is missing" 1 chk --require-boot-prog
 DIALOG_BP_OOO=$'  [NCZ 14:22:30 +0s] Detecting hardware...\n  [NCZ 14:22:31 +1s] Loading installer...\n  [NCZ 14:22:33 +3s] Detecting storage/USB devices...\n  [NCZ 14:22:34 +4s] Starting network...\n  [NCZ 14:22:36 +6s] Preparing installer dialogs...\n  [NCZ 14:22:38 +8s] Ready: installer UI is loading...'
 rm -rf "$T/s"; mkdir -p "$T/s"; printf '# t=20s\n%s\n' "$DIALOG_BP_OOO" > "$T/s/0000-0020s.txt"
 expect "boot-progress fails when phases are out of order" 1 chk --require-boot-progress "Loading installer" "Detecting hardware" "Detecting storage/USB devices" "Starting network" "Preparing installer dialogs" "Ready: installer UI is loading"
+# --- --require-boot-text: the wired-Ethernet notice (operator 2026-11-24) ---
+NOTICE_OK=$'  [NCZ 14:22:34 +4s] Starting network...\n  [NCZ] This installer requires a plugged-in wired Ethernet connection.\n  [NCZ] Wi-Fi is not supported in the installer. USB Ethernet adapters work. Connect a cable now.\n  [NCZ 14:22:36 +6s] Preparing installer dialogs...'
+rm -rf "$T/s"; mkdir -p "$T/s"; printf '# t=20s\n%s\n' "$NOTICE_OK" > "$T/s/0000-0020s.txt"
+expect "boot text: the wired-Ethernet notice is present" 0 chk --require-boot-text "requires a plugged-in wired Ethernet connection" "Wi-Fi is not supported in the installer"
+NOTICE_MISS=$'  [NCZ 14:22:34 +4s] Starting network...\n  [NCZ 14:22:36 +6s] Preparing installer dialogs...'
+rm -rf "$T/s"; mkdir -p "$T/s"; printf '# t=20s\n%s\n' "$NOTICE_MISS" > "$T/s/0000-0020s.txt"
+expect "boot text: fails when the wired-Ethernet notice is absent" 1 chk --require-boot-text "requires a plugged-in wired Ethernet connection"
 # --- source-level regression: only ONE --prompt invocation per interactive chooser ---
 # The installer flow spec: "(5) machine name: ONE step showing the
 # auto-generated name that the user accepts or overrides; remove the redundant
@@ -219,7 +226,8 @@ expect "preseed.cfg sources boot-progress + calls ncz_boot_msg exactly 6 times" 
 expect_boot_progress_ttys() {
     local f="$1"
     # Find the printf loop (must iterate over multiple /dev/ttyN + /dev/console targets)
-    grep -qE 'for[[:space:]]+_V[[:space:]]+in[[:space:]]+/dev/tty1[[:space:]]+/dev/tty3[[:space:]]+/dev/console' "$f" \
+    grep -qE 'NCZ_BOOT_TTYS="\$\{NCZ_BOOT_TTYS:-/dev/tty1[[:space:]]+/dev/tty3[[:space:]]+/dev/console\}"' "$f" \
+        && grep -qE 'for[[:space:]]+_V[[:space:]]+in[[:space:]]+\$NCZ_BOOT_TTYS' "$f" \
         || { echo "$f: boot-progress messages are not routed to /dev/tty1 + /dev/tty3 + /dev/console (operator 'invisible boot' regression)" >&2; return 1; }
     return 0
 }
@@ -458,7 +466,7 @@ expect "a non-ASCII template line is detected" 0 tpl_bad
 expect_chooser_type() {
     local file="$1"; local interactive_type="$2"
     # Pull the template TYPE lines out of any heredoc that defines a Template:
-    # of the form ncz/* or nclawzero/*. Skip the late.sh 'remove-media' note
+    # of the form ncz/*. Skip the late.sh 'remove-media' note
     # (post-install, not part of the 6-step interactive flow).
     awk -v want="$interactive_type" -v f="$file" '
         BEGIN { found=0; bad=0 }
@@ -576,23 +584,21 @@ expect "hostname-suggest.sh is re-applied in partman/early_command without a dia
 # confirm dialog look like it had already been answered. Pin the expansion.
 expect_erase_names_chosen_disk() {
     local f="$1"
-    # The Description: line of the confirm-erase template must include the
-    # chosen-disk interpolation (${CHOSEN_DISK}) and the word ERASE.
+    # The confirm-erase template (title and body) must say ERASE and interpolate the chosen disk:
+    # ${CHOSEN_DISK}, or since eb7bc5113 ${CHOSEN_DISK_LABEL} (model, size, device), which sits in the body.
     awk '
         /<<-?[\047"]?[A-Z]*TPL/ { in_tpl=1; next }
-        in_tpl && /^[[:space:]]*[A-Z]*TPL[[:space:]]*$/ { in_tpl=0; next }
+        in_tpl && /^[[:space:]]*[A-Z]*TPL[[:space:]]*$/ { in_tpl=0; in_erase=0; next }
         in_tpl && /^Template:[[:space:]]+ncz\/confirm-erase/ { in_erase=1; next }
-        in_erase && /^Description:[[:space:]]+/ {
-            desc = substr($0, index($0, ":")+1)
-            if (desc ~ /ERASE/ && desc ~ /\$\{?CHOSEN_DISK\}?/) { ok=1; exit }
-            in_erase=0
-        }
-        END { exit !ok }
+        in_tpl && /^Template:/ { in_erase=0; next }
+        in_erase && /ERASE/ { erase=1 }
+        in_erase && /\$\{?CHOSEN_DISK(_LABEL)?\}?/ { disk=1 }
+        END { exit !(erase && disk) }
     ' "$f" >/dev/null 2>&1 \
-        || { echo "$f: confirm-erase template does not interpolate \${CHOSEN_DISK} (operator would not see which disk is about to be erased)" >&2; return 1; }
+        || { echo "$f: confirm-erase template does not interpolate \${CHOSEN_DISK} or \${CHOSEN_DISK_LABEL} (operator would not see which disk is about to be erased)" >&2; return 1; }
     return 0
 }
-expect "disk-fs-chooser.sh ERASE confirmation names \${CHOSEN_DISK} (operator-safety guard against a templated placeholder)" 0 expect_erase_names_chosen_disk "$ROOT/preseed/disk-fs-chooser.sh"
+expect "disk-fs-chooser.sh ERASE confirmation names the chosen disk (\${CHOSEN_DISK} or \${CHOSEN_DISK_LABEL}; operator-safety guard against a templated placeholder)" 0 expect_erase_names_chosen_disk "$ROOT/preseed/disk-fs-chooser.sh"
 # --- adversarial: the filesystem step is NOT silently skipped (the earlier commit removed it) ---
 # The installer flow spec (2026-09-30): "(6) filesystem" is one of the
 # EXACTLY 6 operator-visible steps, and "never auto-erase silently" is the

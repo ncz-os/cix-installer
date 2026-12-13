@@ -40,7 +40,7 @@ Verification (r298 method, on pristine v7.3.4):
 - 0034 (SCMI `mailbox_chan_available()` refcount-put, the fix r299 existed to
   ship, same as linux-cix `1b2eec81` fix #2) rides along unchanged.
 
-Still owed on this line: kernel deb build on a build host (BUILD_REV=r304), DKMS
+Still owed on this line: kernel deb build on an arm64 build host (BUILD_REV=r304), DKMS
 accelerator overlays (mali/panthor/vpu) rebuilt against the new
 Module.symvers with the +ncz rev bump rule (new revision, epoch, manifest
 rows, ledger — the +ncz4 pattern), then the image rebuilds and KVM gates.
@@ -52,7 +52,7 @@ Branch `hv/lane-a-kernel-734-t2-20261113` = `95d6d19` on amd64-kernel-t2
 byte-identical to r297, applied on pristine v7.3.4 with plain `git am` (no
 fuzz, no --3way). Upstream v7.3.3..v7.3.4 touches two queue-touched files
 (2009 amdgpu_drv.c, 9508 asus-wmi.c) — both applied clean, hunks do not
-overlap. Held patches 9011/9507 unchanged. Compile proof on a build host (gcc 15.2,
+overlap. Held patches 9011/9507 unchanged. Compile proof on an amd64 build host (gcc 15.2,
 committed 7.3.3-r297 config + olddefconfig; config delta = toolchain strings
 only): every queue-touched .c object enabled by the config plus fs/apfs,
 t2bce, brcmfmac, bluetooth and all of amdgpu built clean. Per-patch table and
@@ -92,8 +92,8 @@ patches make mainline.
 
 | image | stage | ETA | blocker |
 |---|---|---|---|
-| amd64 kernel debs | t2 port DONE (`95d6d19`), compile-proofed; deb build next on a build host (r303) | this cycle+ | none (rev note: use r303) |
-| arm64 kernel debs | Sky1 port DONE (`4d670d55`), fuzz-0 + tree-equality proven; yocto/deb build next on a build host (r304) + DKMS overlay rev bump | overnight | none |
+| amd64 kernel debs | t2 port DONE (`95d6d19`), compile-proofed; deb build next on an amd64 build host (r303) | this cycle+ | none (rev note: use r303) |
+| arm64 kernel debs | Sky1 port DONE (`4d670d55`), fuzz-0 + tree-equality proven; yocto/deb build next on an arm64 build host (r304) + DKMS overlay rev bump | overnight | none |
 | amd64-server + amd64-desktop | wait for amd64 debs; rebuild on 7.3.4; amd64 gates as before | +1 cycle | build time |
 | arm64-server + arm64-desktop | wait for arm64 debs; rebuild (arm64-server first); KVM gates on cixmini/O6N (60 s boot smoke first; tcg-scale fix merged `0ada4c2f`) | +1 cycle | build time |
-| hardware boot 7.3.4 | operator-side, O6N first, then cixmini/two test machines/a test machine | after gates | human-supervised (operator) |
+| hardware boot 7.3.4 | operator-side, O6N first, then the other test machines | after gates | human-supervised (operator) |

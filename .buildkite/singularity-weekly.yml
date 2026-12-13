@@ -4,8 +4,12 @@
 # creates the pipeline (or uploads these steps) and applies the schedule; see
 # docs/SINGULARITY-WEEKLY-CI.md for the exact API call and the approval path.
 #
-# Use native build agents in the arm64 and amd64 queues.
-
+# Queues (verified 2026-11-05): `arm64` exists (an arm64 build host agent tags
+# queue=arm64,os=linux,arch=arm64,host=ultra88). There is NO amd64 Buildkite
+# agent on an amd64 build host today, so the amd64 steps declare queue `amd64` and
+# stay blocked until that agent exists — they must not silently fall back to
+# an arm64 agent, because build-singularity.sh builds natively for the host.
+#
 # Every `$$` below is a runtime shell expansion (Buildkite interpolates a bare
 # $ at upload time, before the shell runs).
 steps:
@@ -175,7 +179,7 @@ steps:
             buildkite-agent annotate --style warning --context ncz-abi-arm64 < "$$W/abi.md"
           fi
 
-  - label: ":arrow_up: upload artifacts to the artifact store"
+  - label: ":arrow_up: upload artifacts to the build store (never publish)"
     key: upload
     depends_on:
       - checks_amd64
@@ -189,7 +193,8 @@ steps:
       # build host (env var or ~/.config/ncz/singularity-stage-dest), the same
       # [user@]host:/dir convention build-singularity.sh --push uses. The per
       # build directory is created under that configured root, e.g.
-      # the configured store receives a directory named for the build.
+      # user@host:/mnt/datapool/projects/ncz-singularity-weekly ->
+      # .../ncz-singularity-weekly/<build>.
       ARCHIVE_SSH="${NCZ_SINGULARITY_STAGE_DEST:?ERROR: NCZ_SINGULARITY_STAGE_DEST is unset (it must be the artifact store's [user@]host:/dir, e.g. via ~/.config/ncz/singularity-stage-dest on the arm64 agent)}"
       ARCHIVE_HOST="${ARCHIVE_SSH%%:*}"
       ARCHIVE_DIR="${ARCHIVE_SSH#*:}"
@@ -217,7 +222,7 @@ steps:
         echo ""
         echo "- pins: \`pins-latest.tsv\` artifact (moved rows in the ncz-pins annotation)"
         echo "- patch queue: applied (see reconcile step)"
-        echo "- artifacts: artifact store directory $${BUILDKITE_BUILD_NUMBER}"
+        echo "- artifacts: the build store \`/mnt/datapool/projects/ncz-singularity-weekly/$${BUILDKITE_BUILD_NUMBER}/\`"
         echo "- **not published**: no apt repo, no R2, no image build"
         echo ""
         echo "Publishing needs a human: see docs/SINGULARITY-WEEKLY-CI.md."

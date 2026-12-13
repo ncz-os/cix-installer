@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <limits.h>
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -174,7 +175,16 @@ int main(int argc, char **argv) {
 			/* "# expected_programs=<n>" binds the run to the generator's
 			 * program set, so a truncated/empty manifest fails closed. */
 			if (strncmp(line, "# expected_programs=", 20) == 0) {
-				expected = atoi(line + 20);
+				char *end = NULL;
+				errno = 0;
+				long value = strtol(line + 20, &end, 10);
+				if (errno || end == line + 20 || (*end && *end != '\r') ||
+				    value < 0 || value > INT_MAX) {
+					fprintf(stderr, "[manifest] invalid expected program count\n");
+					malformed++;
+				} else {
+					expected = (int)value;
+				}
 			}
 			continue;
 		}

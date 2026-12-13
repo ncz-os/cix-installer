@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jason Perlow <jperlow@gmail.com>
-Date: Mon, 12 Oct 2026 12:30:00 -0400
+Date: Wed, 18 Nov 2026 12:00:00 -0500
 Subject: [PATCH] loginui: resolve the shared login-card field label in one place
 
 Add loginui_field_label(): the one derivation of the credential-field label,
@@ -9,11 +9,16 @@ drift between them. A greetd/PAM prompt is normalised (trailing ':'/whitespace
 stripped) so a PAM "Password: " renders identically to the lock's own
 "Password"; an empty prompt falls back to the credential kind (PIN/Password).
 ---
+ loginui.h | 12 ++++++++++++-
+ src/render.c | 22 ++++++++++++++++++++++-
+ 2 files changed, 34 insertions(+)
+
 diff --git a/loginui.h b/loginui.h
+index 4a41b63..e95fa60 100644
 --- a/loginui.h
 +++ b/loginui.h
-@@ -38,6 +38,18 @@
-     double content_fade;
+@@ -168,6 +168,18 @@ typedef struct {
+     const char *pattern_fallback;
  } LoginUiState;
  
 +/* Resolve the SINGLE shared credential-field label for the login card.
@@ -32,6 +37,7 @@ diff --git a/loginui.h b/loginui.h
  void loginui_render(cairo_t *cr, const LoginUiState *st,
                      double *card_x, double *card_y, double *card_w, double *card_h);
 diff --git a/src/render.c b/src/render.c
+index cc13cc7..cb3159f 100644
 --- a/src/render.c
 +++ b/src/render.c
 @@ -2,6 +2,28 @@
@@ -61,5 +67,5 @@ diff --git a/src/render.c b/src/render.c
 +    return out[0] ? out : fallback;
 +}
  
- static void paint_cover(cairo_t *cr, cairo_surface_t *surface, double w, double h, double alpha) {
-     int bw = cairo_image_surface_get_width(surface);
+ bool loginui_compact(int width, int height) {
+     return height > width || width < 640;

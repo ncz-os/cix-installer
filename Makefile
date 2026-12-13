@@ -140,6 +140,10 @@ POST          := $(ROOT)/post-install
 # the first (2026-10-29: a 7.2 GB desktop image replaced the 555 MB self-
 # contained server medium, which then failed its own gate on the wrong file).
 NCZ_VARIANT   ?= desktop
+IMAGE_HOTFIX := $(ROOT)/assets/squashfs/desktop-hotfix.squashfs
+ifeq ($(NCZ_VARIANT),converged)
+IMAGE_HOTFIX := $(wildcard $(IMAGE_HOTFIX))
+endif
 MODE_SUFFIX   := $(if $(filter full,$(MODE)),,-$(MODE))-$(NCZ_VARIANT)
 BUILD_DATE    := $(shell date -u +%Y%m%d)
 # BUILD_SHA used to silently fall back to empty when git rev-parse failed
@@ -159,7 +163,7 @@ endif
 endif
 OUTPUT_IMAGE  := $(BUILD)/ncz-os-$(ARCH)-$(BUILD_DATE)-$(BUILD_SHA)$(MODE_SUFFIX).img
 
-.PHONY: parity all download image image-verified iso iso-verified verify clean distclean qemu help secretscan npu-ssdt-check test-npu-ssdt-delivery test-amd64-boot-noise kernel-debs usb-recovery-deb libdrm-debs apt-policy-deb vendor-mirror desktop-mirror offline-mirror lint-platform gen-hooks-lists test-platform test-cygnus-branding test-boot-speed test-timesync-retry test-boot-sequence ssplugin-stage refresh-substrate check-substrate-pin sid-exceptions release-image print-substrate-sha test-build-determinism test-build-image test-layers-hardening test-build compare-images gen-base-pin
+.PHONY: parity all download image image-verified iso iso-verified verify clean distclean qemu help secretscan npu-ssdt-check test-npu-ssdt-delivery test-amd64-boot-noise kernel-debs usb-recovery-deb libdrm-debs apt-policy-deb boot-refresh-debs vendor-mirror desktop-mirror offline-mirror lint-platform gen-hooks-lists test-platform test-cygnus-branding test-boot-speed test-timesync-retry test-boot-sequence ssplugin-stage refresh-substrate check-substrate-pin sid-exceptions release-image print-substrate-sha test-build-determinism test-build-image test-layers-hardening test-build compare-images gen-base-pin
 
 all: image
 
@@ -337,22 +341,14 @@ kernel-debs:
 	    fi; \
 	    bash $(ROOT)/build/build-kernel-debs.sh; \
 	else \
-	    _want_kver="$$(tr -d '[:space:]' < "$(ROOT)/assets/kernel/mainline/KVER")"; \
-	    _have_kver="$$(ls -1 $(BUILD)/kernel-debs/linux-image-cixmini_*_arm64.deb 2>/dev/null \
-	        | head -1 \
-	        | sed -nE 's/.*linux-image-cixmini_([^_+]+)(\+[^_]*)?_arm64\.deb/\1/p')"; \
-	    if [ -z "$$_have_kver" ]; then \
-	        echo "[kernel-debs] existing set carries no linux-image-cixmini_*_arm64.deb -- rebuilding"; \
-	        bash $(ROOT)/build/build-kernel-debs.sh; \
-	    elif [ "$$_have_kver" = "$$_want_kver" ] \
-	         && bash $(ROOT)/build/check-kernel-deb-pin.sh --manifest "$(ROOT)/assets/kernel-manifest.json" "$(ROOT)/assets/kernel/mainline/KVER" "$(BUILD)/kernel-debs"; then \
-	        echo "[kernel-debs] using existing debs from $(BUILD)/kernel-debs (KVER=$$_have_kver matches assets/kernel/mainline/KVER and passes the kernel pin, revision and sha256 included)"; \
+	    if bash $(ROOT)/build/check-kernel-debs-versioned.sh $(BUILD)/kernel-debs $(ROOT) --ledger "$(ROOT)/manifests/ncz-packages.tsv"; then \
+	        echo "[kernel-debs] using existing debs from $(BUILD)/kernel-debs (complete pinned set: stable + next pairs + cixmini-boot, ledger-verified)"; \
 	        find $(BUILD)/kernel-debs -maxdepth 1 -name '*.deb' -printf '  %f\n' | sort; \
 	    else \
-	        echo "[kernel-debs] STALE: existing debs (KVER=$$_have_kver) do not match assets/kernel/mainline (KVER=$$_want_kver, revision floor from the staged dir)" >&2; \
+	        echo "[kernel-debs] existing set is not the complete pinned two-line set (stable + next pairs + cixmini-boot), carries stale/extra debs, or fails the ledger sha256 check; rebuilding" >&2; \
 	        _kdebs_ts="$$(date -u +%Y%m%d-%H%M%S)"; \
 	        if mv "$(BUILD)/kernel-debs" "$(BUILD)/kernel-debs.stale-$${_kdebs_ts}" 2>/dev/null; then \
-	            echo "[kernel-debs]   rotated stale set aside as $(BUILD)/kernel-debs.stale-$${_kdebs_ts}" >&2; \
+	            echo "[kernel-debs]   rotated incomplete set aside as $(BUILD)/kernel-debs.stale-$${_kdebs_ts}" >&2; \
 	        else \
 	            echo "[kernel-debs]   WARN: could not rotate stale set aside -- removing in place" >&2; \
 	            rm -rf "$(BUILD)/kernel-debs"; \
@@ -399,11 +395,8 @@ SINTY_DEBS_ARG := --debs-dir $(BUILD)/sinty-out
 usb-recovery-deb:
 	@if [ "$(ARCH)" != arm64 ]; then \
 		echo "[usb-recovery-deb] Sky1-only package; skipping on ARCH=$(ARCH)"; \
-	elif ! ls $(BUILD)/usb-recovery-deb/ncz-usb-recovery_*.deb >/dev/null 2>&1; then \
-		echo "[usb-recovery-deb] no package present; building it"; \
-		bash $(ROOT)/build/build-usb-recovery-deb.sh; \
 	else \
-		echo "[usb-recovery-deb] using existing package from $(BUILD)/usb-recovery-deb"; \
+		bash $(ROOT)/build/build-usb-recovery-deb.sh; \
 	fi
 
 vendor-mirror: kernel-debs usb-recovery-deb sinty-out-sync
@@ -423,11 +416,15 @@ libdrm-debs:
 # offline mirror -- NOT fetched from the live repo -- so an image build needs no publish. Always rebuilt
 # (deterministic, seconds); verify-desktop-mirror-seeds.sh then rebuilds an existing desktop mirror that lacks it or carries an older build.
 apt-policy-deb:
-	@rm -f $(BUILD)/ncz-apt-policy-deb/ncz-apt-policy_*.deb
+	@bash $(ROOT)/build/build-ncz-fixes-debs.sh ncz-boot-fixes ncz-fixes
+	@rm -f $(BUILD)/ncz-fixes-deb/ncz-console-banner_*.deb $(BUILD)/ncz-fixes-deb/ncz-efi-repair_*.deb
 	@echo "[apt-policy-deb] building ncz-apt-policy for the offline mirror"
 	@bash $(ROOT)/build/build-ncz-apt-policy-deb.sh
 
-desktop-mirror: vendor-mirror libdrm-debs apt-policy-deb
+boot-refresh-debs:
+	@bash $(ROOT)/build/build-ncz-boot-refresh-debs.sh $(ARCH)
+
+desktop-mirror: vendor-mirror libdrm-debs apt-policy-deb boot-refresh-debs
 	@if [ ! -d $(BUILD)/desktop-mirror/dists/$(shell . $(ROOT)/release.conf; printf '%s' "$$NCZ_BASE_CODENAME") ]; then \
 		echo "[desktop-mirror] missing; building desktop package closure"; \
 		bash $(ROOT)/build/build-desktop-mirror.sh; \
@@ -467,6 +464,9 @@ sid-exceptions:
 
 offline-mirror: desktop-mirror check-substrate-pin
 	@if [ ! -d $(BUILD)/forky-mirror/pool ] || \
+	    ! { read -r _boot_ver < "$(ROOT)/packaging/ncz-boot-refresh/version" && \
+	        [ -n "$$(find "$(BUILD)/forky-mirror/pool" -name "ncz-boot-refresh_$${_boot_ver}_$(ARCH).deb" -type f -print -quit)" ] && \
+	        [ -n "$$(find "$(BUILD)/forky-mirror/pool" -name "ncz-boot-install_$${_boot_ver}_all.deb" -type f -print -quit)" ]; } || \
 	    ! { [ "$(ARCH)" != "arm64" ] || \
 	      bash $(ROOT)/build/verify-local-package-versions.sh \
 	        --pool $(BUILD)/forky-mirror/pool \
@@ -503,7 +503,7 @@ $(ROOT)/assets/squashfs/desktop-hotfix.squashfs: $(LATEST_SINGULARITY_DEB)
 
 $(OUTPUT_IMAGE): $(DOWNLOADS)/$(UPSTREAM_ISO) \
 	               offline-mirror \
-	               $(ROOT)/assets/squashfs/desktop-hotfix.squashfs \
+	               $(IMAGE_HOTFIX) \
 	               $(ROOT)/assets/python311/uv \
 	               $(ROOT)/build/build-installer-image.sh \
 	               $(ROOT)/build/verify-arm64-inputs.sh \
@@ -514,6 +514,7 @@ $(OUTPUT_IMAGE): $(DOWNLOADS)/$(UPSTREAM_ISO) \
 	               $(ROOT)/manifests/net-firmware.tsv \
 	               $(ROOT)/build/iso/build-refind-esp.py \
 	               $(ROOT)/build/iso/write-usb-image.py \
+	               $(ROOT)/build/converged-manifest.py \
 	               $(PRESEED)/preseed.cfg \
 	               $(PRESEED)/late.sh \
 	               $(PRESEED)/extract-rootfs.sh \
@@ -564,6 +565,17 @@ $(OUTPUT_IMAGE): $(DOWNLOADS)/$(UPSTREAM_ISO) \
 ssplugin-stage:
 	@bash $(ROOT)/build/stage-screensaver-plugin.sh $(ARCH)
 
+.PHONY: lint lint-image-allowlist test-image-allowlist
+# Set ALLOWLIST_RANGE=BASE..HEAD when running lint or lint-image-allowlist.
+lint: lint-platform lint-image-allowlist
+
+lint-image-allowlist:
+	@test -n "$(ALLOWLIST_RANGE)" || { echo "lint-image-allowlist: ALLOWLIST_RANGE is not set; run: make lint ALLOWLIST_RANGE=BASE..HEAD" >&2; exit 2; }
+	@tools/check-image-allowlist-change.py "$(ALLOWLIST_RANGE)"
+
+test-image-allowlist:
+	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/tests -p 'test_image*.py'
+
 # Platform split (docs/PLATFORM-SPLIT-DESIGN.md): the inventory in
 # docs/platform-inventory.tsv is the source of truth; post-install/hooks.list.*
 # are generated from it and run-all.sh runs only the listed hooks.
@@ -588,6 +600,7 @@ test-magnetar-server-variant:
 	@python3 -m pytest $(ROOT)/build/iso/tests/test_write_usb_image_server_variant.py -q
 	@python3 -m pytest $(ROOT)/build/iso/tests/test_kvm_gate_server_matrix.py -q
 	@sh $(ROOT)/build/iso/tests/test-ncz-fetch-payload.sh
+	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s $(ROOT)/tools/tests -p 'test_slowproxy.py'
 	@bash $(ROOT)/build/test-kvm-gate-server.sh
 
 # SCOPE-002: the server variant treats a missing/omitting COMPONENTS record as
@@ -774,14 +787,19 @@ parity:
 	build/test-sky1-audio-policy.sh
 	build/test-sky1-media-defaults.sh
 	bash build/test-desktop-app-set.sh
+	build/test-no-blank-default.sh
 	build/test-screensaver-default.sh
 	build/test-titlebar-buttons.sh
+	build/test-build-singularity-schema-strict.sh
 	build/test-overview-dock-clearance.sh
 	build/test-screensavers-mandatory-install.sh
 	build/test-ssplugin-supply-chain.sh
 	@bash build/test-stage-screensaver-plugin-public.sh; rc=$$?; if [ $$rc -ne 0 ] && [ $$rc -ne 77 ]; then exit $$rc; fi
 	build/test-ncz-ui.sh
 	build/test-sinty-adopt.sh
+	bash build/test-ncz-sinty-scheduler.sh
+	@bash build/check-sinty-kernel-modules.sh; rc=$$?; if [ $$rc -ne 0 ] && [ $$rc -ne 3 ]; then exit $$rc; fi
+	@bash build/test-sinty-kernel-modules.sh; rc=$$?; if [ $$rc -ne 0 ] && [ $$rc -ne 3 ]; then exit $$rc; fi
 	build/test-debconf-choices.sh
 	build/test-t2-wifi-no-unload.sh
 	build/test-wpa-cfg80211-order.sh
@@ -804,9 +822,11 @@ parity:
 	bash build/test-gpu-probe-no-hang.sh
 	bash build/test-hook-watchdog.sh
 	bash build/test-amd64-cuda-gates.sh
+	bash build/test-cuda-setup-drv-mark.sh
 	build/test-arm64-freshness-gate.sh
 	bash build/test-singularity-pins.sh
 	build/test-singularity-mali-shaders.sh
+	bash build/test-singularity-patch-invariants.sh
 	@bash build/test-singularity-deb-version.sh; rc=$$?; if [ $$rc -ne 0 ] && [ $$rc -ne 77 ]; then exit $$rc; fi
 	build/test-overlay-modversions.sh
 	build/test-module-abi-gate.sh
@@ -818,6 +838,8 @@ parity:
 	build/test-sky1-kernel-discovery.sh
 	build/test-verify-drivers.sh
 	build/test-diag-busybox.sh
+	build/test-fetch-aria2c.sh
+	bash build/test-converged-fetch.sh
 	build/test-gpu-install-progress.sh
 	build/test-preseed-consistency.sh
 	build/test-early-command-shape.sh
@@ -826,6 +848,8 @@ parity:
 	build/test-firstboot-gpu.sh
 	build/test-dkms-btf-toolchain.sh
 	@bash build/test-mali-overlay-abi-guard.sh; rc=$$?; if [ $$rc -ne 0 ] && [ $$rc -ne 77 ]; then exit $$rc; fi
+	@if command -v mke2fs >/dev/null 2>&1 && command -v debugfs >/dev/null 2>&1; then bash build/test-installed-target-verifier.sh; else echo 'test-installed-target-verifier: SKIP (no e2fsprogs)'; fi
+	bash build/test-verify-dkms-shipping-kernels.sh
 	build/test-fwupd-i2c-mask.sh
 	build/test-apt-sources-offline-canary.sh
 	build/test-dkms-prep-keep-going.sh
@@ -843,6 +867,8 @@ parity:
 	bash build/test-no-pin-literals.sh
 	bash build/test-forky-inrelease-fixture.sh
 	bash build/test-ncz-apt-policy-deb.sh
+	bash build/test-ncz-fixes-debs.sh
+	bash build/test-ncz-performance-mode-gpu-pin.sh
 	bash build/test-apt-sources-hook-container.sh
 	bash build/test-ncz-cli-basics.sh
 	bash build/test-ncz-cli-install-mnemos-deps.sh
@@ -852,6 +878,7 @@ parity:
 	bash build/test-ncz-cli-install-zeroclaw.sh
 	bash build/test-ncz-agent-cli-basics.sh
 	bash build/test-ncz-agent-cli-idempotency.sh
+	bash build/test-ncz-compat-paths.sh
 	bash build/test-install-extra-local-debs.sh
 	bash build/test-desktop-mirror-local-debs.sh
 	build/test-no-debian-kernel.sh
@@ -861,16 +888,40 @@ parity:
 	bash build/test-desktop-apt-require.sh
 	bash build/test-build-inputs.sh
 	bash build/test-pin-coherence.sh
+	bash build/test-determinism-pin-current.sh
+	bash build/lint-platform.sh
 	bash build/test-kernel-revision-pin.sh
+	bash build/test-installer-base-kernel-seeds.sh
+	bash build/test-stage-hook-libs.sh
+	bash build/test-hook-lib-resolution.sh
+	bash build/test-apt-progress-shim.sh
+	bash build/test-dkms-prep-all-kernels.sh
+	bash build/test-dkms-register-all-kernels.sh
+	bash build/test-gate-phase2-root.sh
+	bash build/test-vpu-loader-dropin.sh
+	@bash build/test-failsafe-gate.sh; rc=$$?; if [ $$rc -ne 0 ] && [ $$rc -ne 77 ]; then exit $$rc; fi
+	bash build/test-reserved-usernames.sh
+	bash build/test-ensure-user.sh
+	bash build/test-ncz-sys-group.sh
+	bash build/test-link-sky1-kernels.sh
+	bash build/test-stage-sky1-kernel-debs.sh
+	bash build/test-secret-scan-gate.sh
+	@python3 -m pytest $(ROOT)/build/iso/tests/test_asset_kernel_ignore_selftests.py -q
+	@python3 -m pytest $(ROOT)/build/iso/tests/test_forky_provenance_deb_control.py $(ROOT)/build/iso/tests/test_scan_upstream_test_key.py -q
 	bash build/test-gate-chown-back.sh
 	bash build/test-fresh-clone-inputs.sh
 	bash build/test-deb-rev-defaults.sh
 	bash build/test-npu-dkms-deferral.sh
 	bash build/test-cix-deb-server-skip.sh
 	bash build/test-remote-access-wayvnc.sh
+	bash build/test-remote-access-select.sh
 	bash build/test-boot-splash-unit.sh
+	bash build/test-greeter-vt-ordering.sh
+	bash build/test-greeter-scanout-gate.sh
 	bash build/test-npu-ssdt-delivery.sh
 	bash build/test-amd64-boot-noise.sh
+	bash build/test-pam-systemd-user.sh
+	bash build/test-greetd-locale-pam.sh
 	bash build/test-hooks-fail-loudly.sh
 	$(MAKE) --no-print-directory test-cygnus-branding
 
@@ -919,6 +970,7 @@ image-ci-status:
 # CLI / plan / fingerprint / both-arch tests for the single entrypoint.
 test-build-image:
 	@bash $(ROOT)/build/test-build-image.sh
+	@bash $(ROOT)/build/test-build-converged-online.sh
 
 # Both-direction tests for the hardened layer checks
 # (build/layers-preflight.sh + build/check-layers.sh; design rule 2026-10-10).

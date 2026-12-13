@@ -112,26 +112,26 @@ done
 [ "$(grep -c '^  build [ab]:' <<<"$out")" = 8 ] && ok "dry run: two builds (A + determinism B) per cell" \
     || nok "dry run build lines: $(grep -c '^  build [ab]:' <<<"$out"), wanted 8"
 [ "$(grep -c '^  compare:' <<<"$out")" = 4 ] && ok "dry run: one compare per cell" || nok "dry run compare lines"
-! grep '^  build' <<<"$out" | grep -v -- '--no-publish' | grep -q . \
+! grep '^  build' <<<"$out" | grep -v -- '--no-publish' | grep >/dev/null . \
     && ok "every planned build carries --no-publish" || nok "a planned build lacks --no-publish"
-grep '^  build' <<<"$out" | grep -q -- '--full --sources pinned --substrate pinned' \
+grep '^  build' <<<"$out" | grep >/dev/null -- '--full --sources pinned --substrate pinned' \
     && ok "planned builds use the pinned full build" || nok "planned builds are not the pinned full build"
-grep -A6 '^cell server/amd64 ' <<<"$out" | grep '^  build a:' | grep -q 'NCZ_VARIANT=server' \
+grep -A6 '^cell server/amd64 ' <<<"$out" | grep '^  build a:' | grep >/dev/null 'NCZ_VARIANT=server' \
     && ok "server cell builds with NCZ_VARIANT=server" || nok "server cell does not set NCZ_VARIANT=server"
-grep -A6 '^cell desktop/arm64 ' <<<"$out" | grep '^  build a:' | grep -q 'NCZ_VARIANT=desktop' \
+grep -A6 '^cell desktop/arm64 ' <<<"$out" | grep '^  build a:' | grep >/dev/null 'NCZ_VARIANT=desktop' \
     && ok "desktop cell builds with NCZ_VARIANT=desktop" || nok "desktop cell does not set NCZ_VARIANT=desktop"
-grep -A6 '^cell server/arm64 ' <<<"$out" | grep '^  compare:' | grep -q -- '--payload ' \
+grep -A6 '^cell server/arm64 ' <<<"$out" | grep '^  compare:' | grep >/dev/null -- '--payload ' \
     && ok "server compare includes the Magnetar payload" || nok "server compare omits --payload"
-grep -A6 '^cell desktop/amd64 ' <<<"$out" | grep '^  compare:' | grep -q -- '--payload ' \
+grep -A6 '^cell desktop/amd64 ' <<<"$out" | grep '^  compare:' | grep >/dev/null -- '--payload ' \
     && nok "desktop compare passes --payload" || ok "desktop compare has no payload"
-grep -A6 '^cell server/amd64 ' <<<"$out" | grep '^  gates:' | grep -q 'server server-offline-negative' \
+grep -A6 '^cell server/amd64 ' <<<"$out" | grep '^  gates:' | grep >/dev/null 'server server-offline-negative' \
     && ok "server cell gates with the Magnetar KVM sets" || nok "server cell KVM sets missing"
-grep -A6 '^cell desktop/amd64 ' <<<"$out" | grep '^  gates:' | grep -q 'norescue norescue-mgmt nodesktop minimal stalefs' \
+grep -A6 '^cell desktop/amd64 ' <<<"$out" | grep '^  gates:' | grep >/dev/null 'norescue norescue-mgmt nodesktop minimal stalefs' \
     && ok "desktop cell gates with the desktop KVM sets" || nok "desktop cell KVM sets missing"
-grep '^cell desktop/amd64 ' <<<"$out" | grep -q 'hosts=amd64-builder,amd64-builder-2' \
-    && ok "amd64 cells run on the configured amd64 builders" || nok "amd64 host list: $(grep '^cell desktop/amd64 ' <<<"$out")"
-grep '^cell server/arm64 ' <<<"$out" | grep -q 'hosts=arm64-builder' \
-    && ok "arm64 cells run on the configured arm64 builders" || nok "arm64 host list: $(grep '^cell server/arm64 ' <<<"$out")"
+grep '^cell desktop/amd64 ' <<<"$out" | grep >/dev/null 'hosts=hydra,typhon' \
+    && ok "amd64 cells run on an amd64 build host" || nok "amd64 host list: $(grep '^cell desktop/amd64 ' <<<"$out")"
+grep '^cell server/arm64 ' <<<"$out" | grep >/dev/null 'hosts=ultra' \
+    && ok "arm64 cells run on an arm64 build host" || nok "arm64 host list: $(grep '^cell server/arm64 ' <<<"$out")"
 grep -q "^lock: $NCZ_BUILD_LOCK" <<<"$out" && ok "the plan names the host build lock" || nok "the plan omits the lock"
 grep -q "^marker: $NCZ_IMAGE_CI_MARKER_DIR/ncz-image-ci-matrix" <<<"$out" && ok "the plan names the Hive busy marker" || nok "the plan omits the marker"
 [ ! -e "$NCZ_IMAGE_CI_ROOT" ] && ok "dry run created no run root" || nok "dry run created $NCZ_IMAGE_CI_ROOT"
@@ -149,7 +149,7 @@ for (v, a), c in cells.items():
     assert c["compare"], c
     assert c["payload_compare"] == (v == "server"), c
     assert all("--no-publish" in b["command"] for b in c["builds"])
-assert cells[("server", "arm64")]["hosts"] == ["arm64-builder", "arm64-builder-2"], cells[("server", "arm64")]["hosts"]
+assert cells[("server", "arm64")]["hosts"] == ["ultra", "fedora"], cells[("server", "arm64")]["hosts"]
 PY
 n="$(bash "$M" --json --no-determinism 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(sum(len(c["builds"]) for c in d["cells"]), sum(1 for c in d["cells"] if c["compare"]))')"
 [ "$n" = "4 0" ] && ok "--no-determinism: one build per cell, no compare" || nok "--no-determinism plan: $n"
@@ -286,7 +286,7 @@ rm -f "$L2/server-$other/run-a/provenance.result"
 st="$(bash "$M" --status --repo "$F" --from "$L1" --from "$L2" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && grep -q "^server .*built" <<<"$st" && ! grep -q "^server .*deterministic.*deterministic" <<<"$st" \
     && ok "status: a cell without a provenance PASS is only 'built', candidate incomplete" || nok "status rc=$rc: $st"
-printf 'dest=artifact-store:images\n' > "$L1/desktop-$HARCH/shipped"
+printf 'dest=STUDIO:~/Projects/ncz-images\n' > "$L1/desktop-$HARCH/shipped"
 st="$(bash "$M" --status --repo "$F" --from "$L1" --from "$L2" --json 2>&1)"
 python3 -I - "$st" "$HARCH" "$other" <<'PYX' && ok "status --json: per-cell state incl. shipped, complete=false" || nok "status --json: $st"
 import json, sys

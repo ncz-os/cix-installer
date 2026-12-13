@@ -6,7 +6,7 @@
 # derived from it) that several committed files depend on.  Doing it by hand on
 # a builder -- refresh one arch, copy HEAD around, edit the ledger, forget a
 # file, commit half of it -- is how C1/C7 happen: R1 shows the pipeline itself
-# rewriting manifests/base.pin for ONE arch on a build host, and T item 4 is a commit
+# rewriting manifests/base.pin for ONE arch on an arm64 build host, and T item 4 is a commit
 # with only the amd64 half.  This script does the whole re-pin in one
 # invocation and one commit, or it changes nothing:
 #
@@ -168,6 +168,9 @@ PIN_FILES=(manifests/base.pin release.conf manifests/forky-snapshot.tsv
 # keyring is what pin-snapshot-suites.py verifies the suites against, and its
 # digest must not change in a re-pin (the keyring is reviewed separately).
 PIN_CONTEXT=(manifests/keys/debian-archive-keyring.gpg
+            # refresh-substrate.sh verifies the netinst SHA256SUMS signature against
+            # this committed CD signing key, so the scratch tree needs it.
+            manifests/keys/debian-testing-cd-signing.gpg
             # gen-base-pin.sh content-pins these ledgers (a pin that omitted an
             # authoritative source would look valid but not pin it), so they are
             # pin INPUTS: copied into the scratch tree, never rewritten by a re-pin.
@@ -228,10 +231,20 @@ copy_pin_files() {
         [ -e "$HERE/../$p" ] || continue
         cp -RPp "$HERE/../$p" "$WORK/$p" 2>/dev/null || true
     done
+    # The gates also read tracked files outside the lists above (manifests/,
+    # build/iso/, post-install/, preseed/ ...): copy every tracked file the
+    # scratch tree does not have yet, so it is the tree a re-pin is reviewed in.
+    # Files already copied (the pin set, which a re-pin rewrites) are kept.
+    local tf
+    while IFS= read -r -d "" tf; do
+        [ -e "$WORK/$tf" ] || [ -L "$WORK/$tf" ] && continue
+        mkdir -p "$WORK/$(dirname "$tf")"
+        cp -pP "$ROOT/$tf" "$WORK/$tf" 2>/dev/null || true
+    done < <(git -C "$ROOT" ls-files -z)
     # every build/*.sh plus build/lib: a gate that sources a sibling must find it
     local src_root
     src_root="$(cd "$HERE/.." && pwd)"
-    for p in "$src_root"/build/*.sh; do
+    for p in "$src_root"/build/*.sh "$src_root"/build/*.py; do
         [ -e "$p" ] || continue
         cp -p "$p" "$WORK/build/"
     done
@@ -364,7 +377,8 @@ else
         next="$WORK/.repin/sid-exceptions.$arch.tsv"
         cp -p "$cur" "$next"
         # Only the EXTRA flags: ledger_per_arch supplies arch/snapshot/ledger.
-        args=(--require-accepted)
+        args=()
+        if [ "$ACCEPT_NEW" = 1 ]; then args+=(--accept-new-exceptions); else args+=(--require-accepted); fi
         [ -n "$REVIEW_BY" ] && args+=(--review-by "$REVIEW_BY")
         say "classify $arch against $NEW_SNAP"
         # One run per arch: the classifier names every new row on stderr and
@@ -465,6 +479,15 @@ if [ -n "$BUILD_INPUTS_DIR" ] && [ -f "$BUILD_INPUTS_DIR/build-inputs.info" ]; t
         while IFS=$'\t' read -r a d; do
             case " $ARCH_LIST " in *" $a "*) need_rebuild+=("manifests/build-inputs.tsv:$d ($a, staged rows say '${at:-no stamp}')") ;; esac
         done < <(list_rootfs_rows "$WORK/manifests/build-inputs.tsv")
+    fi
+    # determinism.pin records the sha256 of manifests/build-inputs.tsv: it was
+    # generated above from the OLD manifest, so regenerate it now that the staged
+    # rows replaced that file (else check-pin-coherence reports a stale digest).
+    if [ "${#need_rebuild[@]}" -eq 0 ] && [ -x "$WORK/build/gen-base-pin.sh" ]; then
+        say "gen-base-pin.sh again: the staged build-inputs rows changed manifests/build-inputs.tsv"
+        ( cd "$WORK" && bash "$WORK/build/gen-base-pin.sh" ) 2>&1 | sed 's/^/    /'
+        rc="${PIPESTATUS[0]}"
+        [ "$rc" = 0 ] || die 1 "gen-base-pin.sh failed after staging the rebuilt inputs (rc=$rc). Nothing was changed in $ROOT."
     fi
 fi
 if [ "${#need_rebuild[@]}" -gt 0 ]; then

@@ -1,0 +1,3 @@
+# NCZ-OS: auto-relocate a USB stick's backup GPT header when it shows the
+# hybrid-ISO-on-oversized-media mismatch. See 39-usb-gpt-autofix.sh.
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_BUS}=="usb", RUN+="/usr/bin/systemctl --no-block start ncz-usb-gpt-autofix@%k.service"

@@ -1,0 +1,97 @@
+#!/bin/sh
+# ncz-backlight-default -- first-boot laptop brightness default. Run by
+# ncz-backlight-default.service before greetd.
+set -u
+MARK=/var/lib/ncz/backlight-default-applied
+COUNTER=${NCZ_BACKLIGHT_TIMEOUT_FILE:-/var/lib/ncz/backlight-default-timeouts}
+is_laptop() {
+    # SMBIOS chassis types that are actually portable: 8 Portable, 9 Laptop,
+    # 10 Notebook, 11 Hand Held, 14 Sub Notebook, 30 Tablet, 31 Convertible,
+    # 32 Detachable. 8 was missing, and the DELL Inspiron 5521 reports 8 -- so
+    # the reference weak host skipped this default entirely and booted at 7 %
+    # brightness (measured 2026-10-28: chassis_type=8, brightness 342/4882, no
+    # /var/lib/ncz marker because the script exited here).
+    for t in "$(tr -d '\000' < /sys/class/dmi/id/chassis_type 2>/dev/null)" \
+             "$(tr -d '\000' < /sys/devices/virtual/dmi/id/chassis_type 2>/dev/null)"; do
+        case "$t" in
+            8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) return 0 ;;
+        esac
+    done
+    # Some laptops report a desktop chassis code or omit it. A battery
+    # qualifies the machine only when a backlight node is already present.
+    for b in /sys/class/power_supply/BAT*; do
+        [ -e "$b" ] || continue
+        for panel in /sys/class/backlight/*; do
+            [ -e "$panel/max_brightness" ] && return 0
+        done
+    done
+    return 1
+}
+# Preserve user settings after the first run.
+[ -e "$MARK" ] && exit 0
+is_laptop || exit 0
+
+find_panel() {
+    for b in /sys/class/backlight/*; do
+        [ -r "$b/max_brightness" ] && [ -w "$b/brightness" ] || continue
+        mx=$(cat "$b/max_brightness" 2>/dev/null) || continue
+        case "$mx" in '' | *[!0-9]*) continue ;; esac
+        # USB/ACPI dummies have fewer than 16 levels.
+        [ "$mx" -ge 16 ] && { dev="$b"; return 0; }
+    done
+    return 1
+}
+
+wait_s=${NCZ_BACKLIGHT_WAIT_S:-20}
+case "$wait_s" in *[!0-9]*) wait_s=20 ;; esac
+count=0
+if [ -r "$COUNTER" ]; then
+    count=$(cat "$COUNTER" 2>/dev/null) || count=0
+    case "$count" in 1 | 2 | 3) ;; *) count=0 ;; esac
+fi
+# Cap the wait across boots: after three consecutive timeouts skip it on
+# later boots (a single probe only). The counter file is readable and
+# overridable for tests.
+record_timeout() {
+    local c tmp
+    c=$(cat "$COUNTER" 2>/dev/null) || c=0
+    case "$c" in '' | *[!0-9]*) c=0 ;; esac
+    c=$((c + 1))
+    [ "$c" -gt 3 ] && c=3
+    install -d -m 0755 "$(dirname "$COUNTER")"
+    tmp="${COUNTER}.$$"
+    if (umask 077; printf '%s\n' "$c" > "$tmp") && mv -f "$tmp" "$COUNTER"; then
+        :
+    else
+        rm -f "$tmp"
+    fi
+    logger -t ncz-backlight-default "no usable panel backlight after ${wait_s}s; timeout $c of 3" 2>/dev/null || true
+    if [ "$c" -ge 3 ]; then
+        logger -t ncz-backlight-default "stopping waits after three timeouts" 2>/dev/null || true
+    fi
+}
+if [ "$count" -ge 3 ]; then
+    # after three timeouts, skip waiting but still probe once
+    if ! find_panel; then
+        exit 0
+    fi
+    # skip wait loop, panel already found
+else
+    elapsed=0
+    while ! find_panel; do
+        if [ "$elapsed" -ge "$wait_s" ]; then
+            record_timeout
+            exit 0
+        fi
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+fi
+target=$((mx * 40 / 100))
+[ "$target" -ge 1 ] || exit 0
+if [ "$(cat "$dev/brightness" 2>/dev/null)" -lt "$target" ] 2>/dev/null; then
+    echo "$target" > "$dev/brightness" 2>/dev/null || true
+    logger -t ncz-backlight-default "first boot on a laptop: brightness raised to $target ($(cat "$dev/max_brightness"))" 2>/dev/null || true
+fi
+install -d -m 0755 /var/lib/ncz
+touch "$MARK" && rm -f "$COUNTER"

@@ -14,19 +14,30 @@ assets/agent-images/	common	-	agent OCI image staging notes
 assets/agent-stack/	common	-	quadlet container definitions
 build/lib/installer-network-inputs.sh	common	-	pinned fetch of the installer image network inputs (M9 step 2, docs/BUILD-STABILITY.md)
 build/test-about-logo-mark.sh	common	-	MINOR-006: proves the square Cygnus mark (tokens, sizes, reproducible from make-cygnus-mark.py) is installed by 55-greeter.sh into the sized hicolor dirs under the LOGO name and never as scalable (greeter wordmark kept), and that shell patch 0025 is queued
+build/test-advanced-partitioning.sh	common	-	proves the advanced-partitioning layout gate accepts a valid layout (ESP, root, optional rescue) and rejects missing root, ESP or rescue, an undersized rescue partition and a layout on the installer medium disk
 build/test-build-image-dev-bind.sh	common	-	NG-NC-03: the host /dev must not leak into package-installing container stages
+build/test-build-singularity-script-quoting.sh	common	-	build-singularity.sh BUILD_SCRIPT quoting: the single-quoted container script evaluates under set -u and keeps its literal patterns
 build/test-console-saver-single-owner.sh	common	-	exactly one install step may write ncz-console-saver.service (2026-11-14 hook-48/61 ordering-cycle guard)
 build/test-gpu-switcher-compat-guard.sh	sky1	-	regression guard for ncz-gpu-switcher: the switcher must never enable/disable 01-cixgpu-compat.conf (runs the real switcher in a stubbed sandbox; fails if the userspace_mali re-enable of the Mesa-24/26 collision stack returns)
 build/test-installer-image-network-pin.sh	common	-	M9 step 2: the installer image fetches its d-i network inputs pinned and cached
+build/test-installer-disk-consistency.sh	common	-	PR5: one consistent disk label (model, size, device, serial) on every installer page; runs the real chooser blocks against a fake sysfs tree
+build/lib/gate-boot-evidence.sh	common	-	what the KVM install gate accepts as proof the installed kernel started and where it reads the booted version
+build/test-gate-boot-evidence.sh	common	-	gate-boot-evidence.sh against the old layout, the A/B layout, a kernel banner and a stuck bootloader
+build/test-install-timing.sh	common	-	installer timing, payload linking, Claude prefetch and dpkg I/O tests
+build/test-install-t2-kernel-headers.sh	amd64	-	tests post-install/lib/install-t2-kernel-headers.sh against a fake dpkg/apt tree (shipped kernel list, missing headers, apt failure)
+build/test-profile-chooser.sh	common	-	proves the installer profile dialog (Desktop or Server, default desktop) records the choice and only then offers the recovery container and rescue partition options, with no desktop-environment choice
+build/test-sky1-dkms-modules.sh	sky1	-	tests build/check-sky1-dkms-modules.sh on a fake KVM gate tree
+build/test-sky1-boot-entries.sh	sky1	-	P2b: Sky1 systemd-boot entries from the two-line contract (flavour default + Stable/Edge extra, pinned rescue/recovery, initrd-preserving ESP wipe); sandboxed generator, negative + broken-generator control cases
+build/test-sky1-installer-inputs.sh	sky1	-	P2b: Sky1 installer kernel resolver + modules-KVER gate from build-installer-image.sh (contract INSTALLER_LINE pin, deterministic dated-dir choice, mismatch rejection); no network
+build/test-t2-dkms-for-kernels.sh	amd64	-	tests build/check-t2-dkms-for-kernels.sh: forced build for the shipped kernel list and failure modes
 build/test-mali-only-image.sh	common	-	one GPU driver (vendor Mali) on desktop and server, no Panthor boot option (operator 2026-11-14)
 build/test-no-panthor-boot.sh	common	-	Mali-only boot menu: no Panthor entry, any-case Panthor default discarded (operator 2026-11-16)
 build/test-sky1-mali-only-74.sh	common	-	sky1 7.4 line: Mali-only kernel pin, no 7.3.x rows, Panthor entry removed at the source (operator 2026-11-16)
 build/test-priv-xtrace.sh	common	-	the sudo password must never reach an xtrace log
 build/test-publish-release-gitlab.sh	common	-	mocked-curl regression test for tools/publish-release-gitlab.sh (dry run, per-architecture packages and link folders, sha256 verification, layout refusals, idempotent re-run, stable link paths, per-package retention, token handling)
 build/test-release-parity.sh	common	-	mocked GitHub+GitLab regression test for tools/check-release-parity.sh, tools/sync-release-pages.sh and tools/check-release-links.sh (parity diffs, release layout and group order, one release page per forge, gates, retirement, stable links, join script, token handling)
-build/test-stage-release.sh	common	-	regression test for tools/stage-release.sh (staging layout, part sizes, checksum files, refusal of partial or mismatched inputs)
-build/test-public-binaries-manifest.sh	common	-	checks manifests/public-binaries.tsv: every listed binary exists with its recorded size and sha256, none is 100 MiB or larger, each has a licence and a source
 build/test-ncz-cli-basics.sh	common	-	shell-level test for the embedded ncz CLI (parses, help, exit codes, status on non-systemd hosts)
+build/test-ncz-compat-paths.sh	common	-	legacy-path compat contract (fresh symlink, upgrade merge, no-overwrite, idempotence, repair)
 build/test-ncz-cli-embedder.sh	common	-	embedder/model-pull/status wiring for ncz install mnemos (HuggingFace sha256, SQLite backfill, status labels)
 build/test-ncz-cli-install-zoder.sh	common	-	ncz install zoder guards (arch dispatch, pinned sha256, smoke test, offline diagnostic, public-safe config template)
 build/test-ncz-cli-install-zeroclaw.sh	common	-	ncz install zeroclaw alias delegation to ncz agent install zeroclaw
@@ -35,6 +46,7 @@ build/test-ncz-agent-cli-idempotency.sh	common	-	idempotency contract for `ncz a
 build/test-ncz-cli-install-mnemos-deps.sh	common	-	manifest closure + post-install guards for `ncz install mnemos` (uidmap, sudoers, staged quadlets, audit-token bootstrap)
 assets/audio/	sky1	-	Sky1 audio autoswitch (ncz-sky1-audio-autoswitch)
 assets/branding/	common	-	logos, icon theme, wallpapers, quotes
+assets/claude-code/	common	-	pinned Claude Code npm package.json and package-lock.json for the hash-locked image-build install (pinned-installs work)
 assets/branding/tour-slides/85-ncz-chromium-vpu.slide	sky1	-	NCZ Chromium VPU tour slide; installed only on arm64/Sky1 (the platform that ships chromium-ncz-sky1); gated in post-install/51-ncz-tour-slides.sh
 assets/branding/singularity-theme/	common	-	installable Cygnus Singularity theme + generated gschema override (staged by both ISO build paths)
 branding/cygnus/	common	-	Cygnus 26.10 branding tree (theme assets + generators + generated consumer files)
@@ -50,6 +62,18 @@ assets/diag/busybox-amd64	amd64	-	static busybox for failsafe console (x86_64)
 assets/diag/busybox-arm64	sky1	-	static busybox for failsafe console (aarch64)
 manifests/di-build-markers.tsv	common	-	the d-i build-marker records (debian-installer cdrom-<variant>-<stamp>) the substrate provenance scan accepts by identity only, each tied to the base.pin substrate sha256
 manifests/diag-busybox.tsv	common	-	origin pin (Debian forky busybox-static deb + binary sha256) of assets/diag/busybox-<arch>
+assets/fetch/aria2c-amd64	amd64	-	static aria2c 1.37.0, payload downloader of converged installer media (x86_64); pinned in manifests/fetch-aria2c.tsv
+assets/fetch/aria2c-arm64	sky1	-	static aria2c 1.37.0, payload downloader of converged installer media (aarch64); pinned in manifests/fetch-aria2c.tsv
+assets/fetch/aria2c-amd64.buildinfo	amd64	-	build record of assets/fetch/aria2c-amd64 (package versions, patches, features)
+assets/fetch/aria2c-arm64.buildinfo	sky1	-	build record of assets/fetch/aria2c-arm64 (package versions, patches, features)
+assets/fetch/licenses/	common	-	licence texts and source pointers staged with the static aria2c (GPL-2.0, OpenSSL exception, Apache-2.0, musl notice)
+manifests/fetch-aria2c.tsv	common	-	pin of the static aria2c: upstream source tarball sha256 and per-arch binary sha256 and size
+build/build-aria2c-static.sh	common	-	build recipe of the static aria2c (Alpine/musl container pinned by digest, pinned source and packages); not run by image builds
+build/aria2c/	common	-	source patches applied by build/build-aria2c-static.sh
+build/stage-fetch-aria2c.sh	common	-	check the committed static aria2c against its pin (sha256, arch, static, version, build record, licence texts) / install a new build
+build/test-fetch-aria2c.sh	common	-	static aria2c pin check with tamper controls; recipe refuses an unpinned source; fetch helper names no payload host
+tools/slowproxy.py	common	-	fault-injecting HTTP server for download tests (rate, latency, resets, stall, Range ignored, damaged range, HTTP 429/503)
+tools/tests/test_slowproxy.py	common	-	tests of tools/slowproxy.py fault injection and its upstream-status check
 build/stage-diag-busybox.sh	common	-	check / fetch / repin the diag busybox from the pinned Debian snapshot (sha256 + provenance-verified)
 assets/docs/	common	-	on-image documentation
 assets/dracut/	sky1	-	Sky1 dracut configuration
@@ -66,7 +90,10 @@ assets/kernel/	sky1	-	Sky1 kernel staging, mali/panthor/vpu/npu overlays, patche
 assets/kernel/.gitkeep	common	-	placeholder
 assets/kernel/amd64-stable/	amd64	-	amd64 unified 7.3 default kernel KVER stamp
 assets/kernel/amd64-stable-manifest.json	amd64	-	amd64 default 7.3 kernel artifact manifest (sha256, provenance)
+assets/kernel/installer/	common	-	installer kernel contract stamps (KERNEL-LINES INSTALLER_LINE pointers read by the static installer-kernel-gate)
+assets/kernel/recovery/	common	-	recovery/rescue kernel contract stamps (KERNEL-LINES RECOVERY_LINE pointers; shared KVER plus per-arch KVER.<arch> siblings)
 assets/kernel/mainline.release	sky1	-	staged Sky1 kernel release name; build/link-kernel-mainline.sh links assets/kernel/mainline to it under the site kernel-staging pool
+assets/kernel/stable.release	sky1	-	staged Sky1 stable-line kernel release name; build/link-kernel-mainline.sh --name stable links assets/kernel/stable to it under the site kernel-staging pool
 assets/kernel/sky1-manifest.json	sky1	-	Sky1 r286 7.3 default kernel artifact manifest (sha256, provenance)
 assets/kernel/t2gmux/	amd64	t2	T2 gmux DKMS source
 assets/kernel/t2gmux/patches/	amd64	t2	local hardening patches applied by DKMS (t2gmux G2/G3/G4)
@@ -79,19 +106,18 @@ assets/kernel/t2thunderbolt/	amd64	t2	T2 Thunderbolt DKMS source
 assets/keys/	common	-	OTA archive keyring and cosign key
 assets/models/	sky1	-	.cix NPU model bundle
 assets/ncz-cli.sh	common	-	ncz CLI helper staged by 46-ncz-cli
+assets/ncz-compat-paths.sh	common	-	legacy-path compat contract (ncz_migrate_compat_dir) mirrored in the 46-ncz-cli embed
 assets/npu/	sky1	-	NPU embed server and SSDT source
 assets/nvidia/	amd64	nvidia-cuda	NVIDIA CUDA apt keyring
 assets/perf/	sky1	-	ncz-perf-activity for ncz-performance-mode
 assets/refind/	common	-	rEFInd theme art and icons
-assets/refind/ncz-refind-refresh-amd64.sh	amd64	-	rEFInd refresh for amd64 kernels (T2-gated: rescue accelerator blacklist keeps amdgpu on a T2 Mac; mce=nobootlog on the Default entry only)
-assets/refind/ncz-refind-refresh.sh	sky1	-	rEFInd refresh for Sky1 kernels (Image-cixmini, MS-R1 gating)
 assets/refind/refind_aa64.efi	sky1	-	rEFInd arm64 binary
 assets/refind/refind_x64.efi	amd64	-	rEFInd x86_64 binary
-assets/refind/zz1-ncz-refind-refresh-amd64	amd64	-	kernel postinst hook for amd64 rEFInd refresh
 assets/refind/ncz-t2-detect.sh	amd64	t2	DMI-based Apple T2 detection helper (ncz_is_t2_hardware / ncz_t2_pci_bridge_present / ncz_t2_detect_detail); sourced by the amd64 rEFInd refresh (gates the rescue blacklist; pcie_ports=compat removed 2026-10-06) and by post-install/56-t2-dkms.sh; single source of truth for the T2 model list; also carries the table-driven per-laptop DMI quirk helper (ncz_dmi_quirk_matches; today pcie_ports=native on the ASUS ROG Zephyrus M15 GU502LV), same NCZ_DMI_ROOT override and fail-closed rule
 assets/rescue/	common	-	rescue notes
 assets/singularity/	common	-	Singularity patch series
 assets/sinty-nm/	common	-	sinty-nm service files
+assets/sinty-scheduler/	mixed	-	Sinty scheduler service files: upstream unit, D-Bus activation file and bus policy, polkit action, fsync-heavy list (singularityos-lab/sinty-scheduler f94210b3d2f0, unmodified) and the ncz-performance tool; the daemon build is a gitignored pinned input
 assets/sky1-firmware/	sky1	-	gitignored Sky1 firmware blob input
 assets/ssh-udebs/amd64/	amd64	-	amd64 d-i ssh udebs
 assets/ssh-udebs/arm64/	sky1	-	arm64 d-i ssh udebs
@@ -111,7 +137,7 @@ build/build-dkms-debs.sh	sky1	-	packages CIX accelerator DKMS sources
 build/build-forky-mirror.sh	common	-	profile-matched forky offline closure
 build/build-gst-cix.sh	sky1	-	CIX GStreamer plugins out of tree
 build/build-installer-image.sh	common	-	shared raw-GPT image orchestration for amd64 and arm64
-build/build-kernel-debs.sh	sky1	-	debianizes the the MS-R1 kernel
+build/build-kernel-debs.sh	sky1	-	debianizes the MS-R1 kernel
 build/build-libdrm-debs.sh	sky1	-	libdrm with NCZ ACPI platform fix for Sky1 GPU
 build/build-mgmt-rootfs.sh	sky1	-	server management rootfs from arm64 mgmt.pkgs
 build/build-npu-ssdt.sh	sky1	-	NPU ACPI SSDT early CPIO
@@ -133,6 +159,7 @@ build/check-extract-rootfs-consistency.sh	common	-	extract-rootfs consistency ga
 build/check-default-kernel.sh	common	-	7.3.3 default-kernel gate: boot evidence must name the 7.3.3 default from assets/kernel/default-kernel.json or the build fails (2026-11-12 01:35Z order)
 build/test-default-kernel-gate.sh	common	-	proves check-default-kernel.sh fires on a wrong default and passes on the 7.3.3 record (red-then-green)
 build/check-kernel-deb-pin.sh	sky1	-	pins Sky1 kernel debs to the mainline KVER
+build/check-kernel-debs-versioned.sh	sky1	-	Makefile kernel-debs reuse check: build/kernel-debs must carry both pinned versioned Sky1 pairs (stable + next, image + headers) named by KERNEL-LINES PKG_* rows
 build/check-pin-coherence.sh	common	-	M3 static check: base.pin/release.conf/forky-snapshot/determinism snapshot agree, sid-exceptions and rootfs rows at the pin, Sky1 kernel revision == kernel-manifest.json == ledger, tracked assets/ debs have ledger rows
 build/singularity-pins.sh	common	-	Singularity upstream pin reader: validate, pinned clone/checkout, patch-queue check against pins
 build/stage-accel-overlays.sh	sky1	-	builds and stages the mali/panthor/vpu/npu overlays for a kernel; fails on compile error or CRC/source mismatch
@@ -142,6 +169,7 @@ build/test-patch-singularity-scenefx.sh	common	-	local-fixture test of the Scene
 build/refresh-singularity-sources.sh	common	-	`refresh-sources` stage resolver: --sources latest|pinned freezes the singularity upstream pins (+ labwc SceneFX/wlroots wraps) and records every SHA in source-resolution.json; latest is the --full/--rebuild-desktop default
 build/test-singularity-shaders-gate.sh	common	-	both-direction tests for check-singularity-shaders.sh: a quoted #error, a non-ELF, and a shader-less binary all FAIL closed
 build/test-singularity-mali-shaders.sh	common	-	offline regression gate for the Radxa Orion O6N/Mali SceneFX black-screen: asserts check-singularity-shaders.sh fails closed (quoted #error, non-ELF, missing) and the scenefx patch de-quotes only the two #error lines
+build/test-singularity-patch-invariants.sh	common	-	asserts the greeter patch's auth_prompt is a fixed array written only by a bounded copy, and the nearby patch closes the replaced link before overwriting the map entry
 build/check-singularity-shaders.sh	common	-	static gate: fails a payload build if the staged labwc embeds a quoted-`#error` SceneFX shader (the CIX libmali regression)
 build/test-verify-dkms-deb-sources.sh	sky1	-	verify-dkms-deb-sources test (stale-deb gate, overlay stamps)
 build/verify-dkms-deb-sources.py	sky1	-	fails when a staged accelerator DKMS deb payload differs from the assets source (stale debs)
@@ -172,6 +200,7 @@ build/iso/tests/prove-arm64-stage2-fixes.py	sky1	-	arm64 stage-2 proof
 build/iso/write-usb-image.py	common	-	USB image writer
 build/kernel-manifest.py	sky1	-	Sky1 accelerator module overlay manifest
 build/kernel-port-watch.sh	sky1	-	Sky1 kernel forward-port watcher
+build/kvm-display-scale-check.sh	common	-	KVM check that the installed desktop picks the panel-density scale, cursor size and font dpi (greeter and session)
 build/kvm-gate-dead-manifest.sh	common	-	rewrites the pinned URL authorities in a run copy's NCZDATA ncz-fetch-payload.manifest to a refused endpoint (KVM gate negative run; names, sha256s and modes preserved, read-back verified)
 build/test-kvm-gate-dead-manifest.sh	common	-	shell test for kvm-gate-dead-manifest.sh (ext4 round-trip, pins dead-ended, non-URL fields preserved entry-by-entry, a dead pin fails the real fetcher loudly)
 build/kvm-install-gate-gpt.sh	common	-	architecture-generic KVM gate for raw GPT images
@@ -189,7 +218,6 @@ build/ncz-yocto.sh	sky1	-	Yocto bootstrap for the CIX vendor stack
 build/npu-ssdt-gate.sh	sky1	-	NPU SSDT gate
 build/test-npu-ssdt-delivery.sh	sky1	-	proves the MS-R1 NPU SSDT is actually DELIVERED into the initrd: iasl compile, uncompressed newc early-CPIO layout, DMI gate both directions, idempotency, and that the dracut module / initramfs-tools hook act only on an MS-R1
 manifests/network-inputs.tsv	common	-	pinned installer network-inputs definitions (M9 step 2)
-manifests/public-binaries.tsv	common	-	the binary files this release tree carries (size, sha256, what, licence, source); checked by build/test-public-binaries-manifest.sh
 post-install/lib/npu-ssdt.sh	sky1	-	shared MS-R1 NPU-SSDT decision helper + early-CPIO builder (DMI-gated, same allow-list convention as ncz_efi_rt_workaround)
 assets/dracut/modules.d/91ncz-npu-ssdt/	sky1	-	dracut module that stages the NPU SSDT .aml and builds the uncompressed early CPIO on every initrd rebuild
 assets/initramfs/hooks/ncz-npu-ssdt	sky1	-	initramfs-tools hook: stages kernel/firmware/acpi/ssdt-npucre.aml into the initramfs root
@@ -202,6 +230,9 @@ build/platform-deny-patterns.txt	common	-	tokens that must not appear in COMMON 
 build/port-series.sh	sky1	-	Sky1 kernel patch series replay
 build/preflight-freshness-gate.sh	mixed	-	freshness gate with arm64 and amd64 checks (41/36 refs); TODO split per platform
 build/preflight-sbom-check.sh	common	-	arch-scoped SBOM preflight
+build/sbom-profiles.sh	common	-	SPDX SBOMs for the converged medium's profiles: one for the shared base, one per profile layer set and one installed set per profile and architecture; validates that the server installed set carries no desktop package and that both installed sets are reconstructible from their base and layer SBOMs
+build/test-sbom-profiles.sh	common	-	proves build/sbom-profiles.sh: the SPDX rules fire on a server installed set that carries a desktop package, a non-SPDX document is refused, the installed set is the base plus precisely the selected layers, the store layout and mode, and a missing syft fails closed
+build/fixtures/sbom-profiles/	common	-	small SPDX 2.3 fixtures for the profile SBOM test, with their generator
 build/publish-amd64-kernel.sh	amd64	-	publishes amd64 kernels to the project build store staging
 build/release-kernel.sh	sky1	-	Sky1 kernel release
 build/release-ota.sh	sky1	-	OTA release
@@ -222,6 +253,7 @@ build/stage-canonical-assets.sh	sky1	-	restages CIX-NCZ gitignored blobs (183 ar
 build/stage-kernel.sh	sky1	-	stages a Sky1 kernel
 build/stage-screensaver-plugin.sh	common	-	copies the pinned ncz-screensavers-plugin deb from the project build store into build/ncz-screensavers-out (sha256 + control fields checked); make ssplugin-stage
 build/systemd/	common	-	singularity patch reconcile units
+build/test-cuda-setup-drv-mark.sh	amd64	nvidia-cuda	ncz-cuda-setup attributes a DKMS failure to the install attempt by a make.log content snapshot, never a same-clock-tick mtime race
 build/test-amd64-cuda-gates.sh	amd64	nvidia-cuda	AMD64 dynamic NVIDIA driver + CUDA gate tests (Turing plan, R580 plan, Kepler skip, ncz-cuda-setup simulation, removals refused, status/retry/park/backoff, toolkit resolved from the index, driver fallback ladder and all-fail path, DKMS compile-failure record and same-inputs back-off, content-matched DKMS patches with the real patch, apt hooks, installed-target fixture, chooser)
 build/test-nvidia-dkms-patch-build.sh	amd64	nvidia-cuda	Build-level test (container on a build host, SKIP without podman/docker or headers): stock NVIDIA DKMS source (any version) fails against CONFIG_CGROUP_DMEM=y 7.3 headers, the patches ncz-cuda-setup dkms-stage selects by content build all five modules
 build/test-amd64-dracut-isolation.sh	amd64	-	amd64 base must not stage the Sky1 dracut config (static checks + the real staging loop)
@@ -246,15 +278,25 @@ build/test-installed-target-verifier.sh	sky1	-	installed-target arm64 verifier t
 build/test-dkms-status-parse.sh	sky1	-	dkms status parser test for the kernel-debs headers postinst
 build/test-dkms-btf-toolchain.sh	common	-	base manifests ship dwarves (pahole) next to dkms
 build/test-fwupd-i2c-mask.sh	sky1	-	fwupd-i2c.conf mask test (25-cix-proprietary)
-build/test-fresh-clone-inputs.sh	common	-	a fresh clone stages every build input: the ncz-screensavers engine deb + arm64 sky1-firmware/cix-debs are pinned in build-inputs.tsv / the the project build store store, and the pipeline stages the amd64 installer kernel (r203 open items)
+build/test-fresh-clone-inputs.sh	common	-	a fresh clone stages every build input: the ncz-screensavers engine deb + arm64 sky1-firmware/cix-debs are pinned in build-inputs.tsv / the project build store store, and the pipeline stages the amd64 installer kernel (r203 open items)
 build/test-gate-chown-back.sh	common	-	the privileged KVM/provenance gates chown their run-dir scratch back to the invoking user on every exit path, preserving the exit status (r203 open items)
 build/test-apt-sources-offline-canary.sh	common	-	24-apt-sources offline live-update canary test
 build/test-dkms-prep-keep-going.sh	sky1	-	79-dkms-prep modules_prepare keep-going test
 build/test-headers-prepare-pristine.sh	sky1	-	modules_prepare on the installed header tree keeps the kernel's Kconfig output byte-for-byte (headers postinst, 79-dkms-prep, 10-our-kernel)
 build/test-kernel-hook-no-downgrade.sh	sky1	-	10-our-kernel installs zstd and its libraries from the pool without downgrading a package the installer already upgraded
 build/test-kernel-deb-pin.sh	sky1	-	Sky1 kernel deb pin test
+build/test-kernel-debs-versioned.sh	sky1	-	Makefile kernel-debs reuse-decision fixtures: both pinned versioned pairs pass; missing line / wrong revision / legacy-only / empty pool fail closed
+build/test-kernel-per-line-revision.sh	sky1	-	build-kernel-debs.sh derives the package revision per line from KERNEL-LINES (no single BUILD_REV; cixmini-boot anchored to the next-line revision)
+build/test-kernel-stable-link.sh	sky1	-	build/link-kernel-mainline.sh --name stable fixtures: --check, missing pool, wrong release name, no pool, link creation, registry-override isolation, gitignore/squashfs coverage
 build/test-kernel-revision-pin.sh	sky1	-	M7 fixture tests: Sky1 kernel debs pinned by full +rNNN Version and sha256 to kernel-manifest.json; malformed manifest fatal; build-kernel-debs packaging revision
+build/test-installer-base-kernel-seeds.sh	sky1	-	arm64 installer-base seeds follow KERNEL-LINES (versioned linux-image-<KVER>); hermetic apt closure; the retired linux-image-cixmini seed fails
+build/test-stage-hook-libs.sh	common	-	base-layer hooks find build/lib/kernel-lines.sh in the chroot (staged by ncz_stage_hook_libs)
+build/lib/stage-hook-libs.sh	common	-	stages build-tree helpers (kernel-lines.sh + KERNEL-LINES) into the layer chroot for post-install hooks
+build/lib/refind-entry.sh	common	-	ncz_refind_entry_ok: does an installed rEFInd menu target a kernel (legacy vmlinuz-<kver> or the /ncz/<kver>-<hash>-<hash>/ layout on the ESP); shared by the verifier and the KVM gate
+build/lib/refind-icon-gate.sh	common	-	ncz_refind_icon_misses: every NCZ rEFInd menuentry names an `icon` that is absolute from the ESP root, present on the ESP and not a stock os_*.png; shared by the installed-target verifier (menu-icon) and the ESP-theme tests
+build/test-determinism-pin-current.sh	common	-	the committed manifests/determinism.pin matches the committed sources (gen-base-pin.sh --check on the real tree)
 build/test-pin-coherence.sh	common	-	M3 fixture tests for check-pin-coherence.sh (one negative per rule) plus the real tree against manifests/pin-coherence-known-fail.tsv
+build/test-pinned-installs.sh	common	-	tests that the image-build package installs are pinned and hash-locked
 build/test-kernel-default-policy.sh	common	-	fixture tests for verify-kernel-default-policy.sh (positive ship states + every failure path)
 build/test-nouveau-runpm.sh	amd64	-	amd64-only nouveau.runpm=0: installer entries, installed-system rEFInd entries, late.sh modprobe.d (arm64 untouched)
 build/test-install-options.sh	common	-	every install-option combination ends bootable: rescue preflight, rEFInd entries, per-arch bootability, option skips, KVM gate option sets
@@ -263,6 +305,7 @@ build/test-kernel-purity-pin.sh	common	-	apt simulation proving the Debian-kerne
 build/test-kernel-purity-guards.sh	common	-	behavioural test of the rEFInd Debian-kernel guards + static test of the legacy amd64 installer-kernel swap
 build/test-kernel-line-switch-74.sh	common	-	7.4 line-switch guard tests (install/publish/target case blocks accept 7.3+7.4 while DEFAULT_BASE=7.3,7.4)
 build/test-no-debian-kernel.sh	common	-	fixture tests for verify-no-debian-kernel.sh (clean 7.3 trees pass; every Debian-kernel leak and wrong default fails)
+build/test-kernel2-int-fixes.sh	common	-	sandboxed regression tests for the two-kernel integration fixes: arm64 prune keeps both contract kernels, amd64 initramfs -u reuse and dpkg fallback, per-line find_deb, stage_line failure propagation, arm64 default-kernel flavour at order 10, and the 82-mali-gpu all-or-nothing overlay guard
 build/test-image-assets.sh	common	-	no SSH public key body, retired key comment, authorized_keys writer, private 192.168 address or rescue static fallback in any image-bound file (planted fixtures prove each rule fires)
 build/test-pipefail-grep.sh	common	-	WRITER | grep -q under pipefail: large-input control (grep -q fails, grep >/dev/null passes) and a scan of build/, build/lib/ and tools/ for the unsafe form
 build/test-late-union-sync.sh	common	-	late.sh union sync test
@@ -307,10 +350,11 @@ docker/Containerfile.yocto	sky1	-	Yocto build container
 docs/	common	-	documentation
 docs/ACCESSIBILITY.md	common	-	braille support: not in the installer, apt install brltty afterwards
 docs/GITHUB-SYNC.md	common	-	how the GitHub copies of the GitLab projects are built and verified
+docs/IRIDE-ICONS-FINDINGS-20261201.md	common	-	iride app icons: why only Chrome had one and nothing moved on the 20261201 image (docs/review line; see reviews/iride-r1-20261201.verdict.json)
 docs/NCZ-AGENT-STACK.md	common	-	operator guide for ncz install mnemos / zeroclaw / zoder / nemoclaw + models pull (embedder stack on amd64 + Sky1)
 docs/platform-deny-exceptions.tsv	common	-	reviewed exceptions to the deny patterns
 docs/platform-inventory.tsv	common	-	this inventory
-docs/T2-RESUME-EFIVAR-RESYNC.md	common	-	code-level investigation of the efivarfs thaw-time resync ("resyncing variable state" then "removing variable" / "creating variable") that runs after S3 on T2 (a test machine, MacBookPro16,1, 7.3.0-rc7-t2-ncz): which commit introduced it, that removal is a VFS-only dentry operation and cannot write NVRAM, the three distinct efivarfs read/open failure shapes behind the fwupd errors, the on-host protocol that tells a transient firmware view from a real deletion, and the recommended action (none in the image)
+docs/T2-RESUME-EFIVAR-RESYNC.md	common	-	code-level investigation of the efivarfs thaw-time resync ("resyncing variable state" then "removing variable" / "creating variable") that runs after S3 on T2 (a T2 test laptop, MacBookPro16,1, 7.3.0-rc7-t2-ncz): which commit introduced it, that removal is a VFS-only dentry operation and cannot write NVRAM, the three distinct efivarfs read/open failure shapes behind the fwupd errors, the on-host protocol that tells a transient firmware view from a real deletion, and the recommended action (none in the image)
 docs/upstream-patches/	sky1	-	chromium v4l2 and cix-vaapi patch series
 kernel-source/	sky1	-	corresponding source of the Sky1 kernel
 manifests/secret-hashes.example.json	common	-	TEMPLATE (no digests) for the shipped-artifact credential gate hash list; the real list lives outside the repository (NCZ_SECRET_HASHES_FILE or ~/.config/ncz/secret-hashes.json) and is never committed
@@ -336,7 +380,7 @@ packaging/cix-npu-kmd/	sky1	-	NPU KMD packaging
 post-install/05-time-sync.sh	common	-	clock fix before HTTPS; arch-neutral (no platform tokens)
 post-install/10-amd64-kernel.sh	amd64	-	installs staged amd64 kernel debs with dpkg; amd64 analogue of 10-our-kernel
 post-install/10-our-kernel.sh	sky1	-	apt-installs linux-image-cixmini; own guard exits when arch != arm64 (line ~56)
-post-install/11-fix-cixmini-boot.sh	sky1	-	redirects cixmini-boot kernel postinst to rEFInd; picks the newest installed NCZ kernel (no edge bucket); no-op unless /usr/lib/cixmini exists
+post-install/11-fix-cixmini-boot.sh	sky1	-	legacy hook retained as a no-op
 post-install/12-sky1-firmware.sh	sky1	-	copies Sky1 SoC blobs (mali_csffw, dsp_fw, *.fwb) to /lib/firmware; own arch guard
 post-install/13-firmware-bom.sh	common	-	installs the arch-scoped firmware BOM (manifests/firmware-$arch.pkgs, else the architecture-neutral firmware.pkgs)
 post-install/15-mesa-sky1-pin.sh	sky1	-	apt pin for 1sky1 Mesa builds; only meaningful on Sky1 archive
@@ -344,7 +388,6 @@ post-install/16-mesa-gpu-2613.sh	sky1	-	NCZ Mesa 26.1.3 panfrost/panvk stack und
 post-install/19-sinty-nm.sh	common	-	native network owner for every variant and arch
 post-install/20-desktop.sh	mixed	-	Singularity desktop install; arm64 chromium-ncz-sky1 wrapper plus amd64 branch (line ~961); TODO split arch branches
 post-install/21-flatpak-arch-filter.sh	common	-	Flathub remote filter keyed on BUILD_ARCH; generic
-post-install/22-display-fix.sh	mixed	-	Sky1 DRM/linlondp detector; unit enable is arm64-only but xorg/udev drop-ins are written on every arch; TODO make sky1-only body
 post-install/22-locale-gen.sh	common	-	locale generation; generic
 post-install/23-base-apt-sources.sh	common	-	upstream APT base sources; generic
 post-install/23-locale-env.sh	common	-	systemd --user locale env; generic
@@ -362,11 +405,7 @@ post-install/35-ssh.sh	common	-	openssh server (no vendor keys); generic
 post-install/36-telemetry.sh	mixed	-	telnet/journald generic; serial-getty ttyAMA0 enable gated on arm64 (lines ~198-210); TODO split UART part
 post-install/37-failsafe-access.sh	common	-	static busybox break-glass console; arch selected from assets/diag
 post-install/37-ntp-hostname.sh	common	-	hostname and timesyncd; generic
-post-install/38-recovery-container.sh	common	-	server nspawn recovery tier; generic
-post-install/39-usb-gpt-autofix.sh	common	-	GPT backup header heal on install media; generic
 post-install/40-claude-code.sh	common	-	npm CLI install; generic
-post-install/41-usb2-rescan.sh	sky1	-	Sky1 xhci USB2 companion bug workaround; installs ncz-usb-recovery; self-gates to arm64 and its unit carries ConditionArchitecture=arm64 + ConditionPathExistsGlob on the Sky1 xhci nodes
-post-install/43-hw-quirks.sh	mixed	-	rtl_btusb blacklist is Sky1 only; r8169/atlantic EEE-off and multipathd mask are generic; TODO split
 post-install/44-apple-vbt-spoof.sh	amd64	t2	rEFInd macOS spoof for Apple firmware VBT; Apple Macs only
 post-install/44-rtc-sync.sh	common	-	RTC localtime/hwclock sync; generic
 post-install/45-wallpaper-rotator.sh	common	-	wallpaper rotation; generic
@@ -375,6 +414,7 @@ post-install/46-python311.sh	sky1	-	relocatable aarch64 CPython 3.11 for the NPU
 post-install/47-embedkit.sh	sky1	-	embedkit plus libnoe (manylinux2014_aarch64 wheels)
 post-install/47-llm-stack.sh	mixed	-	vulkan/clinfo runtime; explicit arm64 and amd64 branches (lines ~83,132); TODO split
 post-install/48-server-variant.sh	common	-	server variant toggle; generic
+post-install/49-flavour-marker.sh	common	-	write /etc/ncz/flavour from BUILD_VARIANT for boot tools
 post-install/49-artist-pack-browser.sh	common	-	artist pack backend; generic
 post-install/50-brand.sh	mixed	-	branding generic; issue SOC label detects Sky1 via uname/cpuinfo (line ~117)
 post-install/50-update-manager.sh	common	-	update manager; generic
@@ -389,15 +429,14 @@ post-install/57-qotd.sh	common	-	quote of the day; generic
 post-install/58-boot-hygiene.sh	mixed	-	generic unit hygiene plus cix_resume unit masking (Sky1); TODO split
 post-install/59-desktop-curate.sh	mixed	-	launcher curation generic; amd64 branch at line ~100; TODO split
 post-install/59-ncz-screensavers-pkg.sh	common	-	mandatory install of the ncz-screensavers package on desktop variants (since 2026-10-05; version floor from build/screensavers-version.env; the 0.8.9 .deb ships engine + idle timer + calibrator + gschema + 74-title catalogue, no Singularity plugin files -- those are a separate unpublished ncz-screensavers-plugin package)
-post-install/60-boot-splash.sh	common	-	KMS boot splash; DRM-generic (panthor initramfs strip is a harmless sed)
-post-install/61-chromium-icon.sh	sky1	-	Cygnus-coloured NCZ Chromium icon (diverts the chromium-ncz-sky1 package icons); Sky1 only
+post-install/61-chromium-icon.sh	mixed	-	Chrome (google-chrome) and Vivaldi (vivaldi) animated Iride icons on every platform; the Cygnus NCZ Chromium icon (diverts the chromium-ncz-sky1 package icons) on Sky1 only; TODO split the Sky1 part
 post-install/62-cygnus-screensaver-default.sh	common	-	default screensaver = black hole in the Cygnus palette; override validated against the installed schema before install
 post-install/63-ncz-idle-lock-order.sh	common	-	desktop auto-lock ordered AFTER the ncz screensaver: GSETTINGS default override dev.sinty.lockscreen idle-delay = hack-idle-delay + lock-delay (300+60=360), validated before install (2026-10-11)
 post-install/64-ncz-lock-saver-plan.sh	common	-	NCZ lock renderer: one idle/lock/blank owner -- writes /etc/ncz/lock-renderer.env (SINGULARITY_LOCK_RENDERER=/usr/libexec/ncz-screensaver-feed) ONLY when the patched lock (built with -Dlock_framesrc=enabled) and the feed are installed, exports it via /etc/environment.d, and when the lock hosts the saver holds the session lock from the saver start (dev.sinty.lockscreen idle-delay = dev.ncz.screensaver hack-idle-delay, interim 360 override removed), else the hook-63 fallback stands; validated before install (2026-10-11)
 post-install/64-t2-power-cap.sh	amd64	t2	Apple T2 CPU package power cap (MacBookPro16,x): battery PL1=25 W/PL2=35 W + no-turbo + max_perf=50, AC PL1=45 W/PL2=60 W; helper + intel-rapl:0 udev (boot race) + Mains-change (plug/unplug) + systemd-sleep (resume) + thermald ExecStartPre drop-in; /etc/ncz/power-cap.conf override with a performance opt-out; reversible; lock-screen saver thermal cap NCZ_FEED_TEMP_HOT_MC = 100 C, or 2 C under a critical trip at or below 100 C (98 C on MacBookPro16,1) + NCZ_FEED_FPS_WARM=6 in /etc/ncz/lock-renderer.env (post-install/64-t2-power-cap.sh)
 post-install/67-ncz-resume-modeset.sh	amd64	-	after any suspend/hibernate resume re-modeset the INTERNAL panel (eDP/LVDS/DSI) through the compositor: installs the helper + a system-sleep hook (post => systemd-run --no-block --on-active=500ms); all amd64 hardware, not T2-gated; never on arm64/Sky1 (an output off/on cycle wedges the DP AUX engine)
 post-install/65-ncz-titlebar-buttons.sh	common	-	minimize, maximize and close on every window by default: system-wide GSettings default overrides org.gnome.desktop.wm.preferences button-layout=appmenu:minimize,maximize,close (every schema dir carrying that schema) and dev.sinty.desktop legacy-titlebar=true; unowned override files, validated before install, recompiled on upgrade by the glib trigger and the payload postinst
-post-install/70-bootloader.sh	mixed	-	rEFInd on both arches via run_refind_arm64 and run_refind_amd64; TODO split into per-platform bodies
+post-install/70-bootloader.sh	mixed	-	installs ncz-boot-install, which supplies the architecture-specific EFI loader
 post-install/72-rescue-partition.sh	mixed	-	rescue partition; arm64 stages assets/kernel/mainline, amd64 copies the installed amd64-stable kernel; TODO split
 post-install/79-dkms-prep.sh	sky1	-	makes Sky1 kernel headers DKMS-usable; installs aarch64 cross compiler
 post-install/80-npu.sh	sky1	-	Zhouyi/aipu NPU driver and SSDT; own arch guard
@@ -408,19 +447,17 @@ post-install/83-panthor-gpu.sh	sky1	-	panthor DKMS and ncz-gpu-select; own arch 
 post-install/83-vpu-ffmpeg.sh	sky1	-	cix-ffmpeg VPU build
 post-install/84-vpu-mpv.sh	sky1	-	mpv v4l2m2m-copy on the amvx VPU
 post-install/84-vpu-vaapi.sh	sky1	-	cix VA-API driver detection fix under /usr/lib/aarch64-linux-gnu
-post-install/85-power-perf-mode.sh	mixed	-	unit installed on every arch by design; auto-enable is arm64 only (line ~264)
 post-install/86-cix-dkms-register.sh	sky1	-	registers NPU and VPU DKMS sources; own arch guard
 post-install/87-mpam-cache-partition.sh	sky1	-	CPU MPAM/resctrl cache partitioning (Sky1 CI-700)
 post-install/88-noe-umd-venv.sh	sky1	-	cix-noe-umd python venv
 post-install/89-npu-embed-server.sh	sky1	-	NPU embeddings server (Zhouyi)
+post-install/90-ncz-cpu-performance.sh	sky1	-	sets the performance CPU governor for Sky1 NPU server workloads via tmpfiles
 post-install/90-ota-channel.sh.disabled	common	-	disabled hook; not executed
 post-install/91-dbus-broker.sh	common	-	dbus-broker; generic
 post-install/92-apparmor-enable.sh	common	-	AppArmor; generic
 post-install/93-zram-swap.sh	common	-	zram swap; generic
 post-install/94-dracut-config.sh	sky1	-	stages 10-ncz-sky1.conf dracut config
-post-install/95-console-font-autosize.sh	common	-	VT font autosize; generic; early-boot unit before the boot splash, skips graphics-mode consoles and a dummy console (deferred fbcon takeover); udev re-runs it on fbcon takeover / fb0 add
 post-install/96-setuid-audit.sh	common	-	setuid audit; generic
-post-install/97-firstboot-report.sh	common	-	first-boot failed-unit report; arch-neutral
 post-install/99-diagnostics.sh	common	-	final diagnostics dump; generic
 post-install/apt-progress-shim	common	-	apt progress wrapper
 post-install/buildkite-ncz-apt-keyring.asc	common	-	NCZ apt repo key
@@ -433,9 +470,11 @@ post-install/lib/firstboot-gpu.sh	common	-	ncz-firstboot package-configure step:
 post-install/lib/gpu-progress.sh	mixed	-	GPU/DKMS install-step feedback for the d-i screen (named step, live DKMS build status, reserved bar weight); per-platform step profiles keyed on hook name + arch, the monitor itself is platform-neutral (docs/GPU-INSTALL-PROGRESS.md)
 post-install/lib/hw-detect.sh	common	-	shared hardware detection helpers
 post-install/lib/amd64-boot-noise.sh	amd64	-	boot-log fixes for every amd64 host sourced by 55-t2-firmware.sh before its T2/variant gates: snd_pcsp blacklist (ncz-pcspkr.conf) when an installed kernel ships both pcspkr and snd_pcsp; ucsi_ccg blacklist only on operator opt-in UCSI_CCG_BLACKLIST (docs/AMD64-BOOT-NOISE.md)
+post-install/lib/pam-systemd-user.sh	common	-	links /etc/pam.d/systemd-user to systemd's vendor file so Debian's libpam stops logging '/usr/lib/pam.d is not supported' at every user-manager start; sourced by 58-boot-hygiene.sh; arch-neutral
 post-install/lib/ncz-t2-power-cap	amd64	t2	the T2 CPU package power cap helper copied to /usr/local/sbin by 64-t2-power-cap.sh (apply/restore/status; reads /etc/ncz/power-cap.conf; env-overridable sysfs roots for the fake-tree test)
 post-install/lib/ncz-resume-modeset	amd64	-	the post-resume panel re-modeset helper copied to /usr/local/sbin by 67-ncz-resume-modeset.sh (every wayland socket under /run/user, as its owner; enabled internal outputs only; off, wait, on; flock; always exit 0; env test seams)
 post-install/lib/kernel-purity.sh	common	-	shared Debian-kernel apt preferences pin sourced by both kernel install hooks
+post-install/lib/install-t2-kernel-headers.sh	amd64	-	T2 DKMS kernel-headers installer for the shipped kernel list; tested by build/test-install-t2-kernel-headers.sh
 post-install/lib/pci-sysfs.sh	common	-	PCI enumeration from sysfs vendor/device/class (no lspci, no config-space reads) for install-time hooks
 post-install/lib/sky1-kernels.sh	sky1	-	Sky1 kernel list (KVER_NEXT sidecar + *-sky1-ncz module trees) sourced by 80-npu.sh and 81-vpu.sh
 post-install/lib/ncz-screensavers-plugin.lock	common	-	pin of the Singularity screensaver settings plugin (version, the project build store dir, sha256 + payload + libsingularity sha256 per arch); read by the stage script, the stage-2 gate, the medium writer, hook 59, the verifier, parity and the registry
@@ -482,7 +521,7 @@ build/test-sky1-serial-diag.sh	sky1	-	Sky1 installer serial diagnostics (diag-co
 build/boot-screens.py	common	-	installer console capture harness (qemu screendump + pyte text of the UART d-i draws on; --serial-console gives amd64 its text channel on the test copy)
 preseed/ncz-ui.sh	common	-	shared d-i dialog look (brand, arch, build id)
 preseed/hw-summary.sh	common	-	installer HARDWARE SUMMARY note dialog (vendor/model, CPU + generation, memory, disks, GPU + screensaver-strength expectation from the existing saver class, accelerators, T2/Thunderbolt); never fails or blocks, silent on ncz_hwsummary=0 and automated installs
-build/test-hw-summary.sh	common	-	HW summary dialog tests: dialog text rendered from fixture /proc + /sys trees for a T2 MacBook, an Arrow Lake NPU desktop, an NVIDIA box and O6N/cixmini; ASCII-only, skip rules, never-fail and registration checks
+build/test-hw-summary.sh	common	-	HW summary dialog tests: dialog text rendered from fixture /proc + /sys trees for a T2 MacBook, an Arrow Lake NPU desktop, an NVIDIA box and O6N; ASCII-only, skip rules, never-fail and registration checks
 build/test-ncz-ui.sh	common	-	ncz-ui.sh tests
 build/test-debconf-choices.sh	common	-	static test: debconf select/multiselect templates keep values in Choices-C and labels in Choices
 build/test-t2-wifi-no-unload.sh	amd64	t2	static test: no installer file (preseed.cfg included) unloads or unbinds brcmfmac, and none unbinds a wireless device through dev/driver/unbind (T2 BCM4364 D3cold)
@@ -503,7 +542,6 @@ build/lint-no-software-render.sh	common	-	grep-deny for software-rendering setti
 build/test-no-software-render.sh	common	-	never-software-render fixture tests
 build/software-render-allowlist.tsv	common	-	software-render lint allowlist
 assets/singularity/patches/singularity-session/0001-session-no-software-fallback-with-gpu.patch	common	-	labwc-session: no software retry on a machine with a GPU
-assets/singularity/patches/libsingularity/0002-user-theme-loads-above-base.patch	common	-	NCZ overlay: load user themes above the base palette (proposed upstream, not filed)
 build/test-base-stamp.sh	common	-	base.squashfs reuse stamp tests
 build/reap-images.sh	common	-	image reaping policy script
 build/test-reap-images.sh	common	-	reap-images fixture tests
@@ -523,16 +561,19 @@ build/test-wpa-cfg80211-order.sh	common	-	regression test: wpa_supplicant.servic
 build/test-greeter-output-mode.sh	common	-	regression test: greeter labwc autostart never scans out 4K, keeps the panel aspect via ncz-display-scale, falls back to the fixed 1080p loop
 build/test-boot-splash-select.sh	common	-	regression test: 60-boot-splash.sh selects the KMS splash (singularity-boot-splash) by canonical name, never the GTK4/Wayland session splash (singularity-splash) that cannot paint at early boot
 build/test-console-font-autosize.sh	common	-	regression test: VT font autosize skips a graphics-mode console or missing display with exit 0, sets the font on a text console, still fails on real setfont errors; dummy console (deferred fbcon takeover) exits 0 and the udev rule re-runs the unit; unit ordered before the boot splash and greetd
-build/test-efi-boot-label.sh	common	-	rEFInd NVRAM entry is labelled NCZ-OS; both refresh scripts delete rows with the new and the old 'nclawzero (rEFInd)' label (exact match, other rows untouched) before creating one; stubbed efibootmgr
+build/test-efi-boot-label.sh	common	-	runs the packaged ESP refresh test for stale and protected EFI entries
 build/test-guest-ext4-recover.sh	common	-	regression test: a needs_recovery guest root (bad inode-bitmap checksum) is unreadable by debugfs until lib/guest-ext4.sh repairs the scratch copy; the gate recovers before the first-boot dump
-build/test-chromium-icon.sh	common	-	chromium icon assets (Cygnus colours, crisp) and the 61 hook (divert + install + idempotent, package before/after/upgrade)
+build/test-chromium-icon.sh	common	-	chromium icon assets (Cygnus colours, crisp), the Iride assets (Chromium/Chrome/Vivaldi, format v3) and the 61 hook (divert + install + idempotent, package before/after/upgrade, browser icons, missing-asset warnings)
+branding/cygnus/tools/gen-chromium-iride-src.py	common	-	generates the Iride source (layers + iride.json + flat SVG) for the Chromium, Chrome and Vivaldi icons; compile with the iride compiler
 build/test-run-all-baked-allowlist.sh	common	-	run-all.sh in baked mode against every hook on both hooks.list files: no ORPHAN, every listed hook runs
 build/test-idle-lock-order.sh	common	-	regression test for the idle-lock ordering hook (lock default strictly after the saver, tracks the schema, idempotent, skips without the lockscreen schema)
 build/test-singularity-logind-lock.sh	common	-	regression test for shell patch 0022: loginctl lock-session and a logind-initiated suspend lock the session through the shell lock path (sender-filtered Session.Lock, PrepareForSleep with a sleep delay inhibitor, lock-on-suspend, idempotent, lock client untouched); runs the unit test against a fake logind when valac is present
 build/test-lock-saver-plan.sh	common	-	regression test for the lock/saver idle-plan hook (lock from saver start when the renderer is configured, superseded interim override removed, fallback untouched otherwise, tracks the schema, idempotent)
+build/test-no-blank-default.sh	common	-	regression test for the 20-desktop NCZ default override: screen-blank-ac/screen-blank-battery default to 0 (never) in [dev.sinty.desktop], blanking stays a user option, dim/suspend left at the schema default, override compiles --strict against the pinned schema and the effective values read back as 0
 build/test-overview-dock-clearance.sh	common	-	regression test for the carried singularity-shell patch that keeps the app overview grid clear of the dock (bottom/left/right inset, grid sized from the area above the dock)
 build/test-titlebar-buttons.sh	common	-	regression test for the titlebar-buttons hook: new-user effective button-layout has minimize+maximize, classic titlebar default, user choice still wins, default holds after a schema reinstall, shadowed schema dir, skips, hook listed for both arches; fails if the default is missing, Leafs keeps its window buttons in classic titlebar mode (carried patch)
 build/test-screensaver-default.sh	common	-	regression test for the Cygnus black hole screensaver default hook (validated override, idempotent, skips old schemas)
+build/test-build-singularity-schema-strict.sh	common	-	regression test for the payload schema compile step (fixture fails strict on unknown key or duplicate id, clean fixture compiles, build script carries the strict flag)
 build/test-screensavers-mandatory-install.sh	common	-	fail-before/pass-after for the screensaver deb being apt-installed on every desktop image: mirror pre-flight and install hook (2026-10-05; item S4; sources the builders sibling)
 build/test-ssplugin-supply-chain.sh	common	-	fail-before/pass-after for the screensaver settings plugin supply chain (pin, staging, ABI gate, medium, offline install, registry, baked allowlist)
 build/test-screensavers-mandatory-install-builders.sh	common	-	sections 3-7 of the screensaver mandatory-install regression: mirror builder, layer pre-flights, live-update source, verifier contract, hook 57 retirement
@@ -546,7 +587,7 @@ build/test-singularity-supervisor-forensics.sh	common	-	singularity supervisor p
 build/test-sibling-mirror-apt-opts.sh	common	-	hermetic fixture test that sibling rootfs scripts put snapshot apt options on every sources.list line
 build/test-sibling-empty-index.sh	common	-	hermetic fixture test that an empty package manifest or Packages index exits with an explicit error
 build/test-refind-rescue-promotion.sh	common	-	rEFInd rescue auto-promotion guard: rc/edge kernels are never promoted; existing rescue survives a failed copy (item RRH)
-build/test-installer-esp-theme.sh	common	-	installer ESP carries the Cygnus rEFInd theme: theme files + include line staged only when NCZ_REFIND_THEME=1, both arches and both SelfDir candidates; 0 restores the pre-theme bytes (MINOR-004)
+build/test-installer-esp-theme.sh	common	-	installer ESP carries the Cygnus rEFInd theme AND the branded entry icon: theme files + include line staged only when NCZ_REFIND_THEME=1, both arches and both SelfDir candidates; icon gate positive + negative cases (stock penguin, missing icon, absent file); 0 restores the pre-theme bytes (MINOR-004, operator 2026-11-25)
 build/test-wallpaper-rotator-relogin.sh	common	-	ncz-wallpaper-rotator.service is wanted by the per-login session target (item RRH)
 build/test-wallpaper-rotator-interval.sh	common	-	the wallpaper daemon rotates only when the configured interval has elapsed, not on (re)start
 build/test-wallpaper-deb-repro.sh	common	-	the Artist Pack debs are byte-reproducible (umask, caller epoch, home checkout) and a pack.json that does not match the packaged images fails the build
@@ -557,7 +598,7 @@ build/refresh-google-chrome.sh	common	-	moves Google Chrome to the newest google
 build/refresh-vendor-debs.sh	common	-	one-command, idempotent refresh of the vendor browser debs: resolves each manifests/vendor-aliases.tsv alias through the signed index, stages the deb, rewrites vendor-debs/build-inputs/sbom rows, publishes to the store, regenerates determinism.pin
 build/refresh-vivaldi.sh	common	-	moves Vivaldi to the newest vivaldi-stable (alias) through build/refresh-vendor-debs.sh
 build/lib/vendor_alias.py	common	-	resolves a vendor apt alias: pinned key -> signed index -> Packages sha256 -> deb sha256 -> control fields; stages the deb and records it in the ledgers
-build/link-kernel-mainline.sh	common	-	creates the untracked assets/kernel/mainline link from assets/kernel/mainline.release and NCZ_YOCTO_SHARED_DIR
+build/link-kernel-mainline.sh	common	-	creates the untracked assets/kernel/{mainline,stable} links from assets/kernel/{mainline,stable}.release and NCZ_YOCTO_SHARED_DIR (--name option)
 build/lib/vendor-deb-pin.sh	common	-	the pinned, staged vendor deb for a package/arch (exact version + sha256 from manifests/vendor-debs.tsv)
 build/test-vendor-alias.sh	common	-	hermetic signed-repo test of the alias resolver (newest version, ledgers, idempotence, refused chain breaks) plus the committed alias rows
 build/vivaldi-apt-keyring.asc	common	-	Vivaldi apt key
@@ -570,6 +611,7 @@ build/test-t2smc-range.sh	amd64	t2	userspace unit test of the t2smc range checks
 build/test-t2-dkms-hook.sh	amd64	t2	proves 56-t2-dkms.sh builds t2smc/t2gmux only (t2smp dropped), blacklists t2smp + apple_gmux on T2 DMI only, leaves t2gmux alone on non-T2 hardware, removes stale DKMS registrations on upgrade, honours NCZ_T2_DKMS_EXTRA=t2thunderbolt opt-in, fails loudly on missing KVER_LIST_AMD64 on T2, builds against -rc KVERs (7.3.0-rc6-1-t2-edge-aerfix), and is idempotent
 build/test-t2-console-noise.sh	amd64	t2	contract test that 55-t2-firmware.sh disables brcmfmac P2P (feature_disable=0x10), blacklists snd_pcsp, blacklists hid_sensor_rotation, and verifies BT chip-class firmware, and that 58-boot-hygiene.sh keeps the console loglevel floor at 3 (never hides KERN_CRIT/MCE)
 build/test-amd64-boot-noise.sh	amd64	-	fixture test for post-install/lib/amd64-boot-noise.sh: pcspkr blacklist on every amd64 kernel shipping both drivers (modules/builtin/compressed), idempotent, ucsi_ccg only on opt-in, hook 55 applies it before its early exits
+build/test-pam-systemd-user.sh	common	-	fixture test for post-install/lib/pam-systemd-user.sh (link created, idempotent, admin file and dangling link left alone, no vendor file = no-op), hook 58 wiring, the guest report's warning count and the KVM gate snippet failing closed on non-zero or missing counts
 build/test-t2-mce-nobootlog.sh	amd64	t2	runs the shipped NCZ-T2-CMDLINE + NCZ-DEFAULT-OPTIONS blocks against fake DMI trees: the Default entry gains mce=nobootlog on every known T2 model and ONLY there -- never on the Console/Rescue/Rescue-Partition entries; empty on non-T2/VM/pre-T2 and when the helper is absent; installer media unchanged
 build/test-amd64-pcie-native.sh	amd64	-	runs the shipped NCZ-PCIE-NATIVE-CMDLINE + NCZ-DEFAULT-OPTIONS + NCZ-ADDONLY-HELPERS blocks against fake DMI trees: the Default AND Console entries gain pcie_ports=native on the ASUS ROG Zephyrus M15 GU502LV only, never on the Rescue/Rescue-Partition entries, and an --add entry carries it exactly once; empty on non-matching/Apple T2/generic/VM/missing-DMI hardware and when the helper is absent; installer media unchanged
 build/test-t2-power-cap.sh	amd64	t2	regression test for the T2 package power cap hook + helper: battery 25/35 W + no-turbo + max_perf 50, AC 45/60 W, never writes constraint_N_max_power_uw, restore, performance opt-out, product DMI gate, bounded wait for a late intel-rapl:0, --strict, registration
@@ -579,6 +621,8 @@ build/test_display_scale.py	common	-	unit tests for ncz-display-scale: density p
 build/test-splash-logo-fit.sh	common	-	manual harness: renders the loginui splash at several resolutions and checks the logo is uncropped and <= 60% wide
 build/hidpi/	common	-	manual KVM/render proof tools for the boot-splash scaling fix (docs/HIDPI-SCALING.md)
 post-install/lib/telnet-inetd.sh	common	-	POSIX-sh helper that points the inetd telnet line at the telnetd binary that exists (in.telnetd or telnetd) and disables stale/tcpd-wrapped lines; sourced by 36-telemetry.sh, 72-rescue-partition.sh, preseed/late.sh and build/build-rescue-rootfs.sh (r201)
+post-install/ncz-remote-access	common	-	Root-only persistent remote listener control installed at /usr/sbin/ncz-remote-access
+build/test-remote-access.sh	common	-	Checks default and saved access state reporting without changing host services
 build/test-telnet-inetd.sh	common	-	proves every active inetd telnet line execs an existing binary (negative control on the r200 in.telnetd line), helper idempotence and the busybox-fallback return code
 build/test-timezone-region.sh	common	-	proves the installer region timezone reaches the target (late.sh NCZ-REGION-PERSIST copies /tmp/ncz-region; 37-ntp-hostname NCZ-TIMEZONE applies it once) and that /etc/timezone always matches /etc/localtime (r201)
 build/test-amd64-serial-console.sh	amd64	-	proves installed amd64 rEFInd entries carry console=ttyS0 only when ttyS0 is a real UART (sysfs type / proc fallback / override), and that the installer media, KVM gate and arm64 ttyAMA0 consoles are unchanged (r201)
@@ -604,6 +648,7 @@ build/lib/deb-version-gate.sh	common	-	version discipline: refuses a rebuilt .de
 build/build-ncz-apt-policy-deb.sh	common	-	builds the ncz-apt-policy package that delivers the apt separation pins to already-installed systems
 build/test-analyze-build-log.sh	common	-	unit tests for analyze-build-log.py (stdlib stub model server; spec cases a-d)
 build/test-sky1-scmi-boot-gate.sh	sky1	-	tests for check-sky1-scmi-boot-gate.sh (both-directions: rc1-shaped pass, rc2-shaped + missing-pattern fails)
+build/test-sky1-cpu-governor.sh	sky1	-	checks exact tmpfiles rule on Sky1 arm64 and absence on amd64
 build/test-apt-separation.sh	common	-	real apt resolution against throwaway Debian/NCZ/T2 repos, old behaviour vs new, plus the single-source writer and ncz-apt-source helper
 build/test-ncz-repo-policy.sh	common	-	behavioural tests for the repo-content gate, installed-config audit, version gate, publisher policy and update classification
 build/test-reprepro-publish-pool-arch.sh	common	-	end-to-end tests of the apt publisher against a mocked reprepro and registry: uploads exactly the piped deb (arm64 next to an older all build) and fails unless the index serves it
@@ -621,7 +666,7 @@ build/test-dkms-prep-genksyms.sh	sky1	-	proves 79-dkms-prep.sh rebuilds the nati
 build/test-stale-singularity-prune.sh	sky1	-	proves the base layer drops a stale Singularity deb and the prebuilt-deb mode stages exactly the sha256-checked deb (r201)
 build/test-libpeas-plugin-icon.sh	common	-	proves the generic libpeas-plugin fallback icon (NCZ puzzle-piece svg under assets/branding/icons) is a plain scalable svg and that 56-icon-theme.sh installs it into hicolor (idempotent, no clobber, never fails)
 build/stage-build-inputs.sh	common	-	stages the gitignored rescue/mgmt rootfs, python311 and wallpaper debs from the project build store build-inputs store, sha256-pinned (r201)
-manifests/build-inputs.tsv	common	-	sha256 pins for the the project build store build inputs staged by build/stage-build-inputs.sh
+manifests/build-inputs.tsv	common	-	sha256 pins for the project build store build inputs staged by build/stage-build-inputs.sh
 manifests/pin-coherence-known-fail.tsv	common	-	check-pin-coherence.sh rules the tree is known to fail, with owner and exact fix; read by preflight and test-pin-coherence.sh
 build/test-build-inputs.sh	common	-	proves stage-build-inputs publish/fetch/check/refusal and that hooks 20/25/38 packages are seeded (r201)
 manifests/build-inputs-public.tsv	common	-	public source URL (+ tar member) for the build inputs a stranger can fetch with stage-build-inputs.sh --public; sha256 must equal the build-inputs.tsv pin
@@ -633,7 +678,8 @@ build/test-npu-dkms-deferral.sh	sky1	-	proves 25-cix-proprietary.sh installs the
 build/test-cix-deb-server-skip.sh	sky1	-	proves 25-cix-proprietary.sh skips libgtk4-layer-shell0 on a server root (its libgtk-4-1 dependency would come from the offline pool) and keeps it on desktop
 build/test-remote-access-wayvnc.sh	common	-	proves 31-remote-access.sh installs wayvnc on desktop variants and ships a localhost-only ncz-wayvnc.service bound to the Singularity session, installed but disabled, while server/headless variants skip
 build/test-boot-splash-unit.sh	common	-	proves the singularity-boot-splash unit start timeout outlives the wrapper cap (total <= 8 s), the cap/handoff exits are clean, a crash still fails the unit, and greetd is ordered After= the splash (no parallel DRM handoff)
-build/test-greeter-scanout-gate.sh	common	-	fixture for the post-greetd scanout assertion: passes on an active CRTC, restarts greetd once on a dead pipeline, falls back to the text console after the second failure, no-ops when greetd is not active (oneshot, cannot loop)
+build/test-greeter-scanout-gate.sh	common	-	fixture for the post-greetd scanout assertion: passes only on a real greeter (labwc + greeter-ready) on a scanning pipeline, treats a successful login handover as a pass, restarts greetd on a dead pipeline and recovers when the restart lights it, falls back to the text console after the budget, no-ops when greetd is not active (oneshot, cannot loop)
+build/test-greeter-vt-ordering.sh	common	-	proves the ncz-greeter-wait-tty1 ordering check passes the OS root (NCZ_ROOT, default /) to `systemd-analyze verify` -- never a unit directory -- classifies a clean/cyclic/uncheckable tree from the diagnostic not the exit status, and fails if the runtime --root is changed to a systemd unit directory
 build/test-backlight-default.sh	common	-	fixture for the first-boot laptop backlight default: raises to >= 40 % of max once, never clobbers a later user value, skips desktop/VM chassis and max<16 dummies
 build/test-splash-brand-aspect.sh	common	-	renders the session splash through the real singularity-loginui sources and checks the wordmark keeps its aspect ratio
 build/test-hooks-fail-loudly.sh	common	-	proves hook 86 fails on an aipu build failure, hooks 36/55 read the apt status behind | tail, and the deb version gate fails closed when the index is unreachable (r201)
@@ -714,6 +760,7 @@ build/test-native-apt-overrides.sh	common	-	native package namespace and archite
 build/test-rescue-network-owner.sh	common	-	container-only actual rescue systemctl ownership fixtures
 build/test-t2-native-packages.sh	amd64	t2	native T2 acquisition, simulation refusal, source cleanup and staged firmware fixtures
 packages/apple-t2-audio-config/	amd64	t2	independent MIT T2 UCM generator, facts, package recipe and route contract tests
+FIX-REPORT.md	common	-	Intel NPU (component D) packaging fix report
 build/check-hook-registration.sh	common	-	gate: every post-install hook is registered in run-all.sh (fails on orphans)
 build/test-installer-disk-labels.sh	common	-	test: human-readable labels in the installer disk selector
 build/lib/magnetar_substrate.py	common	-	Magnetar server substrate selection: parses the d-i keep-manifest, splits kept vs dropped udebs by anna/main-menu load path, and computes the compressed-medium budget used by build/iso/write-usb-image.py
@@ -726,26 +773,27 @@ post-install/lib/ncz-brand.sh	common	-	the one place that names the Magnetar Ser
 build/test-server-branding.sh	common	-	Magnetar Server branding + no component selector on a server medium, desktop strings unchanged: renders every server/desktop string from the real helpers (d-i dialogs, late.sh, os-release/issue/motd, issue.d, rEFInd titles, ESP info line, ncz version) and the gate's installed-system assertion
 build/check-server-codename.sh	common	-	static guard: no non-comment "Cygnus" in Magnetar Server install-path files outside manifests/server-codename-allowlist.tsv (stale rows fail)
 manifests/server-codename-allowlist.tsv	common	-	allow-list for build/check-server-codename.sh with a reason per row
+evidence/UI-STATE-FLOORS-8BF4E6E9.md	common	-	ui-state floor investigation: cadence vs truncation evidence for the 14-state Preview4 capture
+evidence/review-reviewer.json	common	-	ui-state floor: first review verdict (request_changes, superseded by r2/r3)
+evidence/review-reviewer-r2.json	common	-	ui-state floor: second review verdict
+evidence/review-reviewer-r3.json	common	-	ui-state floor: third review verdict (approve)
+evidence/verify-r3-round2-20261130.txt	common	-	round-3 line verification: per-script pass/fail vs base, no regression, one base fix
+evidence/VERIFICATION_REPORT_lane-a-round-4.json	common	-	the lane install-speed round 4 verification report (suite parity on base/head, no regression)
+evidence/VERIFICATION_REPORT_lane-a-round-4-r2.json	common	-	the lane install-speed round 4 r2 verification report (dependency isolation, no regression)
+evidence/VERIFICATION_REPORT_lane-a-round-4-r3.json	common	-	the lane install-speed round 4 r3 verification report (watchdog sleeper capture fix, suite parity)
+reviews/sinty-r1-20261201.verdict.json	common	-	Sinty scheduler wiring review: structured verdict (changes requested) with findings, tests run and not-verified list
+reviews/iride-r1-20261201.verdict.json	common	-	iride app icons: adversarial review verdict (changes_requested) for iride-r2-20261201 at 1420c865, 4 findings
+reviews/fix-pin-coherence-baseline-20261210.verdict.json	common	-	pin-coherence baseline fix: structured review verdict (zoder, non-author)
 build/iso/ncz_ssdt.py	common	-	NPU ACPI SSDT stager: compiles the MS-R1 table from the committed .asl, stages .aml + early CPIO, hard-fails when it cannot (called by write-usb-image.py)
 build/test-no-lan-urls.sh	common	-	HARD RULE: no image carries a LAN URL (writer refusal + shipped-surface scan)
 post-install/58-screensaver-shader.sh	common	-	installs the current black-hole shader + probe tooling (card, flight plans, VT323) over the package
-assets/screensaver/blackhole.frag	common	-	current black-hole shader (installed over the 0.8.18 package by 58-screensaver-shader)
-assets/screensaver/ncz-bh-flightplan-rotate	common	-	applies a real probe encounter from flight-plans.json and advances the set
-assets/screensaver/flight-plans.json	common	-	ten real deep-space encounters mapped onto the camera options
-assets/screensaver/VT323-Regular.ttf	common	-	card typeface, SIL OFL 1.1 (DEC VT320 face; MU/TH/UR lookalike lineage)
-assets/screensaver/VT323-OFL.txt	common	-	SIL Open Font License text for VT323
-assets/screensaver/amd64/blackhole_gles3	common	-	0.8.20 x86-64 engine (0.8.20 build: telemetry overlay on by default, composition envelope)
-assets/screensaver/arm64/blackhole_gles3	common	-	0.8.20 aarch64 engine (0.8.20 build: telemetry overlay on by default, composition envelope)
-assets/screensaver/dev.ncz.screensaver.gschema.xml	common	-	0.8.20 schema (blackhole-telemetry on by default, plan-jitter), compiled after install
-assets/screensaver/amd64/ncz-screensavers_0.8.22_amd64.deb	common	-	0.8.22 package for amd64: the 0.8.20 feature set plus the Sky1 and T2 GPU class fix (a Mali-G720 or a discrete AMD display GPU is no longer forced to the weak class); installed over apt by post-install/59
-assets/screensaver/arm64/ncz-screensavers_0.8.22_arm64.deb	common	-	0.8.22 package for arm64: the 0.8.20 feature set plus the Sky1 and T2 GPU class fix (a Mali-G720 or a discrete AMD display GPU is no longer forced to the weak class); installed over apt by post-install/59
 build/test-kernel-artifact-predicates.sh	common	-	the one-kernel kernel-artifact predicate must be identical in the ISO writer, the provenance gate and the classifier; drifting copies exempt a file the writer keeps (cycle 487)
 build/test-one-kernel-entrypoint-parity.sh	common	-	Makefile and build-image.sh must apply NCZ_ONE_KERNEL identically; XFAIL while they diverge, hard-red once NCZ_EXPECT_ONE_KERNEL_ALIGNED=1 (cycle 488)
 build/test-one-kernel-exemption.sh	common	-	the substrate kernel-udeb exemption is opt-in, covers all three places the installer's udebs appear, and never widens to the finished image (cycles 495, 497)
 build/test-one-kernel-strip.sh	common	-	the one-kernel strip must delete the Debian kernel artifacts and then prove it did: list, delete, assert, fail closed (cycle 494)
 build/test-timestamped-registry.sh	common	-	ncz-timestamped.tsv rows must match the version the tree actually ships, so a rename cannot silently block every build (cycle 482)
 build/probe-sing-fleet.sh	common	-	retrying SING-TEST poll: 3 attempts per host, UNREACHABLE vs NO-CREDS kept distinct, --json per row (cycles 471-479)
-build/test-probe-sing-fleet.sh	common	-	the poll's failure paths: dead host, no credential inventory row, JSON escaping, missing tools (cycle 479)
+build/test-probe-sing-fleet.sh	common	-	the poll's failure paths: dead host, no key-master row, JSON escaping, missing tools (cycle 479)
 build/image-ci-poll.py	common	-	the five image-CI triggers with per-trigger state files (cycle 449)
 build/image-ci-run.sh	common	-	turns a moved trigger into one detached build; dry run by default, marker, launched.jsonl, state advanced only on a live pid (cycles 449, 483)
 build/test-image-ci-run.sh	common	-	the runner's contract: nothing publishes, one build per host, marker released by its own child, state advanced only on success (cycles 449, 483)
@@ -803,6 +851,7 @@ build/test-substrate-ci-http.sh	common	-	substrate-ci: exercise preflight over r
 build/test-substrate-ci.sh	common	-	substrate-ci: decision core + stage-0 scheduled job (design 7b6d81ce)
 build/test-verify-build-input.sh	common	-	M9: the Python fetch trusts its pin instead of the network
 build/warm-debootstrap-cache.sh	common	-	build: warm the debootstrap cache from a failed run instead of re-running it
+evidence/host-ready/M5-baseproof-20261102.txt	common	-	evidence: M5 host-ready base-proof for the parent commit
 PLAN-FB152.md	common	-	FB152: static gate over post-install scripts
 build/check-kernel-lifecycle.py	common	-	kernel lifecycle gate: pins must equal the promoted CURRENT kernel in assets/kernel/KERNEL-LIFECYCLE, not RETIRED, not below MIN_VERSION
 build/test-kernel-lifecycle.sh	common	-	fixture tests for check-kernel-lifecycle.py (retired, too old, unpromoted, inconsistent pins; real tree)
@@ -821,6 +870,8 @@ build/test-server-time-sync.sh	common	-	contract test: the installer-base manife
 build/test-console-blank.sh	common	-	contract test: server console burn-in protection (config, unit, udev, cmdline, gate assertion)
 build/test-server-online-release.sh	common	-	contract test: the release server medium uses the online (option B) payload with a published https base and never publishes
 build/build-server-online.sh	common	-	release wrapper: builds the ONLINE (option B) server medium against a published https payload base; refuses LAN URLs and never publishes
+build/test-desktop-online-release.sh	common	-	contract test: the release desktop medium uses the online (NCZ_DESKTOP_PAYLOAD=online) payload with a published https base, refuses LAN URLs and never publishes
+build/build-desktop-online.sh	common	-	release wrapper: builds the ONLINE desktop medium (NCZ_DESKTOP_PAYLOAD=online) against a published https layer base; refuses LAN URLs and never publishes
 build/test-ui-socket-path.sh	common	-	contract test: the UI capture harness keeps its qemu UNIX sockets in a short base, not the deep run dir
 assets/console-saver/	mixed	-	Magnetar server console saver payload (B3, 04:40Z): per-arch release binaries ncz-console-saver + ncz-bh-console (ncz-screensavers tools/bh-console, b3 branch 2c5b2bfe) plus ncz-console-saver.service, console-saver.conf and README.md; staged to the medium's ncz-payload/assets/console-saver/ by write-usb-image.py, installed by post-install/61-ncz-console-saver.sh
 post-install/61-ncz-console-saver.sh	common	-	mandatory server-variant install + enable of the console saver from the payload path (desktop untouched; existing /etc/ncz/console-saver.conf never overwritten; missing assets = exit 1)
@@ -828,8 +879,90 @@ build/test-console-saver-wiring.sh	common	-	contract test: console-saver payload
 build/check-amd64-manifest.sh	amd64	t2	amd64 kernel pin drift gate: staged pool pair-count + ncz-packages.tsv sha256 re-hash + KVER/PKGVERSION/manifest/tsv version coherence (review fix for the amd64 7.3.3 repin)
 build/lib/fetch-pinned-file.sh	common	-	M9 pin-and-cache network input helper (docs/BUILD-STABILITY.md): a cache hit copies verified bytes with no network call; a miss downloads to a temp file, checks sha256 against the pin, then stores
 build/test-fetch-pinned-file.sh	common	-	behavioural tests for build/lib/fetch-pinned-file.sh (offline cache hit, poisoned cache refused, verified miss stores, pin mismatch never lands)
-build/test-ui-check-tcg-scale.sh	common	-	contract test: the UI check capture budget scales exactly when the harness runs tcg (kvm only for a native x86_64 guest or 4 KiB-page aarch64 host; a build host 16 KiB and cross-arch are tcg)
+build/test-converged-fetch.sh	common	-	local fixture checks for selected profile payload pins and legacy fetch handling
+build/test-ui-check-tcg-scale.sh	common	-	contract test: the UI check capture budget scales exactly when the harness runs tcg (kvm only for a native x86_64 guest or 4 KiB-page aarch64 host; an arm64 build host 16 KiB and cross-arch are tcg)
+build/check-sky1-dkms-modules.sh	sky1	-	KVM-gate Sky1 DKMS assertion: asserts the out-of-tree Sky1 modules built by the image hooks on the shipped kernel list
+build/check-t2-dkms-for-kernels.sh	amd64	-	T2 DKMS coverage check for every installed kernel in a live system or rootfs (t2gmux + t2smc sources and modules)
 build/check-t2-dkms-modules.sh	mixed	t2	KVM-gate DKMS assertion (ORDER #27(2)/#30(3)): amd64 proves the forced 56-t2-dkms build installed t2smc+t2gmux for the shipped kernel; arm64 asserts its 6 out-of-tree modules (aipu amvx mali_kbase memory_group_manager protected_memory_allocator panthor) via the first-boot probe (SKIP-blacklist is a skip, not a failure)
 build/test-late-t2-force.sh	amd64	t2	proves preseed/late.sh translates the ncz_t2_dkms_force=1 cmdline token into NCZ_T2_DKMS_FORCE=1 via the t2-dkms-force-env marker block (NCZ_CMDLINE_FILE override), tokens are exact matches, other tokens never force
 build/test-ncz-cli-models-catalog.sh	common	-	behavioural tests for ncz models add <url> --sha256 <hex> user-supplied model catalog entries (NG-NC-36)
+evidence/probe/	common	-	per-branch host-ready verification probe records (JSON: branch, base_sha, host, kernel banner, probe_utc, status)
 build/test-bh-flightplan-path.sh	common	-	flight-plan rotate script must search the path hook 58 installs flight-plans.json to (service failed every 5 min on installed images); proven red on the old script
+build/build-ncz-boot-refresh-debs.sh	common	-	builds the ESP refresh and boot install packages
+build/test-esp-power-loss.py	common	-	tests ESP refresh recovery after interrupted writes
+build/test-esp-refresh.py	common	-	tests packaged ESP refresh and legacy adoption
+build/testdata/preview4-refind-refresh.sh	sky1	-	legacy rEFInd script fixture for adoption checksum checks
+build/test-stage-release.sh	common	-	tests release staging
+build/testdata/ncz-apt-policy-old/	common	-	legacy APT policy package fixtures
+build/testdata/ncz-fixes/	common	-	legacy boot fix payloads and adoption fixtures
+build/build-ncz-fixes-debs.sh	common	-	Preview 5 packaging and first-boot tooling
+build/test-ncz-fixes-debs.sh	common	-	Preview 5 packaging and first-boot tooling
+build/test-efi-entry-repair.sh	common	-	Preview 5 packaging and first-boot tooling
+build/singularity-carry.sh	common	-	Preview 5 packaging and first-boot tooling
+build/test-singularity-carry.sh	common	-	Preview 5 packaging and first-boot tooling
+build/lib/kernel-lines.sh	common	-	accessors for assets/kernel/KERNEL-LINES, the two-line kernel policy (both arches)
+build/test-amd64-manifest-check.sh	amd64	-	tests for check-amd64-manifest.sh (two-line amd64 pool ledger)
+build/test-flavour-marker.sh	common	-	tests for the /etc/ncz/flavour marker hook
+build/test-kernel-lines-image.sh	amd64	-	two-kernel image input resolution and staging (amd64 pool)
+build/test-kernel-lines.sh	common	-	tests for KERNEL-LINES and its accessors (every defect class)
+build/test-ncz-packages-columns.sh	common	-	every ncz-packages.tsv data row has 7 columns and a 64-hex sha256
+build/test-sky1-kernel-stage-inputs.sh	sky1	-	Sky1 kernel stage inputs (both versioned pairs) for build-image.sh
+build/static-gates.sh	common	-	pre-build static gate runner (repo-only checks, no build/container/network); see docs/STATIC-GATES.md
+build/refresh-ncz-ledger.sh	common	-	ledger refresh tool: rebuild deterministic tree packages, compare sha256 with manifests/ncz-packages.tsv, rewrite only existing row sha fields with --apply
+build/test-static-gates.sh	common	-	static-gates runner tests (negative cases on temp copies)
+build/test-refresh-ncz-ledger.sh	common	-	refresh-ncz-ledger tests (report-only idempotence and --apply field updates on temp copies)
+docs/STATIC-GATES.md	common	-	Static gate documentation
+build/test-verify-dkms-shipping-kernels.sh	mixed	-	tests for the DKMS shipping-kernel verifier across both kernel lines
+build/test-secret-scan-gate.sh	common	-	secret-scan-gate.sh drops terminal colour variables (PASS="\e[32m") and still fires on a quoted literal, a private key, and a literal next to a colour variable
+build/iso/tests/test_asset_kernel_ignore_selftests.py	common	-	the kernel asset copy prunes tools/testing/selftests (upstream test keys) and keeps the other prunes
+build/iso/tests/test_forky_provenance_deb_control.py	common	-	a failing dpkg-deb is reported as that (retry once, stderr named), not as a deb/Packages identity mismatch
+build/iso/tests/test_scan_upstream_test_key.py	common	-	shipped-secret scan exempts exactly the pinned upstream kernel selftest key (path suffix + whole-file sha256); same path other content, same content elsewhere and other PEMs still fire
+build/test-hook-lib-resolution.sh	common	-	every post-install hook that sources kernel-lines.sh has a lookup path that stage-hook-libs stages (56-t2-dkms single-path regression)
+build/test-ncz-sinty-scheduler.sh	mixed	-	tests: scheduler service hook (installs files and modes on desktop 7.4 with the module; no-op on 7.3.x, without the module, on server, unknown arch or an unstaged daemon; idempotent; keeps the user's choices), upstream data files, recipe pins, ncz-performance and the image gate; amd64 and arm64
+build/check-sinty-scheduler-image.sh	mixed	-	gate on an unpacked root: the scheduler service is complete where the default 7.4 kernel carries sinty_scheduler on a Desktop image and absent everywhere else; no Sinty module on 7.3.x, no boot-time module load
+build/check-sinty-kernel-modules.sh	mixed	-	standing Sinty gate: 7.3.x kernel debs carry no sinty*.ko and no CONFIG_SINTY_*=m, 7.4.x carries sinty_compute.ko + sinty_scheduler.ko; reads the config from the image or headers package and fails closed when it is unreadable; amd64+arm64, skips when debs are absent
+build/test-sinty-kernel-modules.sh	mixed	-	fixture tests proving the Sinty gate fails on a planted sinty.ko/CONFIG_SINTY in 7.3.x and passes on 7.4, amd64+arm64
+docs/PERFORMANCE-SCHEDULER.md	mixed	-	optional amd64+arm64 Desktop I/O scheduler policy and rollout
+packaging/ncz-sinty-scheduler/	mixed	-	recipe that builds the pinned sinty-schedd daemon for amd64 or arm64 (staged as assets/sinty-scheduler/sinty-schedd, pinned in manifests/build-inputs.tsv)
+post-install/91-ncz-sinty-scheduler.sh	mixed	-	install and wire the Sinty scheduler service (daemon, unit, D-Bus, polkit, fsync-heavy list, ncz-performance) on amd64+arm64 Desktop images whose default 7.4 kernel carries sinty_scheduler; scheduler OFF by default
+post-install/lib/ncz-performance-conf.sh	mixed	-	the one writer for the shared /etc/ncz/performance.conf preference file: it replaces its own key and keeps every other row and comment; sourced by 91-ncz-sinty-scheduler.sh and shipped by the ncz-sinty-scheduler package for its ncz-performance wrapper
+build/test-apt-progress-shim.sh	common	-	a failing apt-get install behind apt-progress-shim shows apt's own error in the caller's log and keeps apt's exit code
+build/test-dkms-prep-all-kernels.sh	sky1	-	79-dkms-prep prepares every contract kernel and reports all failures at the end (no stop at the first failing kernel)
+build/test-dkms-register-all-kernels.sh	sky1	-	86-cix-dkms-register registers and builds for every installed Sky1 kernel and reports a failure on either at the end
+build/test-gate-phase2-root.sh	common	-	kvm-install-gate phase 2 reads the booted disk (not the deleted install-time root) and judges rEFInd entries with the shared helper
+build/test-vpu-loader-dropin.sh	sky1	-	81-vpu points load-modules.service at the ncz-boot-fixes loader (VPU decode+encode nodes) and fails when that loader is missing
+build/test-failsafe-gate.sh	common	-	37-failsafe-access: the break-glass verifier accepts its passphrase under a real static busybox (mkpasswd/cryptpw, raw salt) and denies a wrong one
+build/test-reserved-usernames.sh	common	-	the installer default username is not reserved, and every user/group a hook creates is on the chooser's reserved list
+build/test-ensure-user.sh	common	-	late.sh ncz_ensure_user creates the operator's account when user-setup left none (password on stdin only)
+build/test-ncz-sys-group.sh	common	-	no system group/user is named ncz: the agent group is _ncz, defined identically in hook 46 and the agent CLI, legacy group migrated from and never removed
+build/link-sky1-kernels.sh	sky1	-	creates both Sky1 line links (stable + mainline) of a fresh build tree from the pins and verifies each KVER against KERNEL-LINES; fails loud
+build/test-link-sky1-kernels.sh	sky1	-	fresh-clone fixture: both links created and verified, wrong or missing release fails, installer resolver finds the stable assets
+build/stage-sky1-kernel-debs.sh	sky1	-	stages the five reviewed Sky1 kernel debs from the sky1-kernel-stage pool into build/kernel-debs by name and ledger sha (fresh clones)
+build/test-stage-sky1-kernel-debs.sh	sky1	-	fresh-clone fixture: debs come from the pool by ledger sha, stale/tampered/wrong-sha debs are replaced or refused, a missing deb fails loud
+PINS.md	common	-	second 2026-11-25 repin record: pinned revisions, carried patches and the desktop schema queue
+build/test-desktop-schema-queue.sh	common	-	the singularity-desktop schema queue applies at the pinned superproject and adds settings-page-usage and animated-icons
+build/test-verify-payload-settings-keys.sh	common	-	verify-singularity-payload.sh fails closed when the desktop schema lacks settings-page-usage or animated-icons (XML-parsed)
+build/test-rootfs-physical-root.sh	common	-	build-base-rootfs.sh and the accel overlay scripts resolve the repo root with pwd -P, so a symlinked clone keeps ROOT and TMPDIR in the same physical tree
+build/converged-manifest.py	common	-	creates and validates the converged medium index and ordered profile layer pins
+build/build-converged-online.sh	common	-	builds a local converged installer and both payload sets from an architecture-specific HTTPS prefix
+build/test-build-converged-online.sh	common	-	fixture tests for the converged build wrapper, export verification and dual-profile gate handoff
+build/iso/tests/test_converged_manifest.py	common	-	validates shared base pins, ordered layers and the server profile boundary
+build/sbom-gate.sh	common	-	SPDX SBOM scan gate run on each image build (grype only-fixed, accepted-risk list)
+build/sbom-accepted-risk.tsv	common	-	accepted-risk entries for the SBOM gate, each with a reason
+build/tests/fixtures/sbom-small.spdx.json	common	-	small SPDX fixture for the SBOM gate test
+build/tests/test_sbom_gate.py	common	-	unit test for the SBOM gate
+build/kvm-gate-profile-lib.sh	common	-	profile-aware helpers shared by the KVM install gates
+build/sbom_normalize.py	common	-	strips the NCZ local suffix from kernel versions in the scan copy of each SPDX so the advisory matcher compares real versions
+build/test_sbom_normalize.py	common	-	proves build/sbom_normalize.py: the kernel local suffix is stripped in the scan copy, other versions are untouched
+build/restore-deb-setid.py	common	-	re-applies the set-id modes each installed package declares in its .deb after the mkosi layer copy-out
+build/test-diagnostics-kernel-banner.sh	common	-	test: install diagnostics record /proc/version ahead of the dmesg tail
+build/test-refind-icon-gate.py	common	-	test: rEFInd icon gate accepts branded absolute icons and rejects stock, missing or relative ones
+build/test-remote-access-select.sh	common	-	proves the installer Remote access selection (ssh/telnet/failsafe): dialog record, late.sh conf precedence and default-on, and that 35/36/37 hooks honour on/off
+build/test-extract-kernel-headers.sh	common	-	contract test: the staged kernel headers carry the arch asm-offsets sources and kernel.release matches the pinned kernel
+manifests/other-source-exceptions.tsv	common	-	ledger of packages that come from outside the pinned forky suite (source, pin, reason, review-by), checked against the SBOM accepted-risk rows
+build/check-other-source-exceptions.py	common	-	consistency check of the other-source exceptions ledger against the SBOM accepted-risk rows
+build/test-greetd-locale-pam.sh	common	-	greetd PAM session reads /etc/default/locale (22 hook, idempotent)
+build/test-cix-gpu-kmd-dkms-upgrade.sh	sky1	-	cix-gpu-kmd-dkms +ncz8 upgrade-path test (version override, ABI check wiring)
+build/test-dkms-abi-check.sh	sky1	-	mali DKMS struct-size ABI check test (ncz-dkms-abi-check.sh)
+build/test-dkms-prep-prebuilt-collision.sh	sky1	-	79-dkms-prep prebuilt-module collision test
+build/test-ncz-performance-mode-gpu-pin.sh	sky1	-	ncz-performance-mode GPU pin ordering and readback test (Mali devfreq, never NPU)

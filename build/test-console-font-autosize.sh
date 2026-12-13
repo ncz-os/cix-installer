@@ -16,20 +16,20 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${NCZ_TEST_ROOT:-$(cd "$HERE/.." && pwd)}"
-G="$ROOT/post-install/95-console-font-autosize.sh"
-SPLASH="$ROOT/post-install/60-boot-splash.sh"
+G="$ROOT/packaging/ncz-boot-fixes/root/usr/lib"
+SPLASH="$G/systemd/system/singularity-boot-splash.service"
 T="$(mktemp -d "${TMPDIR:-/tmp}/font-autosize.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
 ok()  { echo "  PASS  $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
 
-[ -f "$G" ] || { echo "FATAL: $G not found" >&2; exit 2; }
+[ -d "$G" ] || { echo "FATAL: $G not found" >&2; exit 2; }
 
 S="$T/ncz-console-font-autosize"
 U="$T/unit"
-awk '/cat > \/usr\/local\/bin\/ncz-console-font-autosize <<.SCRIPT.$/ {f=1; next} f && /^SCRIPT$/ {exit} f {print}' "$G" > "$S"
-awk '/cat > \/etc\/systemd\/system\/ncz-console-font-autosize.service <<.UNIT.$/ {f=1; next} f && /^UNIT$/ {exit} f {print}' "$G" > "$U"
+cp "$G/ncz/ncz-console-font-autosize" "$S"
+cp "$G/systemd/system/ncz-console-font-autosize.service" "$U"
 [ -s "$S" ] || { echo "FATAL: runtime script not extracted" >&2; exit 2; }
 [ -s "$U" ] || { echo "FATAL: unit not extracted" >&2; exit 2; }
 sh -n "$S" && ok "runtime script parses (sh -n)" || bad "runtime script syntax error"
@@ -181,7 +181,7 @@ setup 3840,2160 60 text dummy; run
 
 # --- udev re-run on takeover --------------------------------------------------
 R="$T/rules"
-awk '/cat > \/etc\/udev\/rules.d\/90-ncz-console-font-autosize.rules <<.RULES.$/ {f=1; next} f && /^RULES$/ {exit} f {print}' "$G" > "$R"
+cp "$G/udev/rules.d/90-ncz-console-font-autosize.rules" "$R"
 if [ -s "$R" ]; then
     ok "udev rule extracted"
     grep -E '^ACTION=="add", SUBSYSTEM=="vtconsole", KERNEL=="vtcon\*", ATTR\{name\}!="\*dummy device", RUN\+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"$' "$R" >/dev/null \

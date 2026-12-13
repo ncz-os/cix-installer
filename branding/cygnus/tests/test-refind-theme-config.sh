@@ -48,15 +48,6 @@ APPROVED_SHA=2b088ba8bfabbbef99187e5aa91959b367fad2e75bf9f5d676173b77bc2ca6df
 [ "$(sha256sum "$A/background-1920x1080.png" | cut -d' ' -f1)" = "$APPROVED_SHA" ] \
     && ok "approved 1080p background blob unchanged" || bad "1080p background blob changed"
 
-# ---- the refresh scripts stage the single theme and never probe the DRM mode
-for s in "$ROOT/assets/refind/ncz-refind-refresh.sh" "$ROOT/assets/refind/ncz-refind-refresh-amd64.sh"; do
-    n="$(basename "$s")"
-    grep -q 'pick-theme' "$s" && bad "$n still calls pick-theme" || ok "$n does not call pick-theme"
-    grep -q 'REFIND_THEME="themes/cygnus/theme.conf"' "$s" && ok "$n includes theme.conf" || bad "$n does not include theme.conf"
-    grep -q 'resolution max' "$s" && ok "$n keeps resolution max" || bad "$n lost resolution max"
-    grep -q 'resolution 1920 1080' "$s" && bad "$n pins resolution 1920 1080" || ok "$n does not pin a resolution"
-done
-
 # ---- the QEMU proof exercises the required modes
 grep -q 'RESOLUTIONS:-1920x1080 2560x1440 1280x800 1920x1200' "$ROOT/branding/cygnus/tests/test-refind-theme.sh" \
     && ok "QEMU test defaults cover 1080/1440/800/1200" || bad "QEMU test missing required resolutions"

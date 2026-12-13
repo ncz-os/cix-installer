@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+mode=$1
+state=${NCZ_ADOPT_ROOT:-}/var/lib/ncz
+table=${NCZ_ADOPT_TABLE:-/usr/lib/ncz/pr4-boot.sha256}
+
+# With no package unpack in progress, leave vendor-owned paths to cixmini-boot.
+while read -r path _; do
+    case "$path" in
+        ''|\#*) continue ;;
+        /usr/lib/cixmini/*|/etc/kernel/postinst.d/zz-cixmini-bootloader|/etc/kernel/postrm.d/zz-cixmini-bootloader)
+            [ "$mode" != local ] || continue ;;
+        *) [ "$mode" = local ] || continue ;;
+    esac
+    file=${NCZ_ADOPT_ROOT:-}$path
+    saved=$state/esp-refresh-adoption$path
+    if [ "$mode" = restore ]; then
+        if [ -e "$saved" ] || [ -L "$saved" ]; then
+            if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+                install -d "$(dirname "$file")"
+                cp -aT -- "$saved" "$file"
+                if [ -L "$saved" ]; then
+                    saved_target=$(readlink -- "$saved")
+                    restored_target=$(readlink -- "$file")
+                    [ "$saved_target" = "$restored_target" ] || exit 1
+                else
+                    cmp -s -- "$saved" "$file" || exit 1
+                fi
+                rm -- "$saved"
+            fi
+        fi
+        continue
+    fi
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    hash=unreadable
+    if [ -f "$file" ] && [ ! -L "$file" ]; then
+        hash=$(sha256sum < "$file") || hash=unreadable
+        hash=${hash%% *}
+    fi
+    if awk -v path="$path" -v hash="$hash" '$1 == path && $2 == hash {known=1} END {exit !known}' "$table"; then
+        if [ "$path" = /etc/systemd/system/ncz-esp-initrd-sync.path ] && [ -z "${NCZ_ADOPT_ROOT:-}" ]; then
+            systemctl stop ncz-esp-initrd-sync.path ncz-esp-initrd-sync.service 2>/dev/null || true
+            rm -f -- "$file"
+            link=/etc/systemd/system/paths.target.wants/ncz-esp-initrd-sync.path
+            if [ "$(readlink "$link" 2>/dev/null || true)" = "$path" ]; then rm -f "$link"; fi
+            systemctl daemon-reload 2>/dev/null || true
+        else
+            rm -f -- "$file"
+        fi
+    else
+        install -d "$state"
+        note="$path $hash"
+        drift=$state/esp-refresh-drift
+        if [ ! -f "$drift" ] || ! grep -Fxq -- "$note" "$drift"; then
+            printf '%s\n' "$note" >> "$drift"
+        fi
+        if [ "$mode" = save ] && [ ! -e "$saved" ] && [ ! -L "$saved" ]; then
+            install -d "$(dirname "$saved")"
+            cp -a -- "$file" "$saved"
+        fi
+    fi
+done < "$table"

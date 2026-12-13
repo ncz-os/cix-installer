@@ -1,6 +1,6 @@
 """PACKAGE_VERSION <-> content-identity guard for the vendored T2 DKMS modules.
 
-Why: on 2026-11-14 a test machine re-shipped a stale, defective t2smc build after a
+Why: on 2026-11-14 a T2 test laptop re-shipped a stale, defective t2smc build after a
 re-vendor because both the old and the new tree claimed PACKAGE_VERSION 0.1 --
 the version did not change when the vendored content did, so a stale dkms cache
 happily re-used the previous module.  Upstream does not bump PACKAGE_VERSION on

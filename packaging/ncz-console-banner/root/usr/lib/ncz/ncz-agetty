@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ ! -e /etc/ncz/no-auto-fixes ] && [ -r /run/ncz/issue ]; then
+    set -- --issue-file /run/ncz/issue:/etc/issue.d "$@"
+fi
+exec /sbin/agetty "$@"

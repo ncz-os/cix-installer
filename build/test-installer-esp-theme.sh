@@ -5,7 +5,7 @@
 # MINOR-004 (2026-10-17): assets/refind/cygnus/ was complete but
 # build/iso/build-refind-esp.py never referenced it, so the installer ESP
 # booted stock rEFInd while the installed system got the theme from
-# assets/refind/ncz-refind-refresh*.sh. The ESP builder now stages
+# ncz-boot-refresh. The ESP builder now stages
 # themes/cygnus/ into both SelfDir candidates (EFI/BOOT + EFI/REFIND, the
 # same places refind.conf and icons/ go) and appends the tracked snippet's
 # `include themes/cygnus/theme.conf`, on both arches, behind
@@ -85,6 +85,78 @@ grep -q 'banner_scale noscale' "$THEME/theme.conf" \
 grep -qx 'include themes/cygnus/theme.conf' "$THEME/refind.conf.snippet" \
     && ok "refind.conf.snippet still carries the include line" \
     || nok "refind.conf.snippet lost the include line"
+
+echo "=== 3. entry icons: every NCZ menuentry names the branded NCZ icon ==="
+# Operator 2026-11-25: the menu drew the stock penguin because no NCZ
+# menuentry named an `icon`. The templates now name /EFI/BOOT/themes/cygnus/
+# os_ncz.png, absolute from the ESP root (the theme is staged only under
+# EFI/BOOT/ while refind.conf goes to both SelfDir candidates).
+if grep -q 'icon {icon}' "$ESP"; then
+    ok "the installer templates carry an icon line on every entry"
+else
+    nok "the installer menuentry templates lost their icon line"
+fi
+if grep -q 'ENTRY_ICON = "/EFI/BOOT/"' "$ESP"; then
+    ok "the entry icon is absolute from the ESP root, inside the theme tree"
+else
+    nok "ENTRY_ICON is not the ESP-root-absolute theme path"
+fi
+if grep -q 'icon=entry_icon()' "$ESP"; then
+    ok "both arch templates are formatted with the branded entry icon"
+else
+    nok "a refind.conf template is formatted without the branded entry icon"
+fi
+if grep -q 'refind-icon-gate' "$ROOT/build/verify-installed-target.sh"; then
+    ok "verify-installed-target.sh wires the refind icon gate"
+else
+    nok "verify-installed-target.sh does not run the refind icon gate"
+fi
+grep -q 'Entry icons (1.1.8)' "$ROOT/docs/ESP-REFRESH.md" \
+    && ok "docs/ESP-REFRESH.md documents the entry-icon choice" \
+    || nok "docs/ESP-REFRESH.md documents no entry-icon choice"
+
+# The gate itself: a branded menu passes, a stock os_linux.png, a missing
+# icon line and a file absent from the ESP each fail.
+GATE="$ROOT/build/lib/refind-icon-gate.sh"
+if [ -s "$GATE" ]; then
+    TMPG="$(mktemp -d)"
+    mkdir -p "$TMPG/ncz/a"
+    printf '/EFI/BOOT/themes/cygnus/os_ncz.png\n::/EFI/BOOT/icons/os_linux.png\n' > "$TMPG/list"
+    printf 'include ncz/a/menu.conf\n' > "$TMPG/refind.conf"
+    gate_out() (
+        set -u
+        # shellcheck source=/dev/null
+        . "$GATE"
+        ncz_refind_icon_misses "$1" "$2"
+    )
+    printf 'menuentry "NCZ-OS 7.4 (Default) [A]" {\n    loader /vmlinuz\n    initrd /initrd\n    icon /EFI/BOOT/themes/cygnus/os_ncz.png\n    options "root=x"\n}\n' > "$TMPG/ncz/a/menu.conf"
+    [ -z "$(gate_out "$TMPG/refind.conf" "$TMPG/list")" ] \
+        && ok "gate: a branded entry passes" \
+        || nok "gate: a branded entry was rejected"
+    printf 'menuentry "NCZ-OS 7.4 (Default) [A]" {\n    icon /EFI/BOOT/icons/os_linux.png\n}\n' > "$TMPG/ncz/a/menu.conf"
+    gate_out "$TMPG/refind.conf" "$TMPG/list" | grep -q 'stock rEFInd OS icon' \
+        && ok "gate (negative): a stock os_linux.png is rejected" \
+        || nok "gate (negative): a stock os_linux.png passed"
+    printf 'menuentry "NCZ-OS Rescue" {\n    loader /vmlinuz\n}\n' > "$TMPG/ncz/a/menu.conf"
+    gate_out "$TMPG/refind.conf" "$TMPG/list" | grep -q 'no icon line' \
+        && ok "gate (negative): a menuentry without icon is rejected" \
+        || nok "gate (negative): a menuentry without icon passed"
+    printf 'menuentry "NCZ-OS Rescue" {\n    icon /EFI/BOOT/themes/cygnus/missing.png\n}\n' > "$TMPG/ncz/a/menu.conf"
+    gate_out "$TMPG/refind.conf" "$TMPG/list" | grep -q 'is not on the ESP' \
+        && ok "gate (negative): an icon file absent from the ESP is rejected" \
+        || nok "gate (negative): an absent icon file passed"
+    rm -rf "$TMPG"
+else
+    nok "build/lib/refind-icon-gate.sh is missing"
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+    if python3 "$ROOT/build/test-refind-icon-gate.py"; then
+        ok "gate: bounded slot and filename regression tests"
+    else
+        nok "gate: bounded slot and filename regression tests failed"
+    fi
+fi
 
 echo "test-installer-esp-theme: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

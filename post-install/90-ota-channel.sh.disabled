@@ -151,7 +151,7 @@ ensure_cosign() {
 # ----------------------------------------------------------------------
 # verify-before-mount: cosign-verify the OCI image signature against the
 # pinned NCZ OTA cosign public key, then pin IMG to the EXACT digest that
-# was verified so the pull uses the verified image even if the tag changes. The
+# was verified (avoids tag TOCTOU). This is the transport-layer gate; the
 # GPG-signed apt Release inside the squashfs is verified again below.
 # ----------------------------------------------------------------------
 if [ -s "$COSIGN_PUB" ]; then
@@ -179,7 +179,7 @@ if command -v podman >/dev/null 2>&1; then
     podman pull "$IMG" || die "podman pull failed"; PRUNE_IMG=1
     pm=$(podman image mount "$IMG") || die "podman image mount failed"
     cp "$pm/cix-repo.squashfs" "$SQUASH"
-    WANT=$(podman inspect "$IMG" --format '{{ index .Labels "dev.nclawzero.repo.squashfs.sha256" }}' 2>/dev/null)
+    WANT=$(podman inspect "$IMG" --format '{{ index .Labels "dev.ncz.repo.squashfs.sha256" }}' 2>/dev/null)
     podman image unmount "$IMG" >/dev/null 2>&1
 elif command -v skopeo >/dev/null 2>&1; then
     echo "ncz-update: pulling $IMG (skopeo)"
@@ -195,7 +195,7 @@ elif command -v docker >/dev/null 2>&1; then
     cid=$(docker create "$IMG" 2>/dev/null || docker create "$IMG" /x 2>/dev/null)
     docker cp "$cid:/cix-repo.squashfs" "$SQUASH"
     docker rm "$cid" >/dev/null 2>&1
-    WANT=$(docker inspect "$IMG" --format '{{ index .Config.Labels "dev.nclawzero.repo.squashfs.sha256" }}' 2>/dev/null)
+    WANT=$(docker inspect "$IMG" --format '{{ index .Config.Labels "dev.ncz.repo.squashfs.sha256" }}' 2>/dev/null)
 else
     die "no container tool (podman/skopeo/docker) found"
 fi

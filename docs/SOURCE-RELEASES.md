@@ -35,14 +35,7 @@ release is published.
 
 ---
 
-## 26.10 "Cygnus" Preview 4
-
-The corresponding installer source for all four images is the tree at tag
-[`v26.10-preview4`](https://gitlab.com/ncz-os/cix-installer/-/tree/v26.10-preview4)
-(squashed from build `4b51adc1`).
-See the [Preview 4 release notes](releases/26.10-cygnus-preview4.md).
-
-## Earlier 26.10 "Cygnus" source records
+## Components built from source in 26.10 "Cygnus"
 
 Images `ncz-os-arm64-20261013-d395bb2d` and `ncz-os-amd64-20261013-d395bb2d`.
 Versions are taken from the reviewed NCZ build ledger,
@@ -55,7 +48,7 @@ Versions are taken from the reviewed NCZ build ledger,
 | **Linux kernel, amd64 (T2 Macs and PCs)** | `7.3.0-rc7-t2-ncz` (package `7.3.0-rc7-2`) | GPL-2.0 | Mainline v7.3-rc7 plus the t2linux patch series and our T2 fixes (24 patches), in [`ncz-os/linux-t2-ncz`](https://gitlab.com/ncz-os/linux-t2-ncz), tag `v7.3.0-rc7-t2-ncz-2`. See **Kernel corresponding source** below. |
 | **cix-installer** (installer, preseed, post-install hooks, build scripts) | commit `d395bb2d` | see repo | **This repository**, commit `d395bb2d`. |
 | **cixmini-boot** | `1.3+r289` | GPL-2.0 | Boot/firmware glue for Sky1 boards, built by `build/build-kernel-debs.sh`. |
-| **ncz-ffmpeg** (arm64) | `9.0.1-ncz4` | LGPL-2.1+/GPL-2+ | Upstream FFmpeg 9.0.1 with one patch, the multiplanar plane-layout fix [`docs/upstream-patches/ffmpeg-v4l2-multiplane.patch`](upstream-patches/ffmpeg-v4l2-multiplane.patch), built with `--enable-v4l2-m2m`. Same source as `9.0.1-ncz3`, rebuilt against Debian forky snapshot `20261018T082309Z`. The AV1 patch under [`docs/upstream-patches/ffmpeg/`](upstream-patches/ffmpeg/) is not applied. |
+| **ncz-ffmpeg** (arm64) | `9.1-ncz2` | LGPL-2.1+/GPL-2+ | Upstream FFmpeg 9.1 with two patches: 0001, the multiplanar plane-layout fix [`docs/upstream-patches/ffmpeg-v4l2-multiplane.patch`](upstream-patches/ffmpeg-v4l2-multiplane.patch), and 0002, the `av1_v4l2m2m` AV1 decoder wrapper [`docs/upstream-patches/ffmpeg/0002-v4l2_m2m-add-AV1-decoder-wrapper.patch`](upstream-patches/ffmpeg/0002-v4l2_m2m-add-AV1-decoder-wrapper.patch); built with `--enable-v4l2-m2m` against Debian forky snapshot `20261210T000000Z`. Patch source: `chromium-ncz-sky1` `ncz-packaging/packaging/ffmpeg/patches/` (main `0399c8b5b`); recipe `run-ffmpeg91.sh` + `build-ffmpeg91.sh` in the same directory. The older cumulative AV1 patch `docs/upstream-patches/ffmpeg/0001-v4l2-m2m-av1-decoder-and-multi-fourcc.patch` is not applied. |
 | **chromium-ncz-sky1** (arm64) | `154.0.8037.0-ncz20261011` | BSD-3-Clause + others | Chromium with Sky1 V4L2 decode fixes; patches under [`docs/upstream-patches/chromium/`](upstream-patches/chromium/). |
 | **ncz-singularity-desktop** | built per image from pinned upstream commits | see upstream | Singularity desktop (labwc/wlroots) from `singularityos-lab`, with our packaging and the patches under [`assets/singularity/patches/`](../assets/singularity/patches/). |
 | **ncz-screensavers** (engine) | `0.8.16` | see upstream | NCZ screensaver engine. Source: branch `wip/studio/2026-10-14-t2-perf` @ `a7fe5cd4ed3b3c90c74fd5efd990e922c37de5ca` (jet cadence fix `9d8` + cadence-classification correction); native rebuild both arches from this commit (amd64 766088 B, arm64 695876 B). The GTK4 reference binary (`ref26bd4a34...`, 42340 B) is unchanged and stays excluded from the NCZ image default. |
@@ -122,6 +115,23 @@ record (`36ed84e7…`, `81f18202…`).
   `20261018T082309Z`; deb and binary sha256 are pinned in
   `manifests/diag-busybox.tsv` and checked by `build/stage-diag-busybox.sh`.
   Source: <https://snapshot.debian.org/package/busybox/1%3A1.38.0-3/>.
+* `assets/fetch/aria2c-amd64` and `aria2c-arm64` (the payload downloader of
+  converged installer media, staged beside `ncz-fetch-payload.sh` by
+  `build/iso/write-usb-image.py`) are aria2 `1.37.0`, GPL-2.0-or-later with
+  the OpenSSL linking exception, built by us as static binaries (musl libc,
+  OpenSSL, zlib; HTTP and HTTPS only). Source: the unmodified upstream
+  tarball
+  <https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz>
+  (sha256 `60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b`),
+  the one patch in `build/aria2c/`, and the build script
+  `build/build-aria2c-static.sh` (container image pinned by digest, exact
+  package versions; two builds gave identical bytes). Binary sha256 and size
+  are pinned in `manifests/fetch-aria2c.tsv` and checked by
+  `build/stage-fetch-aria2c.sh`; `assets/fetch/aria2c-<arch>.buildinfo` lists
+  the version of every linked library package. The licence texts (GPL-2.0,
+  the OpenSSL exception, Apache-2.0 for OpenSSL, the musl copyright notice)
+  and these source pointers travel on the medium in
+  `ncz-payload/licenses/aria2c/`.
 
 ### Rebuilding an image: what you can fetch
 
@@ -181,8 +191,8 @@ Other inputs:
   unchanged. Native plugin, normal APT, ABI, settings-pane and lock tests
   pass on both architectures.
 * **Publication gate**: 0.8.16 (engine) and 0.3.23 (plugin) are HELD
-  UNPUSHED to the public NCZ apt repository; only the
-  build-inputs store carries the new A7 engine bytes today. The
+  UNPUSHED to the public NCZ apt repository; only the canonical internal
+  the build store build-inputs store carries the new A7 engine bytes today. The
   current reviewed wayshade export candidate `2920b9f5` is also HELD
   UNPUSHED: root-user acceptance and public availability of both
   artifacts remain pending gates, and the package build source for that
@@ -267,9 +277,9 @@ they cover binaries distributed by earlier releases.
 
 ## Kernel channels — current reality
 
-Preview 4 ships one kernel per image. arm64 uses `7.4.0-rc3-sky1-ncz` (+r303)
-and amd64 uses `7.4.0-rc3-t2-ncz` (package `7.4.0-rc3-4`). The default,
-installer and rescue entries use that kernel. The paragraphs below describe
+NCZ-OS 26.10 ships **one** kernel per image (`7.3.0-rc7-sky1-ncz` on
+arm64, `7.3.0-rc7-t2-ncz` on amd64); the default, installer and rescue boot
+entries all use it. There is no edge channel. The paragraphs below describe
 26.7, which shipped `7.2.0-sky1-ncz`.
 
 The older `7.0.12-cix-sky1-next` channel has been **removed from the ISO**. It

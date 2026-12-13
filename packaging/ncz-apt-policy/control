@@ -1,0 +1,3 @@
+Depends: apt, bash
+Description: NCZ apt origin policy and source selector
+ Maintains the origin pin and the NCZ fallback source selector.

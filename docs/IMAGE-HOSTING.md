@@ -25,8 +25,7 @@ the same files (names, sizes, sha256, in the same order), the same checksum
 files and join script, and the same status wording. GitHub hosts the files
 as release assets; GitLab hosts them in the generic package registry and
 links them from the release. Apart from the release files, the GitHub
-repository is a filtered copy of GitLab ([GITHUB-SYNC.md](GITHUB-SYNC.md)); GitLab
-is canonical.
+repository is a mirror of GitLab.
 
 A preview release (a tag matching `*-preview*`, such as `v26.10-preview2`)
 is a **pre-release on GitHub**. GitHub never treats a pre-release as the
@@ -45,10 +44,43 @@ The source offer for the GPL code in an image lives in the release notes,
 in [SOURCE-RELEASES.md](SOURCE-RELEASES.md) and in the git tags; it does not
 depend on older release pages.
 
+### Preview 5: converged online images
+
+Preview 5 has one converged image per architecture
+(`ncz-os-<arch>-<date>-<build>-converged.img`, `docs/converged-image.md`)
+instead of a Desktop and a Server image. The image carries pins; the system
+files are fetched from the public payload base at install time
+(`<base>/payload/<date>-<short>-converged-<arch>/`), so that prefix must be
+uploaded and return 200 with the receipt sizes before the image is released.
+Its downloads are single `.img.zst` files on the project's public image
+storage (`https://pub-137df3df91234616955cd2dcdfac74ac.r2.dev/preview5-20261212/`), because each is over the 2 GiB
+release-file limit of GitHub. They are not release assets: the release pages
+carry `NOTES.md`/`SHA256SUMS` only and link to the storage URLs. Stage this
+with `tools/stage-remote-release.sh` (see "Remote-image releases" below).
+
+There is exactly one release page per forge. `tools/sync-release-pages.sh`
+publishes the new page and retires every other release page; see the script
+usage text for the order of operations.
+
+### Remote-image releases
+
+```sh
+tools/stage-remote-release.sh --out staged-preview5 --images REMOTE-IMAGES.tsv \
+  --notes NOTES.md --title 'NCZ-OS 26.10 "Cygnus" Preview 5'          # dry run
+```
+
+`REMOTE-IMAGES.tsv` has one tab-separated row per image: architecture,
+`.img.zst` name, its bytes and sha256, raw `.img` name, its bytes and sha256,
+and the https download URL. The tool checks the notes show every URL and both
+checksums and stages `REMOTE-IMAGES.tsv`, `SHA256SUMS` (the raw images),
+`NOTES.md`, `TITLE` and `PRERELEASE`. `tools/sync-release-pages.sh` accepts
+such a folder (no parts, no join script) and publishes the same notes to both
+forges. Nothing is uploaded to the storage by these tools.
+
 ### Release layout
 
-Preview 4 includes desktop and server images for amd64 and arm64 on one
-release page per forge. GitHub lists flat assets. GitLab uses
+Releases made of split parts (before Preview 5) include desktop and server
+images for amd64 and arm64 on one release page per forge. GitHub lists flat assets. GitLab uses
 `<arch>/<file>` link names and stores both flavors in `ncz-os-image-<arch>`.
 The parity check compares GitLab names with the folder removed.
 
@@ -70,7 +102,7 @@ part and checksum names.
 Stage into a new directory with GNU coreutils and zstd:
 
 ```sh
-tools/stage-release.sh --out staged-preview4 \
+tools/stage-release.sh --out staged-parts \
   --amd64-desktop amd64-desktop.img --amd64-server amd64-server.img \
   --arm64-desktop arm64-desktop.img --arm64-server arm64-server.img
 ```
@@ -189,9 +221,9 @@ Before a screenshot is committed:
 
 `tools/check-release-parity.sh` (read-only) compares the two release pages:
 
-    tools/check-release-parity.sh --tag v26.10-preview4
-    tools/check-release-parity.sh --tag v26.10-preview4 --quick       # names and sizes only
-    tools/check-release-parity.sh --tag v26.10-preview4 --release-dir <staged-folder>
+    tools/check-release-parity.sh --tag v26.10-preview2
+    tools/check-release-parity.sh --tag v26.10-preview2 --quick       # names and sizes only
+    tools/check-release-parity.sh --tag v26.10-preview2 --release-dir <staged-folder>
 
 It fails (exit 1, with a readable difference) when either forge has more
 than one release page or none for the tag; when the files are not in the
@@ -224,8 +256,8 @@ After retiring, it reads both release lists back and requires exactly one
 release, the tag, on each, the GitHub pre-release flag as staged and the
 GitLab release not "upcoming".
 
-    tools/sync-release-pages.sh --dir <staged-folder> --tag v26.10-preview4
-    tools/sync-release-pages.sh --dir <staged-folder> --tag v26.10-preview4 --apply \
+    tools/sync-release-pages.sh --dir <staged-folder> --tag v26.10-preview2
+    tools/sync-release-pages.sh --dir <staged-folder> --tag v26.10-preview2 --apply \
         --operator-approved <approval-file> --audit-ok <audit-file>
 
 Order of work: local checks (the release layout, parts, names, size limits,
@@ -252,7 +284,7 @@ image source commit before publishing. Then:
    tag; GitLab: `permalink/latest` resolves to it).
 5. Refresh the documentation links:
    `tools/refresh-release-links.sh --tag <tag> --apply`, check with
-   `make lint-platform`, and commit (GitLab first, then the filtered GitHub
+   `make lint-platform`, and commit (GitLab first, then the GitHub mirror
    sync).
 
 Run `check-release-parity.sh --tag <tag>` again afterwards from any machine.

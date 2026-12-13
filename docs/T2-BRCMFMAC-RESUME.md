@@ -19,7 +19,7 @@ firmware and brings the chip back up:
 
 NetworkManager then reconnects. Nothing in userspace has to act.
 
-Measured on a test machine (MacBookPro16,1, kernel 7.3.0-rc7-t2-ncz), 2026-10-17: six
+Measured on a T2 test laptop (MacBookPro16,1, kernel 7.3.0-rc7-t2-ncz), 2026-10-17: six
 `systemctl suspend` cycles (rtcwake 60 s), Wi-Fi associated before each. The
 firmware crashed on resume in 4 of 6; in all 6 wlan0 was connected again and
 `ping -I wlan0` to the gateway lost 0 of 3 packets. The earlier field log

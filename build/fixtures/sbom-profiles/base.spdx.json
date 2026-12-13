@@ -1,0 +1,126 @@
+{
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "creationInfo": {
+  "created": "2026-11-28T00:00:00Z",
+  "creators": [
+   "Organization: NCZ-OS",
+   "Tool: fixture"
+  ]
+ },
+ "dataLicense": "CC0-1.0",
+ "documentNamespace": "https://ncz-os.invalid/spdx/ncz-os-base-amd64",
+ "name": "ncz-os-base-amd64",
+ "packages": [
+  {
+   "SPDXID": "SPDXRef-Package-deb-base-files-0000",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/base-files@1.0-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "base-files",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000000"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "1.0-1"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-base-utils-0001",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/base-utils@2.3-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "base-utils",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000001"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "2.3-1"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-libc6-0002",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/libc6@2.41-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "libc6",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000002"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "2.41-1"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-shared-pkg-0003",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/shared-pkg@1.0-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "shared-pkg",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000003"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "1.0-1"
+  }
+ ],
+ "relationships": [
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-base-files-0000",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-base-utils-0001",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-libc6-0002",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-shared-pkg-0003",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  }
+ ],
+ "spdxVersion": "SPDX-2.3"
+}

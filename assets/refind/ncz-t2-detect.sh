@@ -1,16 +1,7 @@
 #!/bin/bash
-# ncz-t2-detect.sh -- target-machine Apple T2 detection for the amd64 rEFInd
-# refresh script.
-#
-# SOURCE this file, do not execute it: assets/refind/ncz-refind-refresh-amd64.sh
-# sources it from $INSTALLER_META/assets/refind/ to pick the RESCUE accelerator
-# blacklist (amdgpu kept on a T2 Mac), and post-install/56-t2-dkms.sh uses it
-# to gate the T2 DKMS modules. The amd64 image ships ONE unified x86 kernel
-# family for T2 Macs and ordinary PCs, so these decisions must be made ON THE
-# TARGET MACHINE; an image-build-time constant is not acceptable. (It also
-# gated pcie_ports=compat on the T2 default entry from 2026-10-05 until that
-# power-cut mitigation was removed on 2026-10-06.)
-#
+# Sourced by ncz-boot-refresh and post-install/56-t2-dkms.sh.
+# Both use the target machine's DMI identifiers.
+
 # Detection is DMI-based and fails CLOSED (undeterminable => not T2):
 #   sys_vendor is "Apple Inc." (or the legacy "Apple Computer, Inc.")
 #   AND product_name is one of the known T2 model identifiers, 2018-2020:
@@ -96,7 +87,7 @@ ncz_is_t2_hardware() {
 #   support [AER]", so Linux never enables AER; `pcie_ports=native` makes the
 #   OS ignore the firmware's _OSC answer for the native features, AER then
 #   enables on all 15 AER-capable devices with no error flood and the machine
-#   boots normally. Evidence and the boot-menu rule: build/test-amd64-pcie-
+#   boots normally. Evidence and the boot-menu rule: build/test-pegasus-pcie-
 #   native.sh and docs/T2-CONSOLE-NOISE.md.
 # ---------------------------------------------------------------------------
 ncz_dmi_quirk_table() {

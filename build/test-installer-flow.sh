@@ -152,7 +152,7 @@ native_would_ask() {
 newdb ua   # first early_command: user-setup-udeb is not loaded yet, no passwd/* question exists
 run ua user-chooser.sh
 check "seed before user-setup-udeb is loaded: d-i's user-setup would ask nothing" "$(native_would_ask)" ""
-check "seed: default username ncz" "$(val passwd/username)" "ncz"
+check "seed: default username nczos (not ncz: the layers own a system group named ncz)" "$(val passwd/username)" "nczos"
 check "seed: locked placeholder password" "$(val passwd/user-password-crypted)" "!"
 check "seed asks nothing itself" "$(wc -l < "$FDB/inputs" | tr -d ' ')" 0
 # the NCZ dialogs in partman/early_command (user-setup-udeb templates are loaded by then)
@@ -171,6 +171,49 @@ check "a re-run (--prompt and seed) asks nothing more" "$(wc -l < "$FDB/inputs" 
 check "a re-run keeps the username" "$(val passwd/username)" "ncztest"
 check "a re-run keeps the password" "$(val passwd/user-password)" "s3cret pw"
 check "a re-run does not bring the placeholder back" "$(val passwd/user-password-crypted)" ""
+
+# --- the 2026-11-24 hardware case: the username question is PREFILLED and the operator accepts or types the same name,
+# then password + confirm. The desktop layer ships a system group named ncz, so "ncz" can never be created by adduser
+# (user-setup-apply dies, no regular account, the greeter shows the literal "user"): the chooser must not hand it on.
+newdb ud   # a fresh boot: the seed ran, templates exist, the operator just presses Enter on the prefilled default
+run ud user-chooser.sh
+mkq passwd/user-password; mkq passwd/user-password-again; mkq passwd/make-user; mkq passwd/root-login
+mkq ncz/username; mkq ncz/password; ans ncz/password 'Pa55 w0rd!'; mkq ncz/password-confirm; ans ncz/password-confirm 'Pa55 w0rd!'
+run ud user-chooser.sh --prompt
+check "prefilled default accepted: username is the non-colliding default" "$(val passwd/username)" "nczos"
+check "prefilled default accepted: password reaches user-setup" "$(val passwd/user-password)" "Pa55 w0rd!"
+check "prefilled default accepted: confirm reaches user-setup" "$(val passwd/user-password-again)" "Pa55 w0rd!"
+check "prefilled default accepted: the locked placeholder is cleared" "$(val passwd/user-password-crypted)" ""
+check "prefilled default accepted: passwd/make-user stays true and seen" "$(val passwd/make-user):$(seen passwd/make-user)" "true:true"
+check "prefilled default accepted: every passwd answer is seen (user-setup asks nothing)" "$(native_would_ask)" ""
+
+newdb ue   # the operator TYPES the colliding name ncz
+run ue user-chooser.sh
+mkq passwd/user-password; mkq passwd/user-password-again
+mkq ncz/username; ans ncz/username ncz; mkq ncz/password; ans ncz/password 'Pa55 w0rd!'; mkq ncz/password-confirm; ans ncz/password-confirm 'Pa55 w0rd!'
+run ue user-chooser.sh --prompt
+check "typed reserved name ncz is replaced by the default, never passed to user-setup" "$(val passwd/username)" "nczos"
+check "typed reserved name: the password still reaches user-setup" "$(val passwd/user-password)" "Pa55 w0rd!"
+for _rn in root daemon nclawzero sudo www-data; do
+    newdb uf; run uf user-chooser.sh
+    mkq passwd/user-password; mkq passwd/user-password-again
+    mkq ncz/username; ans ncz/username "$_rn"; mkq ncz/password; ans ncz/password pw; mkq ncz/password-confirm; ans ncz/password-confirm pw
+    run uf user-chooser.sh --prompt
+    check "reserved name $_rn is not accepted" "$(val passwd/username)" "nczos"
+done
+newdb ug "quiet ncz_username=ncz ncz_password=pw1"   # an unattended run asking for the reserved name
+run ug user-chooser.sh
+check "ncz_username=ncz (reserved) seeds the default instead" "$(val passwd/username)" "nczos"
+
+newdb uh   # a second --prompt in the same boot must not depend on, or be fooled by, the DONE marker of the first
+run uh user-chooser.sh
+mkq passwd/user-password; mkq passwd/user-password-again
+mkq ncz/username; ans ncz/username opsuser; mkq ncz/password; ans ncz/password 'x y'; mkq ncz/password-confirm; ans ncz/password-confirm 'x y'
+run uh user-chooser.sh --prompt
+rm -f "$FDB/.ncz-user-done" 2>/dev/null; rm -f "$W"/*/.ncz-user-done 2>/dev/null
+run uh user-chooser.sh --prompt
+check "a repeat --prompt keeps the operator's account (name)" "$(val passwd/username)" "opsuser"
+check "a repeat --prompt keeps the operator's account (password)" "$(val passwd/user-password)" "x y"
 
 newdb ub "quiet ncz_unattended=1"   # KVM gate: passwd/* preseeded on the kernel command line (seen)
 mkq passwd/username nczuser; printf true > "$FDB/s/passwd%username"
@@ -212,7 +255,7 @@ mksys() {   # dir: PCI eno2 (carrier $2), USB enx (carrier $3)
 }
 netrun() { local tag=$1 sys=$2; shift 2
     PATH="$W/bin:$PATH" NCZ_CONFMODULE="$W/confmodule" NCZ_SYS_NET="$sys/net" NCZ_SYS_PCI="$sys/pci" NCZ_NET_STATE="$W/tmp.$tag/picked" \
-        NCZ_NET_TICK=0 NCZ_NET_SETTLE=3 NCZ_NET_MAXWAIT=5 NCZ_NET_TTY=/dev/null NCZ_IP=true $SHX "$PRE/net-pick.sh" "$@" >> "$W/log.$tag" 2>&1; }
+        NCZ_NET_TICK=0 NCZ_NET_SETTLE=3 NCZ_NET_MAXWAIT=5 NCZ_NET_TTY=/dev/null NCZ_NET_TTY1="$W/tty1.$tag" NCZ_BOOT_TTYS="$W/tty1.$tag" NCZ_BOOT_PROGRESS="$PRE/boot-progress.sh" NCZ_IP=true $SHX "$PRE/net-pick.sh" "$@" >> "$W/log.$tag" 2>&1; }
 newdb na; mkq netcfg/choose_interface auto; mkq netcfg/link_wait_timeout 60
 mksys "$W/sys.na" 0 1
 netrun na "$W/sys.na" scan
@@ -233,12 +276,41 @@ mksys "$W/sys.nc" 0 0
 netrun nc "$W/sys.nc" scan
 check "no carrier anywhere: netcfg stays on auto" "$(val netcfg/choose_interface)" "auto"
 check "no carrier anywhere: the full preseeded wait stays" "$(val netcfg/link_wait_timeout)" "60"
+has() { grep -qF -- "$2" "$1" 2>/dev/null; }
+has "$W/tty1.nc" "requires a plugged-in wired Ethernet connection" && ok "no carrier: the screen says a wired Ethernet cable is required" || bad "no carrier: no wired-Ethernet requirement text on the main screen"
+has "$W/tty1.nc" "Wi-Fi is not supported in the installer" && ok "no carrier: the screen says Wi-Fi is not supported" || bad "no carrier: no Wi-Fi notice on the main screen"
+has "$W/tty1.nc" "eno2: NO CABLE DETECTED" && ok "no carrier: the PCI NIC is reported as NO CABLE DETECTED" || bad "no carrier: eno2 is not reported as cable-less"
+has "$W/tty1.nc" "enx00e05c6701d5: NO CABLE DETECTED" && ok "no carrier: the USB NIC is reported as NO CABLE DETECTED" || bad "no carrier: the USB NIC is not reported as cable-less"
+has "$W/tty1.na" "enx00e05c6701d5: link up" && ok "carrier on the USB NIC: reported as link up" || bad "carrier on the USB NIC is not reported"
+has "$W/tty1.na" "eno2: NO CABLE DETECTED" && ok "carrier on the USB NIC: the cable-less PCI NIC is still listed" || bad "the cable-less PCI NIC is not listed beside the USB NIC"
 newdb nd; mkq netcfg/choose_interface auto; mkq netcfg/link_wait_timeout 60
 rm -rf "$W/sys.nd"; mkdir -p "$W/sys.nd/net/lo" "$W/sys.nd/pci"
-s0=$(date +%s); netrun nd "$W/sys.nd" scan; rc=$?; s1=$(date +%s)
+s0=$(date +%s); NCZ_NET_NOIF_WAIT=3 netrun nd "$W/sys.nd" scan; rc=$?; s1=$(date +%s)
 check "O6N shape (only lo): exits 0" "$rc" 0
 check "O6N shape (only lo): netcfg stays on auto so d-i reports its own no-interface error" "$(val netcfg/choose_interface)" "auto"
 [ $((s1 - s0)) -le 5 ] && ok "O6N shape (only lo): bounded, no hang ($((s1 - s0)) s)" || bad "O6N shape took $((s1 - s0)) s"
+has "$W/tty1.nd" "requires a plugged-in wired Ethernet connection" && ok "no adapter at all: the screen says a wired Ethernet cable is required" || bad "no adapter: no wired-Ethernet requirement text"
+has "$W/tty1.nd" "No wired network adapter was detected" && ok "no adapter at all: the existing no-adapter message is kept" || bad "no adapter: the no-adapter message is gone"
+
+# ---------------------------------------------------------------- D2. boot-progress notice + uptime elapsed ----------
+echo "== D2. boot-progress.sh wired-Ethernet notice"
+BP="$PRE/boot-progress.sh"
+bp_run() { # phase -> output file
+    rm -f "$W/bp.out"; : > "$W/bp.out"
+    NCZ_BOOT_TTYS="$W/bp.out" NCZ_BOOT_T0=0 $SHX -c ". '$BP'; ncz_boot_msg $1 'phase text'" ; }
+bp_run load
+grep -qF "requires a plugged-in" "$W/bp.out" && bad "the notice is printed at the first phase (it belongs to the network and ready phases)" || ok "no notice at the load phase"
+bp_run net
+has "$W/bp.out" "[NCZ " && ok "net phase: the [NCZ time +Ns] progress line is still printed" || bad "net phase: progress line missing"
+has "$W/bp.out" "[NCZ] This installer requires a plugged-in wired Ethernet connection." && ok "net phase: line 1 of the notice" || bad "net phase: notice line 1 missing"
+has "$W/bp.out" "[NCZ] Wi-Fi is not supported in the installer. USB Ethernet adapters work. Connect a cable now." && ok "net phase: line 2 of the notice" || bad "net phase: notice line 2 missing"
+bp_run ok
+has "$W/bp.out" "requires a plugged-in wired Ethernet connection" && ok "ready phase: the notice is printed again (still on screen when newt takes over)" || bad "ready phase: the notice is missing"
+# the checker's phase matcher must not see the notice as a phase line
+n_prefixed=$(grep -c '^\[NCZ ' "$W/bp.out"); [ "$n_prefixed" = 1 ] && ok "the notice carries no [NCZ time] prefix (one progress line only)" || bad "notice lines look like progress lines ($n_prefixed)"
+# elapsed counter: seconds since the helper was sourced, never a 1970-vs-2026 wall-clock delta
+dur=$(sed -n 's/^\[NCZ [^ ]* +\([0-9]*\)s\].*/\1/p' "$W/bp.out" | head -1)
+[ -n "$dur" ] && [ "$dur" -lt 60 ] && ok "elapsed counter is small (+${dur}s), not a clock-jump delta" || bad "elapsed counter is wrong: '$dur'"
 
 # ---------------------------------------------------------------- E. preseed.cfg wiring ------------------------------
 echo "== E. preseed.cfg wiring"

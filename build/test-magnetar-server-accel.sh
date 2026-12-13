@@ -23,7 +23,6 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="${NCZ_TEST_ROOT:-$(cd "$HERE/.." && pwd)}"
 HOOK="$ROOT/post-install/54-gpu-accel.sh"
-REFIND="$ROOT/assets/refind/ncz-refind-refresh.sh"
 # Run from the repo's own scratch area, never /tmp or tmpfs: the installer
 # record paths get rewritten into this tree and a tmpfs would not exercise
 # the same mount semantics.
@@ -36,7 +35,6 @@ bad() { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); [ -n "${2:-}" ] && printf '%s\n' 
 check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2' want '$3'"; fi; }
 
 [ -r "$HOOK" ]   || { echo "FATAL: $HOOK missing" >&2; exit 2; }
-[ -r "$REFIND" ] || { echo "FATAL: $REFIND missing" >&2; exit 2; }
 
 # ---------------------------------------------------------------- extractors ------------------------------------------
 # Copy the function verbatim (its closing line is a lone "}" in column 1).
@@ -164,71 +162,6 @@ check "NCZ_VARIANT=server in the environment overrides the desktop record" \
     "$(NCZ_VARIANT=server bash "$W/envcase.sh" 2>/dev/null | tail -1)" yes
 check "  ...and with it unset the desktop record still declines" \
     "$(env -u NCZ_VARIANT bash "$W/envcase.sh" 2>/dev/null | tail -1)" no
-
-echo "=== 6. rEFInd: the server menu is Console + Rescue Partition only ==="
-# Drive the real menu emission with each variant and count the entries. The
-# script does far more than build the menu (preflight, ESP validation, the ESP
-# wipe), so extract just the emission block: it opens at the `{` that starts
-# the refind.conf body and closes at `} > "$REFIND_CONF"`. REFIND_CONF is
-# redirected into the sandbox -- that is the only write the block performs.
-MENU_START=$(grep -n '^    echo "timeout \$REFIND_TIMEOUT"$' "$REFIND" | cut -d: -f1)
-MENU_END=$(awk -v s="${MENU_START:-0}" 'NR>s && /^} > "\$REFIND_CONF"$/{print NR; exit}' "$REFIND")
-# The echo lines above live inside the `{ ... } > "$REFIND_CONF"` group; the
-# opening `{` is a bare line a few lines above. Start there or the extracted
-# snippet is a syntax error and writes nothing.
-MENU_OPEN=$(awk -v m="${MENU_START:-0}" 'NR<m && /^\{$/{o=NR} END{print o}' "$REFIND")
-extract_menu() { sed -n "${MENU_OPEN},${MENU_END}p" "$REFIND"; }
-[ -n "$MENU_OPEN" ] && [ -n "$MENU_END" ] && ok "located the refind.conf emission block (lines $MENU_OPEN-$MENU_END)" \
-    || bad "could not locate the refind.conf emission block"
-emit_menu() {   # emit_menu <variant> -> the menuentry titles
-    local out="$W/refind.$1.conf"
-    NCZ_VARIANT="$1" NCZ_MENU_VARIANT="$1" REFIND_CONF="$out" NEXT_AVAILABLE=1 KVER_NEXT=7.3.0-sky1-ncz NEXT_INITRD_AVAILABLE=1 \
-      NCZ_RELEASE_SHORT=NCZ PANTHOR_ENTRY=1 REFIND_ICON= REFIND_BANNER= REFIND_THEME= REFIND_TIMEOUT=5 \
-      DEFAULT_TOKEN=next MALI_OPTIONS=x PANTHOR_OPTIONS=y NEXT_CONSOLE_OPTIONS=c \
-      NEXT_RESCUE_OPTIONS=r RESCUEPART_OPTIONS=p \
-      bash -c "$(extract_menu)" >/dev/null 2>&1
-    grep -o 'menuentry "[^"]*"' "$out" 2>/dev/null | sed 's/^menuentry "//;s/"$//'
-}
-d_menu=$(emit_menu desktop); s_menu=$(emit_menu server)
-printf '%s\n' "$d_menu" | grep  'Mali' >/dev/null && ok "desktop: Mali entry present" || bad "desktop lost its Mali entry"
-# Mali only (operator order 2026-11-16, "No panthor Mali only"): the Panthor
-# entry was removed at the source and must not appear on either variant.
-if printf '%s\n' "$d_menu" | grep 'Panthor' >/dev/null; then
-    bad "desktop: Panthor entry present (removed 2026-11-16)"
-else
-    ok "desktop: no Panthor entry"
-fi
-printf '%s\n' "$d_menu" | grep  'Console (All Accelerators' >/dev/null && ok "desktop: Console entry present" || bad "desktop lost its Console entry"
-printf '%s\n' "$d_menu" | grep  'Rescue / No Accelerators' >/dev/null && ok "desktop: Rescue entry present" || bad "desktop lost its Rescue entry"
-# Three entries (Mali / Console / Rescue) plus the optional Rescue Partition
-# entry (that one is the rescue-partition component, offered on both variants).
-[ "$(printf '%s\n' "$d_menu" | wc -l)" = 4 ] && ok "desktop: three entries + Rescue Partition" \
-    || bad "desktop menu changed: $(printf '%s\n' "$d_menu" | wc -l) entries"
-[ "$(printf '%s\n' "$s_menu" | wc -l)" = 2 ] && ok "server: exactly two entries" \
-    || bad "server menu has $(printf '%s\n' "$s_menu" | wc -l) entries: $s_menu"
-printf '%s\n' "$s_menu" | grep  'Console (All Accelerators' >/dev/null && ok "server: Console entry present" || bad "server: Console entry missing"
-printf '%s\n' "$s_menu" | grep  'Rescue Partition' >/dev/null && ok "server: Rescue Partition entry present" || bad "server: Rescue Partition entry missing"
-# Case-SENSITIVE and anchored on the entry names: "Console (All Accelerators,
-# Mali)" legitimately contains the word Mali, so a case-insensitive match on
-# 'mali' would flag the Console entry as a leak.
-printf '%s\n' "$s_menu" | grep -E  '7\.3 (Mali|Panthor|Rescue / No Accelerators)' >/dev/null \
-    && bad "server: a desktop-only entry leaked into the server menu" \
-    || ok "server: no Mali/Panthor/desktop-Rescue entries"
-# ...and the same emission with no rescue partition selected still yields
-# Console only, so the second entry really is the optional rescue component.
-s_np=$(NCZ_VARIANT=server NCZ_MENU_VARIANT=server REFIND_CONF="$W/refind.np.conf" NEXT_AVAILABLE=1 KVER_NEXT=7.3.0-sky1-ncz \
-       NEXT_INITRD_AVAILABLE=1 NCZ_RELEASE_SHORT=NCZ PANTHOR_ENTRY=1 REFIND_ICON= REFIND_BANNER= \
-       REFIND_THEME= REFIND_TIMEOUT=5 DEFAULT_TOKEN=next MALI_OPTIONS=x PANTHOR_OPTIONS=y \
-       NEXT_CONSOLE_OPTIONS=c NEXT_RESCUE_OPTIONS=r RESCUEPART_OPTIONS= \
-       bash -c "$(extract_menu)" >/dev/null 2>&1; grep -c '^menuentry ' "$W/refind.np.conf")
-[ "$s_np" = 1 ] && ok "server, no rescue partition selected: Console entry only" \
-    || bad "server with no rescue partition wrote $s_np entries"
-unset -f emit_menu
-# The gating is by NCZ_MENU_VARIANT (set from NCZ_VARIANT or the install-time
-# MEDIUM_VARIANT record), not by accident of the entry order.
-grep -q 'NCZ_MENU_VARIANT' "$REFIND" && ok "rEFInd gates on the variant record" \
-    || bad "rEFInd no longer gates the desktop entries on the variant"
-
 
 echo "=== 7. server reaches every vendor block its detected hardware has ==="
 # The variant gate itself, run for real: server must fall through to the

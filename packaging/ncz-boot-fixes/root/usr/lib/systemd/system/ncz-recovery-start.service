@@ -1,0 +1,11 @@
+[Unit]
+Description=Queue the NCZ recovery container
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-recovery-selected
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/lib/ncz/ncz-recovery-selected
+ExecStart=/usr/bin/systemctl --no-block start systemd-nspawn@ncz-recovery.service

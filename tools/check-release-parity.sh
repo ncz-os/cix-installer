@@ -107,6 +107,9 @@ diff_() { echo "DIFF  $*"; DIFFS=$((DIFFS+1)); }
 info() { echo "info  $*"; }
 apierr() { echo "ERROR: $*" >&2; exit 3; }
 
+# A remote-image release (REMOTE-IMAGES.tsv in the staged folder) links its images on public storage:
+# no parts, no join script, only SHA256SUMS and NOTES.md are release files.
+REMOTE=0; [ -n "$RDIR" ] && [ -f "$RDIR/REMOTE-IMAGES.tsv" ] && REMOTE=1
 if [ -n "$RDIR" ] && ! rf_layout "$RDIR" > "$W/local-layout.tsv"; then
   diff_ "the staged folder $RDIR does not match the release layout"
   exit 1
@@ -205,7 +208,7 @@ fi
 # GitHub: name size sha(or -) url
 jq -r '.assets[] | [.name, (.size|tostring), ((.digest // "") | sub("^sha256:";"") | if .=="" then "-" else . end), .browser_download_url] | @tsv' "$W/gh.json" > "$W/gh-assets.tsv"
 # GitLab: links -> package files of this project
-jq -r '.assets.links | sort_by(.id) | .[] | [.name, .url, (.direct_asset_path // ((.direct_asset_url // "") | sub("^.*/-/releases/[^/]+/downloads"; ""))), (.link_type // "")] | @tsv' "$W/gl.json" > "$W/gl-links.tsv"
+jq -r '.assets.links[] | [.name, .url, (.direct_asset_path // ""), (.link_type // "")] | @tsv' "$W/gl.json" > "$W/gl-links.tsv"
 : > "$W/gl-assets.tsv"
 declare -A PKGFILES=()
 pkg_prefix="$RF_GITLAB_API/projects/$GL_PID/packages/generic/"
@@ -259,6 +262,7 @@ done
 ARCHES_ON=()
 declare -A IMAGE_PARTS=()
 for a in "${RF_ARCHES[@]}"; do
+  [ "$REMOTE" -eq 0 ] || break
   for suffix in "" "${RF_FLAVOR_SUFFIXES[@]}"; do
     key=$a$suffix
     parts=$(rf_image_parts "$a" "$suffix" < "$W/gh-names" || true)
@@ -289,8 +293,10 @@ for a in "${RF_ARCHES[@]}"; do
     grep -qxF "SHA256SUMS-$a" "$W/gh-names" && diff_ "SHA256SUMS-$a is on the page but there are no $a parts"
   fi
 done
-[ "${#ARCHES_ON[@]}" -gt 0 ] || diff_ "no image parts on the GitHub page"
-for f in "${RF_COMMON_FILES[@]}"; do grep -qxF "$f" "$W/gh-names" || grep >/dev/null -xF "$f" "$W/gl-names" || diff_ "$f is on neither release page"; done
+if [ "$REMOTE" -eq 1 ]; then ok "remote-image release: the images are linked, not attached"
+else [ "${#ARCHES_ON[@]}" -gt 0 ] || diff_ "no image parts on the GitHub page"; fi
+COMMON_NEEDED=("${RF_COMMON_FILES[@]}"); [ "$REMOTE" -eq 0 ] || COMMON_NEEDED=(SHA256SUMS NOTES.md)
+for f in "${COMMON_NEEDED[@]}"; do grep -qxF "$f" "$W/gh-names" || grep >/dev/null -xF "$f" "$W/gl-names" || diff_ "$f is on neither release page"; done
 while IFS= read -r n; do
   if ! [[ $n =~ ^(ncz-os-(amd64|arm64)-[A-Za-z0-9._+~-]+\.img\.zst\.part-[0-9]+|PARTS-(amd64|arm64)(-desktop|-server)?\.sha256|SHA256SUMS(-(amd64|arm64)(-desktop|-server)?)?|ncz-join-image\.sh|NOTES\.md)$ ]]; then
     diff_ "unexpected file on a release page: $n (not part of the release layout)"
@@ -372,7 +378,12 @@ done
 
 # ---- notes: one section per architecture ------------------------------------------------------------
 sargs=(); for a in "${ARCHES_ON[@]}"; do sargs+=("$a=$W/gh-SHA256SUMS-$a"); done
-if [ "${#sargs[@]}" -gt 0 ]; then
+if [ "$REMOTE" -eq 1 ]; then
+  while IFS=$'\t' read -r st msg; do
+    [ -n "$st" ] || continue
+    if [ "$st" = ok ]; then ok "$msg"; else diff_ "$msg"; fi
+  done < <(rf_check_remote_notes "$W/gh-body.n" "$RDIR/REMOTE-IMAGES.tsv")
+elif [ "${#sargs[@]}" -gt 0 ]; then
   while IFS=$'\t' read -r st msg; do
     [ -n "$st" ] || continue
     if [ "$st" = ok ]; then ok "$msg"; else diff_ "$msg"; fi

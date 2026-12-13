@@ -1,0 +1,180 @@
+#!/bin/sh
+# Persistent remote access controls for an installed NCZ system.
+set -eu
+
+ROOT=${NCZ_REMOTE_ACCESS_ROOT:-}
+etc() { printf '%s%s' "$ROOT" "$1"; }
+CONF=$(etc /etc/ncz/remote-access.conf)
+DRY=0
+if [ "${1:-}" = --dry-run ]; then DRY=1; shift; fi
+if [ -n "$ROOT" ]; then
+    [ "${NCZ_REMOTE_ACCESS_TEST:-}" = 1 ] || { echo "NCZ_REMOTE_ACCESS_ROOT is for tests only." >&2; exit 2; }
+elif [ "$(id -u)" -ne 0 ]; then echo "Run as root." >&2; exit 1; fi
+
+read_choice() {
+    key=$1 default=$2 value=$default
+    [ -r "$CONF" ] || { printf '%s' "$value"; return; }
+    while IFS='=' read -r k v; do
+        k=$(printf '%s' "$k" | tr -d ' \t\r'); v=$(printf '%s' "$v" | tr -d ' \t\r')
+        [ "$k" = "$key" ] && value=$v
+    done < "$CONF"
+    case "$value" in on|off) printf '%s' "$value";; *) printf '%s' "$default";; esac
+}
+write_choice() {
+    key=$1 val=$2
+    [ "$DRY" = 1 ] && { echo "would record $key=$val in $CONF"; return; }
+    mkdir -p "$(dirname "$CONF")"
+    umask 077
+    # Serialize the whole read-modify-write under one flock so two invocations
+    # (e.g. one setting telnet, one setting ssh) cannot clobber each other.
+    # flock is REQUIRED: without it we cannot guarantee atomicity, so fail
+    # closed rather than risk silent data loss. The lock is held across the
+    # rename and released only after CONF is durably updated.
+    if ! command -v flock >/dev/null 2>&1; then
+        echo "flock (util-linux) is required to update $CONF safely." >&2; return 1
+    fi
+    _lock="$CONF.lock"
+    : >> "$_lock"
+    exec 9>>"$_lock"
+    flock 9
+    telnet=$(read_choice telnet on); ssh=$(read_choice ssh on); failsafe=$(read_choice failsafe on)
+    case "$key" in telnet) telnet=$val;; ssh) ssh=$val;; failsafe) failsafe=$val;; esac
+    # Private temp file next to CONF (mktemp: unique, not symlink-attackable),
+    # renamed atomically so a crash mid-write cannot truncate CONF. The rename
+    # happens WHILE the lock is still held (release is below it).
+    _tmp=$(mktemp "$CONF.XXXXXX")
+    { printf 'telnet=%s\nssh=%s\nfailsafe=%s\n' "$telnet" "$ssh" "$failsafe"; } > "$_tmp"
+    chmod 600 "$_tmp"
+    mv "$_tmp" "$CONF"
+    # Release the lock only after the atomic rename has completed.
+    exec 9>&-
+}
+run() { if [ "$DRY" = 1 ]; then printf 'would run:'; printf ' %s' "$@"; echo; else "$@"; fi; }
+is_listening() {
+    [ "$DRY" = 1 ] && return 1
+    command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | awk -v p=":$1" '$4 ~ (p "$") {found=1} END {exit !found}'
+}
+set_telnet() {
+    val=$1
+    # Atomically rewrite inetd.conf via a same-dir temp file created under
+    # umask 077 (0600, so no readable window while the sed output is written),
+    # then restored to the original file's mode before the rename so its
+    # permissions are preserved.
+    _inetd_rewrite() {
+        _f=$1 _expr=$2
+        [ -f "$_f" ] || return 0
+        if [ "$DRY" = 1 ]; then echo "would rewrite $_f"; return 0; fi
+        _mode=$(stat -c '%a' "$_f" 2>/dev/null || echo 644)
+        _t=$( umask 077; mktemp "$_f.XXXXXX" ) || return 0
+        if sed "$_expr" "$_f" > "$_t"; then
+            chmod "$_mode" "$_t" && mv "$_t" "$_f" || rm -f "$_t"
+        else
+            rm -f "$_t"
+        fi
+    }
+    if [ "$val" = off ]; then
+        f=$(etc /etc/inetd.conf)
+        # Comment out UNCOMMENTED telnet lines only (idempotent across reruns),
+        # via a same-directory temp file renamed into place: atomic, so an
+        # interrupted run can never leave inetd.conf empty or truncated.
+        _inetd_rewrite "$f" '/^[[:space:]]*telnet[[:space:]]/s/^/# ncz-disabled /'
+        [ -f "$f" ] && [ "$DRY" = 1 ] && echo "would disable telnet entries in $f"
+        run systemctl disable --now telnetd.socket || true
+        run systemctl disable --now openbsd-inetd || true
+    else
+        f=$(etc /etc/inetd.conf)
+        _inetd_rewrite "$f" 's/^# ncz-disabled //'
+        # Enable exactly one listener: inetd (needs inetutils-telnetd) or the
+        # socket unit. Both claim port 23, so never start both.
+        have_unit() { systemctl cat "$1" >/dev/null 2>&1; }
+        if ! have_unit openbsd-inetd && ! have_unit telnetd.socket; then
+            # Installed with telnet off: the packages were skipped, add them now.
+            if command -v apt-get >/dev/null 2>&1 && [ "$DRY" = 0 ]; then
+                apt-get install -y openbsd-inetd inetutils-telnetd >/dev/null 2>&1 || true
+            fi
+        fi
+        if have_unit openbsd-inetd; then
+            run systemctl enable --now openbsd-inetd || { echo "could not start openbsd-inetd" >&2; return 1; }
+        elif have_unit telnetd.socket; then
+            run systemctl enable --now telnetd.socket || { echo "could not start telnetd.socket" >&2; return 1; }
+        else
+            echo "No telnet service is installed and it could not be added; install openbsd-inetd and inetutils-telnetd, then retry." >&2
+            return 1
+        fi
+    fi
+    write_choice telnet "$val"
+    if [ "$val" = off ] && is_listening 23; then echo "port 23 is still listening" >&2; return 1; fi
+}
+set_ssh() {
+    val=$1
+    if [ "$val" = off ]; then
+        _ncz_remote=${SSH_CONNECTION:-}${SSH_TTY:-}
+        _ncz_pid=$$
+        while [ -z "$_ncz_remote" ] && [ "${_ncz_pid:-0}" -gt 1 ] 2>/dev/null; do
+            _ncz_cmd=$(ps -o comm= -p "$_ncz_pid" 2>/dev/null || true)
+            case "$_ncz_cmd" in sshd*) _ncz_remote=1;; esac
+            _ncz_pid=$(ps -o ppid= -p "$_ncz_pid" 2>/dev/null | tr -d ' ' || true)
+            _ncz_pid=${_ncz_pid:-0}
+            [ -n "$_ncz_pid" ] || break
+        done
+        if [ -z "${FORCE:-}" ] && [ -n "$_ncz_remote" ]; then
+            echo "Refusing to disable SSH from a remote session; use --force." >&2; return 1
+        fi
+        run systemctl disable --now ssh.service ssh.socket || true
+    else
+        # ssh.service and ssh.socket both claim port 22: enable exactly one and
+        # explicitly disable the other so there is a single listener and no
+        # port conflict. Keep the socket when it is the enabled unit, else use
+        # the service.
+        if systemctl is-enabled ssh.socket >/dev/null 2>&1; then
+            run systemctl disable --now ssh.service || true
+            run systemctl unmask ssh.socket || true
+            run systemctl enable --now ssh.socket || { echo "could not start ssh.socket" >&2; return 1; }
+        else
+            run systemctl disable --now ssh.socket || true
+            run systemctl unmask ssh.service || true
+            run systemctl enable --now ssh.service || { echo "could not start ssh.service" >&2; return 1; }
+        fi
+    fi
+    write_choice ssh "$val"
+}
+set_failsafe() {
+    val=$1
+    if [ "$val" = off ]; then
+        echo "WARNING: :2323 is the break-glass path; turning it off removes lockout recovery."
+        run systemctl disable --now ncz-failsafe.service || true
+        run systemctl mask ncz-failsafe.service || true
+    else
+        run systemctl unmask ncz-failsafe.service
+        run systemctl enable --now ncz-failsafe.service
+    fi
+    write_choice failsafe "$val"
+}
+status_one() {
+    name=$1 port=$2 choice=$3
+    if is_listening "$port"; then listening=listening; else listening=not-listening; fi
+    printf '%s=%s (%s, port %s)\n' "$name" "$choice" "$listening" "$port"
+}
+usage() { echo 'Usage: ncz-remote-access [--dry-run] [--force] telnet|ssh|failsafe on|off|status | status' >&2; exit 2; }
+[ "${1:-}" = --force ] && { FORCE=1; shift; }
+[ "$#" -ge 1 ] || usage
+if [ "$1" = status ]; then
+    status_one telnet 23 "$(read_choice telnet on)"
+    status_one ssh 22 "$(read_choice ssh on)"
+    status_one failsafe 2323 "$(read_choice failsafe on)"
+    _ncz_telnet_choice=$(read_choice telnet on)
+    _ncz_ssh_choice=$(read_choice ssh on)
+    _ncz_failsafe_choice=$(read_choice failsafe on)
+    if [ "$_ncz_telnet_choice" = on ] && [ "$_ncz_ssh_choice" = on ] && [ "$_ncz_failsafe_choice" = on ]; then
+        exit 0
+    fi
+    exit 3
+fi
+[ "$#" = 2 ] || usage
+case "$2" in on|off|status) ;; *) usage;; esac
+case "$1" in
+ telnet) [ "$2" = status ] && { status_one telnet 23 "$(read_choice telnet on)"; [ "$(read_choice telnet on)" = on ] || exit 3; exit 0; }; set_telnet "$2";;
+ ssh) [ "$2" = status ] && { status_one ssh 22 "$(read_choice ssh on)"; [ "$(read_choice ssh on)" = on ] || exit 3; exit 0; }; set_ssh "$2";;
+    failsafe) [ "$2" = status ] && { status_one failsafe 2323 "$(read_choice failsafe on)"; [ "$(read_choice failsafe on)" = on ] || exit 3; exit 0; }; set_failsafe "$2";;
+ *) usage;;
+esac

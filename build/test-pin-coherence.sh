@@ -92,6 +92,14 @@ mkfix() {  # dir -- a coherent fixture repo
     git -C "$d" init -q
     git -C "$d" add -- assets manifests release.conf
 }
+pin_digests() {  # dir -- record the manifest digests in determinism.pin the way build/gen-base-pin.sh does
+    local d="$1"
+    {
+        printf 'manifest_build_inputs_sha256\t%s\n' "$(sha "$d/manifests/build-inputs.tsv")"
+        printf 'manifest_vendor_debs_sha256\t%s\n' "$(sha "$d/manifests/vendor-debs.tsv")"
+        printf 'manifest_ncz_packages_sha256\t%s\n' "$(sha "$d/manifests/ncz-packages.tsv")"
+    } >> "$d/manifests/determinism.pin"
+}
 ksha() {  # pkg rev -> a stable synthetic sha for that deb
     printf '%s %s' "$1" "$2" | sha256sum | awk '{print $1}'
 }
@@ -259,6 +267,21 @@ expect_rc "  ... an Architecture: all deb is judged for every arch" 1 bash "$CHK
 # the suite, so the row is removed as soon as the defect is fixed.  A rule
 # that fails and is NOT listed fails the suite.
 KNOWN_FAIL="$(awk -F'\t' '$1 !~ /^(#|$)/ {print $1}' "$ROOT/manifests/pin-coherence-known-fail.tsv" | tr '\n' ' ')"
+echo "=== 2c. determinism.pin digests must follow the manifests ==="
+F="$(fresh dd0)"; pin_digests "$F"
+expect_rc "a fixture whose determinism.pin digests match passes" 0 bash "$CHK" --root "$F"
+if grep -q "OK determinism-digests: 3 manifest" <<<"$LAST"; then ok "  determinism-digests rule ran on 3 digests"; else bad "  determinism-digests rule did not run" "$LAST"; fi
+F="$(fresh dd1)"; pin_digests "$F"
+printf 'extra\t1\tarm64\t%s\tr\ts\tn\n' "$(ksha extra 1)" >> "$F/manifests/ncz-packages.tsv"
+expect_rc "a ledger change without regenerating determinism.pin FAILS" 1 bash "$CHK" --root "$F"; names_rule determinism-digests
+if grep -q "gen-base-pin.sh" <<<"$LAST"; then ok "  finding tells the operator to run gen-base-pin.sh"; else bad "  finding does not name gen-base-pin.sh" "$LAST"; fi
+F="$(fresh dd2)"; pin_digests "$F"
+sed -i 's/^manifest_vendor_debs_sha256\t.*/manifest_vendor_debs_sha256\t0000000000000000000000000000000000000000000000000000000000000000/' "$F/manifests/determinism.pin"
+expect_rc "a hand-edited digest FAILS" 1 bash "$CHK" --root "$F"; names_rule determinism-digests
+F="$(fresh dd3)"; pin_digests "$F"
+rm "$F/manifests/vendor-debs.tsv"
+expect_rc "a pinned manifest that is missing FAILS" 1 bash "$CHK" --root "$F"; names_rule determinism-digests
+
 echo "=== 3. the real tree ==="
 rc=0; out="$(bash "$CHK" --root "$ROOT" 2>&1)" || rc=$?
 printf '%s\n' "$out" | sed 's/^/    /'

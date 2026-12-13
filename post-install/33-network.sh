@@ -241,12 +241,14 @@ network:
       dhcp4: true
       dhcp6: true
       optional: true
+      wakeonlan: true
     ncz-wired-eth:
       match:
         name: "eth*"
       dhcp4: true
       dhcp6: true
       optional: true
+      wakeonlan: true
 YAML
 chmod 0600 "$NETPLAN_FILE"
 
@@ -298,6 +300,7 @@ network:
       dhcp4: true
       dhcp6: true
       optional: true
+      wakeonlan: true
 PINYAML
         chmod 0600 "$NETPLAN_DIR/02-ncz-installer-nic.yaml"
         echo "[33-network] pinned installer NIC $_ncz_pin_if ($_ncz_pin_mac) as ncz-wired-primary"
@@ -370,7 +373,7 @@ systemctl enable NetworkManager 2>&1 | tail -3 || true
 # (d2) Restore real network-online semantics. The base rootfs ships
 # NetworkManager-wait-online.service masked (a boot-speed default),
 # which silently neutralises every "After=network-online.target"
-# ordering: timer/oneshot units (e.g. nclawzero-load-agent-images)
+# ordering: timer/oneshot units (e.g. ncz-load-agent-images)
 # then fire before DHCP/link is up and fail at boot. Unmask + enable
 # so network-online.target actually waits for NM. It never blocks
 # login/ssh, which are gated on network.target (link present), not
@@ -453,7 +456,7 @@ After=systemd-modules-load.service
 Wants=systemd-modules-load.service
 
 [Service]
-ExecStartPre=/bin/sh -c '/usr/bin/udevadm settle --timeout=10 --type=net || true'
+ExecStartPre=/bin/sh -c '/usr/bin/udevadm settle --timeout=10 || true'
 ExecCondition=/bin/sh -c 'for i in $(seq 1 50); do test -d /sys/class/ieee80211 && exit 0; sleep 0.2; done; exit 1'
 WPADROPIN
 chmod 0644 /etc/systemd/system/wpa_supplicant.service.d/ncz-ordering.conf

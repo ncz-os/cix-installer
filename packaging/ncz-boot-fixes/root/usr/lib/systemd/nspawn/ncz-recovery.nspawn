@@ -1,0 +1,18 @@
+# NCZ Server recovery/management container.
+# MACVLAN= is rewritten at boot by ncz-recovery-netparent.service to the host's
+# real uplink NIC. Bind=/:/host gives the container READ-WRITE access to the
+# host root for in-place repair (LAN-only doctrine; password, or the owner's own key).
+#
+# PrivateUsers=no is REQUIRED: the stock systemd-nspawn@.service template runs
+# with -U (private user namespace), which maps container root to a high host
+# UID, so host files appear nobody:nogroup and the RW /host bind is read-only to
+# the operator. The template passes --settings=override, so this file value
+# overrides -U and restores container-root == host-root (uid 0) for real repair.
+[Exec]
+Boot=yes
+PrivateUsers=no
+
+[Network]
+
+[Files]
+Bind=/:/host

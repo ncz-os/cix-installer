@@ -1,4 +1,4 @@
-# NCZ-OS 26.10 "Cygnus" — Preview 4
+# NCZ-OS 26.10 "Cygnus" — Preview 5
 
 <!--
 Release page template (docs/IMAGE-HOSTING.md, "Release pages").

@@ -1,6 +1,6 @@
 #!/bin/bash
-# build-accel-overlays.sh -- rebuild every Sky1 accelerator DKMS overlay
-# (mali GPU, panthor GPU, VPU amvx, NPU aipu) against ONE kernel build's
+# build-accel-overlays.sh -- rebuild the Sky1 Mali, VPU, and NPU DKMS overlays
+# against ONE kernel build's
 # staged headers, exactly the way DKMS would on the target.
 #
 # Why this exists: the kernel checklist (0c) says a new kernel means new
@@ -40,13 +40,21 @@
 set -euo pipefail
 export LC_ALL=C
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd -P)"
 [ "$#" -ge 3 ] || { echo "usage: $0 <kernel-build-dir> <kver> <out-dir> [mali vpu npu]" >&2; exit 2; }
 KB="$(cd "$1" && pwd)"; KVER="$2"; OUT="$3"; shift 3
 DRIVERS=("$@"); [ ${#DRIVERS[@]} -eq 0 ] && DRIVERS=(mali vpu npu)
 [ -f "$KB/Module.symvers" ] || { echo "ERROR: $KB/Module.symvers missing (not a prepared build tree)" >&2; exit 1; }
 mkdir -p "$OUT"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/accel-overlays.XXXXXX")"
+WORK_TMPDIR="${TMPDIR:-${NCZ_JOB_SCRATCH:-}}"
+[ -n "$WORK_TMPDIR" ] && [ -d "$WORK_TMPDIR" ] && [ -w "$WORK_TMPDIR" ] \
+    || { echo "ERROR: set TMPDIR to a writable job-workspace scratch directory" >&2; exit 1; }
+WORK_TMPDIR="$(cd "$WORK_TMPDIR" && pwd -P)"
+case "$WORK_TMPDIR" in "$ROOT"/*) ;; *) echo "ERROR: TMPDIR must be inside the job workspace $ROOT" >&2; exit 1 ;; esac
+WORK_TMP_FS="$(stat -f -c %T "$WORK_TMPDIR")"
+case "$WORK_TMP_FS" in tmpfs|ramfs) echo "ERROR: TMPDIR is on $WORK_TMP_FS; job scratch must use workspace storage" >&2; exit 1 ;; esac
+WORK="$(mktemp -d "$WORK_TMPDIR/ncz-accel-overlays.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 stage_src() {   # mirror build/build-dkms-debs.sh's staging rule
@@ -73,6 +81,9 @@ for drv in "${DRIVERS[@]}"; do
         kernel_source_dir="$KB"
         # shellcheck disable=SC2034
         dkms_tree="$WORK/dkms"
+        # the third variable DKMS sets: MAKE[0] of the mali conf passes NCZ_KVER=${kernelver}
+        # shellcheck disable=SC2034
+        kernelver="$KVER"
         # shellcheck source=/dev/null
         . "$conf"
         build="$dkms_tree/$PACKAGE_NAME/$PACKAGE_VERSION/build"

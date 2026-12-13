@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make-secret-hashes.py -- turn a credential inventory JSON into the gate's hash list.
+"""make-secret-hashes.py -- turn a key-master JSON into the gate's hash list.
 
 RUN THIS ON A TRUSTED MACHINE (the operator's workstation, not a build host).
 It reads the plaintext values, writes ONLY keyed SHA-256 digests, and never
@@ -9,7 +9,7 @@ travels to the build host:
     build/make-secret-hashes.py --master ~/private/ncz-keymaster.json \\
         --out ~/.config/ncz/secret-hashes.json   (on the build host)
 
-Credential inventory format (JSON):
+Key-master format (JSON):
 
     {"secrets": ["<value>", {"value": "<value>", "label": "gitlab-pat"}, ...]}
 
@@ -55,7 +55,7 @@ def _load_gate():
 def main(argv=None) -> int:
     gate = _load_gate()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--master", required=True, help="credential inventory JSON (plaintext)")
+    ap.add_argument("--master", required=True, help="key-master JSON (plaintext)")
     ap.add_argument("--out", required=True, help="hash file to write")
     ap.add_argument("--key-file", help="secret hash key (default: NCZ_SECRET_HASHES_KEY, "
                     "else ~/.config/ncz/secret-hashes.key); created 0600 when absent. "
@@ -75,7 +75,7 @@ def main(argv=None) -> int:
         return 2
     entries = doc.get("secrets") if isinstance(doc, dict) else None
     if not isinstance(entries, list):
-        print("make-secret-hashes: the credential inventory needs a \"secrets\" list",
+        print("make-secret-hashes: the key-master needs a \"secrets\" list",
               file=sys.stderr)
         return 2
 

@@ -96,9 +96,13 @@ else
 fi
 if grep -q -- "1920x1080" "$T/calls"; then bad "legacy 1080p loop also ran after the helper succeeded"; else ok "legacy loop skipped when the helper succeeds"; fi
 
-# An output the compositor already lit at a capped mode must be left untouched:
-# a redundant mode set is the disable->enable cycle that wedges the trilin AUX
-# engine (fix/greeter-dp-handoff-20261011).
+# An output the compositor already lit at a capped mode must never be
+# re-moded: a redundant mode set is the disable->enable cycle that wedges the
+# trilin AUX engine (fix/greeter-dp-handoff-20261011). Placement and scale ARE
+# re-asserted with --pos/--scale/--on and no --mode (the 2026-11-22
+# mapped-output fix: wlroots reports an inherited CRTC enabled before labwc
+# maps it). Same expectation as test_already_lit_capped_output_is_not_re_moded
+# in build/test_display_scale.py.
 cat > "$T/already_capped.json" <<'J'
 [{"name": "DP-2", "make": "ViewSonic", "model": "VX2776", "serial": "X",
   "physical_size": {"width": 597, "height": 336}, "enabled": true, "scale": 1.0,
@@ -106,10 +110,10 @@ cat > "$T/already_capped.json" <<'J'
             {"width": 1920, "height": 1080, "refresh": 60.0, "preferred": false, "current": true}]}]
 J
 rc=$(runh ok "$T/already_capped.json")
-if [ "$rc" = 0 ] && [ ! -s "$T/calls" ]; then
-    ok "already-lit capped output: no mode change (no disable->enable trigger)"
+if [ "$rc" = 0 ] && grep -qx -- "--output DP-2 --pos 0,0 --scale 1 --on" "$T/calls" && ! grep -q -- "--mode" "$T/calls"; then
+    ok "already-lit capped output: placement re-asserted, no mode change"
 else
-    bad "already-lit capped output was re-moded (rc=$rc): $(tr '\n' ';' < "$T/calls")"
+    bad "already-lit capped output wrong (rc=$rc): $(tr '\n' ';' < "$T/calls")"
 fi
 
 # A disabled output (greeter labwc runs autoEnableOutputs=no) must be enabled in

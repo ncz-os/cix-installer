@@ -81,6 +81,29 @@ the internal disk is the disk a user is about to install onto. USB-only keeps
 detection predictable and keeps the disk the board booted from out of the
 target list. Tests: `build/test-installer-media-lookup.sh`.
 
+## Identifying a disk
+
+Every installer page that names a disk shows the same text:
+`<model> <size>GB <dev> serial <last 6>` (the serial part is omitted when the
+device does not have one; see `ncz_disk_label` in `preseed/ncz-ui.sh`).
+
+From the diagnostics console (**Alt+F2**) you can list model, size and serial
+per device straight from `/sys`, read-only:
+
+```
+for d in /sys/block/nvme*n1 /sys/block/sd* /sys/block/vd*; do
+  [ -d "$d" ] || continue
+  printf '%s\n' "$d"
+  [ -f "$d/device/model" ] && printf '  model:  %s\n' "$(cat "$d/device/model" 2>/dev/null)"
+  [ -f "$d/device/serial" ] && printf '  serial: %s\n' "$(cat "$d/device/serial" 2>/dev/null)"
+  [ -f "$d/size" ] && printf '  size:   %s GB\n' "$(( $(cat "$d/size") * 512 / 1000000000 ))"
+done
+```
+
+**Warning:** `nvme0n1` and `nvme1n1` are assigned in discovery order and can
+swap between boots. A bare device path is not a safe identity; match disks by
+model, size and serial.
+
 ## How it is verified (and gated)
 
 `build/boot-screens.py` boots the raw image as shipped (no hostname/components presets) and records what the operator

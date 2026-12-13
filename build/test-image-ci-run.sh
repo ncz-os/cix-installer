@@ -48,7 +48,7 @@ printf '%s' "$out" | grep 'forky-pin.*WOULD RUN' | grep 'build/image-ci-matrix.s
 mx="$(cd "$HERE/.." && bash build/image-ci-matrix.sh --arch "$(dpkg --print-architecture 2>/dev/null || echo amd64)" 2>&1)"
 [ "$(grep -c '^cell \(desktop\|server\)/' <<<"$mx")" = 2 ] \
     && ok "that matrix covers both variants" || nok "the matrix does not cover desktop and server: $(grep '^cell' <<<"$mx")"
-! grep '^  build' <<<"$mx" | grep -v -- '--no-publish' | grep -q . && grep -q '^  build a:' <<<"$mx" \
+! grep '^  build' <<<"$mx" | grep -v -- '--no-publish' | grep >/dev/null . && grep -q '^  build a:' <<<"$mx" \
     && ok "every build the matrix plans carries --no-publish" \
     || nok "a build the matrix plans does not carry --no-publish"
 [ -z "$(ls -A "$T/markers" 2>/dev/null)" ] && ok "dry run wrote no marker" || nok "dry run wrote a marker"
@@ -137,7 +137,7 @@ lines="$(wc -l < "$T/runs/launched.jsonl" 2>/dev/null || echo 0)"
 
 # A finished build must give its marker back.  It used to be left behind, so every
 # completed build looked like a running one to host_status.sh and the next pass had
-# to clear it (measured on a build host, cycle 483).
+# to clear it (measured on an amd64 build host, cycle 483).
 printf '{"forky.stamp":"20200101T000000Z"}' > "$NCZ_IMAGE_CI_STATE"
 rm -f "$T/markers/ncz-image-ci-forky-pin"
 out="$(cd "$HERE/.." && NCZ_IMAGE_CI_CMD_FORKY_PIN='sleep 2; true' bash "$RUN" --execute 2>&1)"

@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+root=${DPKG_ROOT:-}
+defaults=/usr/share/ncz-boot-fixes/defaults
+[ ! -e "$root/etc/ncz/no-auto-fixes" ] || exit 0
+# Let the USB transition restore edited legacy files before placing defaults.
+[ ! -d "$root/var/lib/ncz/ncz-usb-recovery-saved" ] || exit 0
+install -d -m 0755 "$root/etc/ncz"
+touch "$root/etc/ncz/enable-fixes"
+"$root/usr/lib/ncz-boot-fixes/adopt" "$root/usr/share/ncz-boot-fixes/legacy.sha256" ncz-boot-fixes-drift
+find "$root$defaults" -type f | sort | while IFS= read -r file; do
+    relative=${file#"$root$defaults/"}
+    dest="$root/etc/$relative"
+    mkdir -p "${dest%/*}"
+    if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+        ln -s "$defaults/$relative" "$dest"
+    fi
+done
+if [ -z "$root" ] && [ "${SYSTEMD_OFFLINE:-0}" != 1 ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ -S /run/udev/control ]; then
+        udevadm control --reload
+    fi
+fi

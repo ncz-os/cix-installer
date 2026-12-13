@@ -374,29 +374,47 @@ PY
 expect_rc "timestamped ledger with EMPTY source_revision FAILS (strict schema)" 2 \
   python3 -I "$T/repo-badts/build/forky-provenance.py" --index-dir "$IDX" --debs "$T/debian-pool"
 
-echo "=== 2e. one-kernel policy (only OUR kernel; exactly one version) ==="
+echo "=== 2e. two-line kernel policy (only OUR kernels, only the KERNEL-LINES pair) ==="
+# A fixture contract: amd64 stable 1.0 / next 2.0, arm64 stable 3.0 / next 4.0 (package versions).
+cat > "$T/kernel-lines-fixture" <<'KL'
+LINES_SCHEMA=1
+PKG_stable_amd64=1.0
+PKG_next_amd64=2.0
+PKG_stable_arm64=3.0
+PKG_next_arm64=4.0
+KL
 cat > "$T/kernel_probe.py" <<'PY'
-import importlib.util, sys
-ver, idx = sys.argv[1], sys.argv[2]
+import importlib.util, os, sys
+ver, idx, contract = sys.argv[1], sys.argv[2], sys.argv[3]
 spec = importlib.util.spec_from_file_location("fp", ver)
 fp = importlib.util.module_from_spec(spec); spec.loader.exec_module(fp)
 class A:
     ubuntu_only = False; index_dir = idx; fetch_index = False; verify_mirror = None
 ref = fp.Ref(A())
-def run(seen):
+for n, v, a in [("linux-image-arm-stable", "3.0", "arm64"), ("linux-image-arm-next", "4.0", "arm64"),
+                ("linux-image-arm-old", "2.9", "arm64"), ("linux-image-amd-third", "9.0", "amd64")]:
+    ref.ncz.setdefault((n, v, a), set()).add("x")
+def run(seen, pair=False, contract_file=contract):
+    os.environ["NCZ_KERNEL_LINES_FILE"] = contract_file
     fp.FAILS.clear(); ref.seen_kernel.clear(); ref.seen_kernel.update(seen)
-    fp.audit_kernel_purity(ref, "t")
+    fp.audit_kernel_purity(ref, "t", require_pair=pair)
     return 1 if fp.FAILS else 0
+T1 = ("linux-image-test", "1.0", "amd64"); T2 = ("linux-image-other", "2.0", "amd64")
+H1 = ("linux-headers-test", "1.0", "amd64")
+AS = ("linux-image-arm-stable", "3.0", "arm64"); AN = ("linux-image-arm-next", "4.0", "arm64")
 cases = [
-    ("one NCZ kernel (image+headers, same version) passes",
-     run([("linux-image-test", "1.0", "amd64"), ("linux-headers-test", "1.0", "amd64")]), 0),
-    ("a Debian linux-image FAILS (non-NCZ kernel)",
-     run([("linux-image-test", "1.0", "amd64"), ("linux-image-6.12.0-1-amd64", "6.12.0-1", "amd64")]), 1),
-    ("a d-i *-modules-*-di kernel udeb FAILS",
-     run([("linux-image-test", "1.0", "amd64"), ("base-modules-7.2.9+deb14-amd64-di", "7.2.9-1", "amd64")]), 1),
-    ("two NCZ kernel VERSIONS FAIL (one-kernel policy)",
-     run([("linux-image-test", "1.0", "amd64"), ("linux-image-other", "2.0", "amd64")]), 1),
+    ("one NCZ kernel line (image+headers) passes the subset check", run([T1, H1]), 0),
+    ("BOTH amd64 lines (stable + next) pass", run([T1, T2]), 0),
+    ("a third amd64 version FAILS", run([T1, ("linux-image-amd-third", "9.0", "amd64")]), 1),
+    ("a Debian linux-image FAILS (non-NCZ kernel)", run([T1, ("linux-image-6.12.0-1-amd64", "6.12.0-1", "amd64")]), 1),
+    ("a d-i *-modules-*-di kernel udeb FAILS", run([T1, ("base-modules-7.2.9+deb14-amd64-di", "7.2.9-1", "amd64")]), 1),
     ("no kernel artifact at all passes", run([]), 0),
+    ("arm64 stable+next pass (finished image)", run([AS, AN], pair=True), 0),
+    ("arm64 stable+next+a stale rc FAILS", run([AS, AN, ("linux-image-arm-old", "2.9", "arm64")], pair=True), 1),
+    ("arm64 with only one line FAILS the finished-image check", run([AS], pair=True), 1),
+    ("arm64 with only one line passes outside the finished-image check", run([AS]), 0),
+    ("arm64 stale version alone FAILS even though it is only one", run([("linux-image-arm-old", "2.9", "arm64")]), 1),
+    ("an unreadable contract FAILS closed", run([T1], contract_file="/nonexistent/KERNEL-LINES"), 1),
 ]
 bad = 0
 for label, got, want in cases:
@@ -404,8 +422,8 @@ for label, got, want in cases:
     if got != want: bad += 1
 sys.exit(1 if bad else 0)
 PY
-expect_rc "one-kernel policy (both directions)" 0 \
-  python3 -I "$T/kernel_probe.py" "$T/repo/build/forky-provenance.py" "$IDX"
+expect_rc "two-line kernel policy (both directions)" 0 \
+  python3 -I "$T/kernel_probe.py" "$T/repo/build/forky-provenance.py" "$IDX" "$T/kernel-lines-fixture"
 
 echo "=== 2f. sid-exceptions ledger: per-package, no blanket suite grant ==="
 # A d-i udeb the LEDGER names, from sid's debian-installer index at the SAME
@@ -547,6 +565,20 @@ cp "$ROOT/build/check-substrate-pin.sh" "$SUBBASE/build/"
 cp "$ROOT/build/lib/mirror-apt-opts.sh" "$SUBBASE/build/lib/"
 cp "$ROOT/manifests/base.pin" "$SUBBASE/manifests/base.pin"
 cp "$ROOT/release.conf" "$SUBBASE/"
+# The "fresh" case gets a substrate dated now: the real pin ages, and a test of the freshness rule must not fail
+# because the committed substrate is old (2026-11-25: the real pin was 15d old and this case failed on every tree).
+NOW_DATE="$(python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S UTC"))')"
+python3 - "$SUBBASE/manifests/base.pin" "$NOW_DATE" <<'PY'
+import sys
+p, d = sys.argv[1], sys.argv[2]
+out = []
+for l in open(p):
+    f = l.rstrip("\n").split("\t")
+    if f and f[0] == "amd64" and len(f) >= 5:
+        f[2] = d; l = "\t".join(f) + "\n"
+    out.append(l)
+open(p, "w").writelines(out)
+PY
 expect_rc "check-substrate-pin: fresh + covered + consistent passes" 0 \
   bash "$SUBBASE/build/check-substrate-pin.sh" amd64
 OLD_DATE="$(python3 -c 'import datetime; print((datetime.datetime.utcnow()-datetime.timedelta(days=30)).strftime("%a, %d %b %Y %H:%M:%S UTC"))')"
@@ -1239,9 +1271,35 @@ pins = {"payload_name": "base.squashfs", "payload_url": "http://10.0.2.2/base.sq
         "pool_name": "ncz-pool-amd64.tar.gz", "pool_url": "http://10.0.2.2/ncz-pool-amd64.tar.gz",
         "pool_sha256": sha(os.path.join(pay, "ncz-pool-amd64.tar.gz"))}
 def receipt(variant, of=pins):
-    json.dump({"variant": variant, "ncz_payload": {"online_fetch": dict(of)}}, open(img + ".receipt.json", "w"))
+    # Real receipt shapes (write-usb-image.py): a server receipt records only
+    # variant=server with the server pins (payload/assets/pool). An online
+    # DESKTOP receipt records variant=desktop, ncz_payload.desktop_payload=online
+    # and the desktop-layer pins (payload/desktop/manifest -- never the server
+    # asset/pool pins). A desktop receipt that lacks the flag is a self-
+    # contained medium.
+    rec = {"variant": variant, "ncz_payload": {"online_fetch": dict(of)}}
+    if variant == "desktop":
+        rec["ncz_payload"]["desktop_payload"] = "online"
+        rec["ncz_payload"]["online_fetch"].update({
+            "desktop_name": "desktop.squashfs",
+            "desktop_url": "http://10.0.2.2/desktop.squashfs",
+            "desktop_sha256": "d" * 64,
+            "manifest_name": "desktop.overlay-manifest",
+            "manifest_url": "http://10.0.2.2/desktop.overlay-manifest",
+            "manifest_sha256": "e" * 64})
+    json.dump(rec, open(img + ".receipt.json", "w"))
 def fails(fn):
-    before = len(fp.FAILS); fn(); return fp.FAILS[before:]
+    # The fake fixture image is not a real GPT disk, so scan_image reaches the
+    # scratch scan and sfdisk raises CalledProcessError.  Restrict the guard to
+    # Exception (never BaseException / KeyboardInterrupt / SystemExit) and
+    # record the error in the standard (category, identifier, message) failure
+    # tuple so the result is consistent and traceable.
+    before = len(fp.FAILS)
+    try:
+        fn()
+    except Exception as e:
+        fp.FAILS.append(("image", img, f"scan_image raised {type(e).__name__}: {e}"))
+    return fp.FAILS[before:]
 class Ref:  # scan_image only touches these before the variant checks return
     bound_offline = set(); receipt_ts = {}; seen_kernel = set()
 bad = []
@@ -1282,9 +1340,13 @@ if not any("missing" in x[2] for x in f):
     bad.append("missing payload file not caught")
 # receipt variant vs requested variant (checked before the medium is read)
 w = os.path.join(d, "work")
-receipt("desktop")
-if not any("receipt records variant=desktop" in x[2] for x in fails(lambda: fp.scan_image(Ref(), img, w, "server", pay))):
-    bad.append("--variant server on a desktop receipt passed")
+# A self-contained desktop receipt (no desktop_payload flag, no online pins)
+# must be refused with the specific desktop-medium message.
+open(img + ".receipt.json", "w").write(json.dumps(
+    {"variant": "desktop", "ncz_payload": {"staged_files": ["sqtools"]}}))
+_f = fails(lambda: fp.scan_image(Ref(), img, w, "server", pay))
+if not any("self-contained desktop medium" in x[2] for x in _f):
+    bad.append(f"--variant server on a self-contained desktop receipt passed (fails={[x[2][:60] for x in _f]})")
 receipt("server")
 if not any("--variant server" in x[2] for x in fails(lambda: fp.scan_image(Ref(), img, w, "desktop", None))):
     bad.append("a server receipt scanned in desktop mode passed")

@@ -99,9 +99,26 @@ NCZ_PROMPT="${1:-}"
 
 # validation (POSIX sh, no grep -P, no extended regex for portability with the
 # installer's busybox ash)
+# Names the installed system already owns as a user OR a group. user-setup-apply creates the account with
+# adduser, which refuses a name whose group exists ("The group `ncz' already exists"), so the account is
+# silently never created: the first hardware install (2026-11-24, default name "ncz") booted to a greeter with
+# no regular user, because the desktop layer ships a system group named ncz (gid 987). Keep this list a
+# superset of the names in the layers' /etc/passwd and /etc/group (see build/test-reserved-usernames.sh).
+RESERVED_USERNAMES=" ncz nclawzero root daemon bin sys sync games man lp mail news uucp proxy backup list irc nobody \
+ sshd messagebus tcpdump uuidd iperf3 polkitd rtkit geoclue pipewire avahi colord lightdm greetd adm tty disk kmem \
+ dialout fax voice cdrom floppy tape sudo audio dip operator src shadow utmp video sasl plugdev staff users \
+ systemd-network systemd-timesync systemd-resolve systemd-coredump fwupd-refresh nogroup input kvm render \
+ sgx systemd-journal netdev ssh wheel docker libvirt lpadmin scanner bluetooth www-data "
+is_reserved_username() {
+    case "$RESERVED_USERNAMES" in *" $1 "*) return 0 ;; esac
+    return 1
+}
+DEFAULT_USERNAME=nczos
+
 is_valid_username() {
     _u="$1"
     [ -n "$_u" ] || return 1
+    is_reserved_username "$_u" && return 1
     [ "${#_u}" -le 32 ] || return 1
     # first char must be a lowercase letter; rest lowercase letters / digits / hyphens / underscores.
     case "$_u" in
@@ -133,7 +150,7 @@ if [ "$NCZ_PROMPT" != "--prompt" ]; then
         exit 0
     fi
     _seedf="$NCZ_TMP/ncz-user.seed"; ( umask 077; : > "$_seedf" )   # may carry ncz_password=: never world-readable
-    _su=ncz; [ -n "$OVR_USER" ] && is_valid_username "$OVR_USER" && _su="$OVR_USER"
+    _su="$DEFAULT_USERNAME"; [ -n "$OVR_USER" ] && is_valid_username "$OVR_USER" && _su="$OVR_USER"
     _seed_keep_or_add passwd/username string "$_su"
     _seed_keep_or_add passwd/user-fullname string "$_su"
     if [ -n "$OVR_PASS" ]; then
@@ -193,19 +210,19 @@ if [ -z "$CHOSEN_USER" ] && [ "$NCZ_PROMPT" = "--prompt" ] && [ "$_unattended" =
     cat > "$NCZ_TMP/ncz-username.templates" <<TPL
 Template: ncz/username
 Type: string
-Default: ncz
+Default: nczos
 Description: $(ncz_ui_title 2 "choose a USERNAME" "Choose a user name")
  This is the only account on the installed system. It is in the sudo group
  and is the one you will log in with. Use lowercase letters, digits,
  hyphens and underscores only, starting with a letter (at most 32
  characters).
  .
- Press Enter to accept the default "ncz".
+ Press Enter to accept the default "nczos". Names the system already uses (for example "ncz" or "root") are not accepted and the default is used instead.
  .
  $(ncz_ui_id)
 TPL
     if debconf-loadtemplate ncz "$NCZ_TMP/ncz-username.templates" 2>/dev/null; then
-        db_set     ncz/username ncz 2>/dev/null || true
+        db_set     ncz/username "$DEFAULT_USERNAME" 2>/dev/null || true
         db_fset    ncz/username seen false 2>/dev/null || true
         db_settitle ncz/username 2>/dev/null
         if db_input critical ncz/username && db_go; then
@@ -217,8 +234,11 @@ TPL
         log "WARNING: could not load username template -- using default"
     fi
 fi
-[ -n "$CHOSEN_USER" ] || CHOSEN_USER="ncz"
-is_valid_username "$CHOSEN_USER" || CHOSEN_USER="ncz"
+[ -n "$CHOSEN_USER" ] || CHOSEN_USER="$DEFAULT_USERNAME"
+if ! is_valid_username "$CHOSEN_USER"; then
+    log "WARNING: username '$CHOSEN_USER' is not usable (reserved by the system, or not a valid name): using $DEFAULT_USERNAME"
+    CHOSEN_USER="$DEFAULT_USERNAME"
+fi
 
 # --- password (and confirm) -------------------------------------------------
 # We deliberately do NOT validate password strength -- the operator picked

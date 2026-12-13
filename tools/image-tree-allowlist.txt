@@ -1,0 +1,47 @@
+# Each rule needs an owner category and a reason. Fields are tab-separated.
+[per-install]
+/etc/machine-id	per-install-state	Machine identity generated at install or first boot.
+/var/lib/dbus/machine-id	per-install-state	D-Bus machine identity.
+/etc/hostname	per-install-state	Selected machine hostname.
+/etc/ssh/ssh_host_*	per-install-state	SSH host keys.
+/etc/ssh/sshd_config.d/10-ncz-fleet.conf	per-install-state	SSH settings written by the installer.
+/etc/ssh/sshd_config.d/10-ncz.conf	per-install-state	SSH settings written by the post-install hook.
+/etc/timezone	per-install-state	Selected timezone.
+/etc/localtime	per-install-state	Selected timezone link.
+/etc/adjtime	per-install-state	Hardware clock settings and adjustment.
+/etc/hostid	per-install-state	Generated host identifier.
+/etc/default/locale	per-install-state	Selected locale.
+/etc/NetworkManager/system-connections/*.nmconnection	per-install-state	Installed NetworkManager connection profiles.
+/etc/netplan/01-ncz-networkmanager.yaml	per-install-state	NetworkManager renderer and connection settings written at install.
+/etc/netplan/02-ncz-installer-nic.yaml	per-install-state	Installer NIC profile pinned to the selected interface.
+/etc/netplan/NM-*.yaml	per-install-state	Native NetworkManager profiles stored by netplan.
+/var/lib/NetworkManager/*	per-install-state	NetworkManager machine-local state.
+/var/lib/ncz	per-install-state	Installer state directory.
+/var/lib/ncz/*	per-install-state	Installer state files.
+/var/log/journal/*	runtime-churn	Persistent system journal.
+/var/log/apt/*	runtime-churn	APT transaction logs.
+/var/log/*.log	runtime-churn	Top-level service log files.
+/var/cache/apt/*	runtime-churn	APT download and index cache.
+/var/cache/debconf/*	runtime-churn	Debconf cache.
+/var/cache/ldconfig/*	runtime-churn	Dynamic linker cache state.
+/var/lib/systemd/random-seed	runtime-churn	Random seed updated on boot.
+/var/lib/systemd/timesync/clock	runtime-churn	System clock state updated at runtime.
+
+[expected]
+# Add a glob, owner category and reason for each reviewed difference.
+
+[normalise]
+/etc/fstab	fstab	per-install-state	Disk identifiers and device names.
+/etc/hosts	hosts	per-install-state	Local hostname.
+/etc/passwd	accounts	per-install-state	Initial regular account.
+/etc/shadow	accounts	per-install-state	Initial regular account credentials.
+/etc/group	accounts	per-install-state	Initial regular account group and memberships.
+/etc/gshadow	accounts	per-install-state	Initial regular account group credentials and memberships.
+/etc/subuid	accounts	per-install-state	Initial regular account subordinate UIDs.
+/etc/subgid	accounts	per-install-state	Initial regular account subordinate GIDs.
+/etc/refind*.conf	refind	per-install-state	Disk identifiers and volume labels in rEFInd configuration.
+/boot/efi/*	refind	per-install-state	Disk identifiers and volume labels in ESP configuration.
+
+[exclude]
+/root	user-data	Root user home and dotfiles.
+/home	user-data	Installed users' home directories.

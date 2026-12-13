@@ -20,7 +20,7 @@
 # An earlier form of these rows pinned ^<ts>+bk0+tgz<hex>$, which cannot match the
 # artifact the --sources pinned path actually ships
 # (...+bk0+git6427e9c4), so that path failed the provenance gate on its own
-# registry -- measured on a build host, cycle 482.  build/test-timestamped-registry.sh
+# registry -- measured on an amd64 build host, cycle 482.  build/test-timestamped-registry.sh
 # now asserts every row matches the version the tree ships, so this cannot drift
 # silently again.
 # must be non-empty, exactly like manifests/ncz-packages.tsv.

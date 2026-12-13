@@ -54,6 +54,7 @@ REPO="${NCZ_REPO_ROOT:-$(cd "$SELF_DIR/.." && pwd)}"
 REFIND_CONF=""
 DEBIAN_PREFIX="7.1"
 QUIET=0
+TWO_LINE=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -65,6 +66,7 @@ while [ "$#" -gt 0 ]; do
         --refind-conf)   REFIND_CONF="${2:-}"; shift 2 ;;
         --debian-prefix) DEBIAN_PREFIX="${2:-}"; shift 2 ;;
         --quiet)         QUIET=1; shift ;;
+        --two-line)      TWO_LINE=1; shift ;;
         -h|--help)       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "[no-debian-kernel] ERROR: unknown arg '$1'" >&2; exit 2 ;;
     esac
@@ -104,30 +106,77 @@ case "$ARCH" in
     *)  echo "[no-debian-kernel] ERROR: unsupported --arch '$ARCH' (want arm64 or amd64)" >&2; exit 2 ;;
 esac
 
+# --- two-line installed-image contract --------------------------------------
+if [ -n "$ROOT" ] && { [ "$TWO_LINE" = 1 ] || [ -e "$ROOT/var/lib/dpkg/status" ]; }; then
+    . "$SELF_DIR/lib/kernel-lines.sh"
+    FLAVOUR=""
+    if [ -f "$ROOT/etc/ncz/flavour" ]; then
+        IFS= read -r FLAVOUR < "$ROOT/etc/ncz/flavour" || true
+    else
+        err "$ROOT: missing /etc/ncz/flavour"
+    fi
+    case "$FLAVOUR" in desktop|server) ;; *) err "$ROOT: missing or invalid /etc/ncz/flavour ('${FLAVOUR:-missing}')"; FLAVOUR=desktop ;; esac
+    KVER_STABLE="$(ncz_kl_kver stable "$ARCH")" || exit 2
+    KVER_NEXT="$(ncz_kl_kver next "$ARCH")" || exit 2
+    KVER_DEFAULT="$(ncz_kl_default_kver "$FLAVOUR" "$ARCH")" || exit 2
+    if [ -z "$REFIND_CONF" ]; then
+        for _c in "$ROOT/boot/efi/EFI/BOOT/refind.conf" "$ROOT/EFI/BOOT/refind.conf" "$ROOT/EFI/refind/refind.conf"; do
+            if [ -s "$_c" ]; then REFIND_CONF="$_c"; break; fi
+        done
+    fi
+    FAIL=0
+    for kver in "$KVER_STABLE" "$KVER_NEXT"; do
+        [ -d "$ROOT/lib/modules/$kver" ] || [ -d "$ROOT/usr/lib/modules/$kver" ] || err "$ROOT: missing module tree for $kver"
+        [ -s "$ROOT/boot/vmlinuz-$kver" ] || err "$ROOT: missing /boot/vmlinuz-$kver"
+        [ -s "$ROOT/boot/initrd.img-$kver" ] || err "$ROOT: missing /boot/initrd.img-$kver"
+    done
+    _status="$ROOT/var/lib/dpkg/status"
+    if [ -s "$_status" ]; then
+        for kver in "$KVER_STABLE" "$KVER_NEXT"; do
+            for pkg in "linux-image-$kver" "linux-headers-$kver"; do
+                awk -v p="$pkg" 'BEGIN{RS=""} $0 ~ "(^|\\n)Package: " p "(\\n|$)" && $0 ~ /(^|\n)Status: install ok installed(\n|$)/ {found=1} END{exit !found}' "$_status" \
+                    || err "$_status: $pkg is not installed"
+            done
+        done
+        _actual_packages="$(awk 'BEGIN{RS=""} /(^|\n)Status: install ok installed(\n|$)/ { if (match($0, /(^|\n)Package: linux-(image|headers)-[^\n]+/)) { s=substr($0,RSTART,RLENGTH); sub(/^.*Package: /,"",s); print s } }' "$_status" | sort)"
+        _expected_packages="$(printf '%s\n' "linux-image-$KVER_STABLE" "linux-headers-$KVER_STABLE" "linux-image-$KVER_NEXT" "linux-headers-$KVER_NEXT" | sort)"
+        [ "$_actual_packages" = "$_expected_packages" ] \
+            || err "$_status: installed kernel image/header package set is not exactly the two contract pairs (found: $(printf '%s' "$_actual_packages" | tr '\n' ' '))"
+    else
+        err "$_status: missing dpkg status; cannot verify both versioned image/header package pairs"
+    fi
+    _modules_dir="$ROOT/usr/lib/modules"
+    [ -d "$_modules_dir" ] || _modules_dir="$ROOT/lib/modules"
+    if [ -d "$_modules_dir" ]; then
+        _actual_trees="$(find "$_modules_dir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)"
+        _expected_trees="$(printf '%s\n' "$KVER_STABLE" "$KVER_NEXT" | sort)"
+        [ "$_actual_trees" = "$_expected_trees" ] \
+            || err "$_modules_dir: module trees are not exactly the two contract KVERs (found: $(printf '%s' "$_actual_trees" | tr '\n' ' '))"
+    fi
+    [ -s "$ROOT/etc/ncz/flavour" ] || err "$ROOT: missing /etc/ncz/flavour"
+    if [ -n "$REFIND_CONF" ]; then
+        for kver in "$KVER_STABLE" "$KVER_NEXT"; do
+            grep -Eq '^[[:space:]]*loader[[:space:]]+.*vmlinuz-'"$kver"'([[:space:]]|$)' "$REFIND_CONF" \
+                || err "$REFIND_CONF: no boot entry loads $kver"
+        done
+        grep -Eq '^[[:space:]]*default_selection[[:space:]]+"[^"]*'"$KVER_DEFAULT"'[^"]*"' "$REFIND_CONF" \
+            || err "$REFIND_CONF: default_selection does not select flavour $FLAVOUR kernel $KVER_DEFAULT"
+    else
+        err "$ROOT: no rEFInd config found; cannot verify both boot entries and the flavour default"
+    fi
+    [ "$FAIL" = 0 ] || { echo "[no-debian-kernel] VIOLATION -- incomplete two-kernel image" >&2; exit 1; }
+    EXPECT_KVER="$KVER_DEFAULT"
+fi
+
 # --- expected default KVER --------------------------------------------------
 if [ -z "$EXPECT_KVER" ]; then
-    case "$ARCH" in
-        arm64) _kfile="$REPO/assets/kernel/mainline/KVER" ;;
-        amd64) _kfile="$REPO/assets/kernel/amd64-stable/KVER" ;;
-    esac
-    if [ -s "$_kfile" ]; then
-        EXPECT_KVER="$(tr -d '[:space:]' < "$_kfile")"
+    . "$SELF_DIR/lib/kernel-lines.sh"
+    _flavour=desktop
+    if [ -n "$ROOT" ] && [ -f "$ROOT/etc/ncz/flavour" ]; then
+        IFS= read -r _flavour < "$ROOT/etc/ncz/flavour" || true
     fi
-    # Fallback: the committed manifest carries the same mainline KVER, so a
-    # dev/build host where the mainline symlink target is not mounted can
-    # still resolve the expected default (the symlink is an absolute path
-    # into the shared pool, which differs per host).
-    if [ -z "$EXPECT_KVER" ] && [ "$ARCH" = arm64 ] && [ -s "$REPO/assets/kernel-manifest.json" ] \
-       && command -v python3 >/dev/null 2>&1; then
-        EXPECT_KVER="$(python3 -c '
-import json,sys
-try:
-    m=json.load(open(sys.argv[1]))
-    print((m.get("variants",{}).get("mainline",{}) or {}).get("kver",""))
-except Exception:
-    pass
-' "$REPO/assets/kernel-manifest.json" 2>/dev/null)"
-    fi
+    case "$_flavour" in desktop|server) ;; *) echo "[no-debian-kernel] ERROR: invalid flavour '$_flavour'" >&2; exit 2 ;; esac
+    EXPECT_KVER="$(ncz_kl_default_kver "$_flavour" "$ARCH")" || exit 2
 fi
 if [ -z "$EXPECT_KVER" ]; then
     echo "[no-debian-kernel] ERROR: no expected default KVER (pass --expect-kver, or stage $REPO/assets/kernel/{mainline,amd64-stable}/KVER)" >&2

@@ -177,6 +177,7 @@ class Arm64Unchanged(unittest.TestCase):
         # both-arches staging are covered by test_refind_esp_theme.py.
         expected = MODULE.REFIND_CONF_TEXT_TEMPLATE.format(
             info_line="info",
+            icon=MODULE.ENTRY_ICON,
             theme_include=MODULE.theme_include_block(False),
             install_options=MODULE.ARM64_INSTALL_OPTIONS,
             expert_options=MODULE.ARM64_EXPERT_OPTIONS,

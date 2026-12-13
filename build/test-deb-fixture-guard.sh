@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-deb-fixture-guard.sh -- the guard that turns a host problem into one sentence.
 #
-# On 2026-11-06 a build host's TMPDIR hit its quota. Tests that build .deb fixtures and
+# On 2026-11-06 an amd64 build host's TMPDIR hit its quota. Tests that build .deb fixtures and
 # suppress dpkg-deb's stderr reported 33 assertion failures about "unreadable
 # deb" instead, which reads exactly like a code regression. The guard exists so
 # that cannot happen again, and this test proves it fires.

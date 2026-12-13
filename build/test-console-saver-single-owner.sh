@@ -2,7 +2,7 @@
 # test-console-saver-single-owner.sh -- exactly one install step may write ncz-console-saver.service.
 # 2026-11-14: hook 48 (server variant) overwrote hook 61 unit with an older one that Requires/After
 # ncz-console-blank.service; blank is After=multi-user.target, so systemd dropped the saver from boot
-# (ordering cycle) and the black-hole console saver never ran on two test machines or CIXMINI.
+# (ordering cycle) and the black-hole console saver never ran on two test laptops or the Orion O6N class board.
 set -u
 cd "$(dirname "$0")/.."
 fail=0; bad() { echo "FAIL: $*"; fail=1; }; ok() { echo "ok:   $*"; }

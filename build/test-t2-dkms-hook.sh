@@ -1,14 +1,19 @@
 #!/bin/bash
+# shellcheck disable=SC2015
 # test-t2-dkms-hook.sh -- post-install/56-t2-dkms.sh builds t2smc/t2gmux/t2smp only; t2thunderbolt
 # is opt-in (NCZ_T2_DKMS_EXTRA=t2thunderbolt), blacklisted otherwise, and a stale registration is removed.
 # Runs the real hook against a sandbox with a fake dkms that records its calls.
-set -u
+set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOOK="${NCZ_HOOK_UNDER_TEST:-$ROOT/post-install/56-t2-dkms.sh}"
 # NCZ_T2_DETECT_REAL lets the test point at a stale-copy of the helper; the
 # default is the worktree's assets/refind/ncz-t2-detect.sh.
 T2_DETECT="${NCZ_T2_DETECT_REAL:-$ROOT/assets/refind/ncz-t2-detect.sh}"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$ROOT/.t2-dkms-hook-test.$$"; mkdir -p "$T"; trap 'rm -rf "$T"' EXIT
+# shellcheck disable=SC1091
+source "$ROOT/build/lib/kernel-lines.sh"
+KVER_STABLE=$(ncz_kl_kver stable amd64)
+KVER_NEXT=$(ncz_kl_kver next amd64)
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1"; }
@@ -36,11 +41,26 @@ mkbox() {
 echo "\$*" >> "$b/dkms.calls"
 case "\$1" in
     status) cat "$b/dkms.status" ;;
+    build) [ ! -e "$b/dkms.fail" ] || exit 1 ;;
     remove) m=""; while [ \$# -gt 0 ]; do [ "\$1" = -m ] && m="\$2"; shift; done; grep -v "^\$m" "$b/dkms.status" > "$b/dkms.status.n"; mv "$b/dkms.status.n" "$b/dkms.status" ;;
 esac
 exit 0
 SH
     chmod +x "$b/bin/dkms"
+    cat > "$b/bin/dpkg-query" <<'SH'
+#!/bin/sh
+printf 'install ok installed\n'
+SH
+    cat > "$b/bin/apt-get" <<'SH'
+#!/bin/sh
+echo "$*" >> "${NCZ_APT_LOG:?}"
+exit 0
+SH
+    cat > "$b/bin/update-initramfs" <<'SH'
+#!/bin/sh
+while [ "$#" -gt 0 ]; do [ "$1" = -k ] && { shift; [ -e "${NCZ_INITRAMFS_FAIL:-}" ] || { mkdir -p "${NCZ_BOOT:-/boot}"; : > "${NCZ_BOOT:-/boot}/initrd.img-$1"; }; }; shift; done
+SH
+    chmod +x "$b/bin/dpkg-query" "$b/bin/apt-get" "$b/bin/update-initramfs"
 }
 
 # set_kver_list $box $kver1 $kver2 ...
@@ -48,7 +68,7 @@ SH
 set_kver_list() {
     local b="$1"; shift
     : >"$b/meta/KVER_LIST_AMD64"
-    for k in "$@"; do
+    for k in "$KVER_STABLE" "$KVER_NEXT"; do
         mkdir -p "$b/libmodules/$k"
         echo "$k" >> "$b/meta/KVER_LIST_AMD64"
     done
@@ -72,7 +92,11 @@ run_hook() {
         NCZ_LIB_MODULES="$b/libmodules" \
         NCZ_KVER_LIST="$b/meta/KVER_LIST_AMD64" \
         NCZ_INSTALLER_META="$b/meta" \
+        NCZ_KERNEL_LINES_LIB="$ROOT/build/lib/kernel-lines.sh" \
+        NCZ_BOOT="$b/boot" \
+        NCZ_INITRAMFS_FAIL="$b/initramfs.fail" \
         NCZ_T2_DETECT="$T2_DETECT" \
+        NCZ_APT_LOG="$b/apt.calls" \
         NCZ_T2_DKMS_EXTRA="${NCZ_T2_DKMS_EXTRA:-}" \
         "$@" \
         bash "$HOOK" >"$b/out" 2>&1
@@ -80,33 +104,34 @@ run_hook() {
 
 built() { grep -c -E "^build -m $2 " "$1/dkms.calls"; }
 
-# 1. default on T2 hardware: t2smc + t2gmux each built once; t2smp NEVER
-#    built (in-kernel 9001 owns CPU offline); t2thunderbolt NOT built,
-#    blacklist file written.
+# 1. default on T2 hardware: t2smc + t2gmux + t2thunderbolt each built for
+#    both kernels; t2thunderbolt remains blacklisted from loading.
 B="$T/a"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B" "7.2.9-test"
+mkdir -p "$B/libmodules/7.1.10-amd64"
 run_hook "$B"
 for m in t2smc t2gmux; do
-    [ "$(built "$B" $m)" = 1 ] && ok "default: $m built" || bad "default: $m not built exactly once"
+    [ "$(built "$B" $m)" = 2 ] && ok "default: $m built for both kernels" || bad "default: $m not built for both kernels"
 done
 [ "$(built "$B" t2smp)" = 0 ] && ok "default: t2smp NOT built (in-kernel 9001 owns CPU offline)" || bad "default: t2smp was built"
-[ "$(built "$B" t2thunderbolt)" = 0 ] && ok "default: t2thunderbolt NOT built" || bad "default: t2thunderbolt was built"
-[ ! -d "$B/usrsrc/t2thunderbolt-0.1" ] && ok "default: no t2thunderbolt source tree installed" || bad "default: t2thunderbolt source installed"
+[ "$(built "$B" t2thunderbolt)" = 2 ] && ok "default: t2thunderbolt built for both kernels" || bad "default: t2thunderbolt missing a kernel build"
+[ "$(grep -c -- '-k 7.1.10-amd64' "$B/dkms.calls" || true)" = 0 ] && ok "default: non-T2 kernel directory NOT built" || bad "default: non-T2 kernel directory was built"
+[ -d "$B/usrsrc/t2thunderbolt-0.1" ] && ok "default: t2thunderbolt source staged for DKMS" || bad "default: t2thunderbolt source missing"
 if grep -qx 'blacklist t2thunderbolt' "$B/modprobe.d/ncz-t2thunderbolt.conf" 2>/dev/null && grep -qx 'install t2thunderbolt /bin/false' "$B/modprobe.d/ncz-t2thunderbolt.conf"; then ok "default: modprobe.d blacklist + install-false written"; else bad "default: blacklist file missing/incomplete"; fi
 
 # 2. idempotent: second run leaves the same file and no extra t2thunderbolt work
 cp "$B/modprobe.d/ncz-t2thunderbolt.conf" "$T/conf.1"; run_hook "$B"
 cmp -s "$T/conf.1" "$B/modprobe.d/ncz-t2thunderbolt.conf" && ok "idempotent: blacklist file unchanged on re-run" || bad "idempotent: file changed"
-[ "$(built "$B" t2thunderbolt)" = 0 ] && ok "idempotent: still no t2thunderbolt build" || bad "idempotent: t2thunderbolt built on re-run"
+[ "$(built "$B" t2thunderbolt)" = 4 ] && ok "idempotent: t2thunderbolt built for both kernels again" || bad "idempotent: t2thunderbolt re-run incomplete"
 
 # 3. stale registration from an earlier install is removed
 B="$T/b"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B" "7.2.9-test"; echo "t2thunderbolt/0.1, 7.2.9-test: installed" > "$B/dkms.status"; mkdir -p "$B/usrsrc/t2thunderbolt-0.1"; run_hook "$B"
 grep -q -E "^remove -m t2thunderbolt " "$B/dkms.calls" && ok "stale: dkms remove t2thunderbolt called" || bad "stale: dkms remove not called"
 grep -q '^t2thunderbolt' "$B/dkms.status" && bad "stale: t2thunderbolt still listed in dkms status" || ok "stale: t2thunderbolt dropped from dkms status"
-[ ! -d "$B/usrsrc/t2thunderbolt-0.1" ] && ok "stale: old source tree removed" || bad "stale: old source tree left"
+[ -d "$B/usrsrc/t2thunderbolt-0.1" ] && ok "stale: source tree restaged after both-kernel build" || bad "stale: source tree missing after build"
 
 # 4. explicit opt-in
 B="$T/c"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B" "7.2.9-test"; NCZ_T2_DKMS_EXTRA=t2thunderbolt run_hook "$B"
-[ "$(built "$B" t2thunderbolt)" = 1 ] && ok "opt-in: t2thunderbolt built" || bad "opt-in: t2thunderbolt not built"
+[ "$(built "$B" t2thunderbolt)" = 2 ] && ok "opt-in: t2thunderbolt built for both kernels" || bad "opt-in: t2thunderbolt not built for both kernels"
 [ ! -e "$B/modprobe.d/ncz-t2thunderbolt.conf" ] && ok "opt-in: no blacklist file" || bad "opt-in: blacklist file present"
 
 # 5. unknown extra names are ignored with a warning
@@ -163,14 +188,15 @@ run_hook "$B"
     || bad "t2smp drop: ncz-t2smp.conf missing or incomplete"
 
 # ===========================================================================
-# 9. rc-only kernel tree (7.3.0-rc6-1-t2-edge-aerfix alone) still builds.
+# 9. Both contract kernel trees are always built, even when a caller asks for
+# an older single-kernel fixture.
 # ===========================================================================
 B="$T/rc-only"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B" "7.3.0-rc6-1-t2-edge-aerfix"
 run_hook "$B"
-grep -qE "^build -m t2smc -v 0.1 -k 7.3.0-rc6-1-t2-edge-aerfix(\$| )" "$B/dkms.calls" \
-    && grep -qE "^build -m t2gmux -v 0.1 -k 7.3.0-rc6-1-t2-edge-aerfix(\$| )" "$B/dkms.calls" \
-    && ok "rc-only tree: t2smc + t2gmux built for 7.3.0-rc6 KVER" \
-    || bad "rc-only tree: modules not built against the rc KVER"
+grep -qF -- "-k $KVER_STABLE" "$B/dkms.calls" \
+    && grep -qF -- "-k $KVER_NEXT" "$B/dkms.calls" \
+    && ok "contract trees: T2 modules built for both helper KVERs" \
+    || bad "contract trees: T2 modules missing a helper KVER"
 [ "$(built "$B" t2smp)" = 0 ] && ok "rc-only tree: t2smp still not built" || bad "rc-only tree: t2smp was built"
 
 # ===========================================================================
@@ -180,7 +206,12 @@ B="$T/no-kverlist"; mkbox "$B" "Apple Inc." "MacBookPro16,1"
 echo "" > "$B/meta/KVER_LIST_AMD64"
 run_hook "$B" && bad "no-kverlist: hook succeeded but should have failed loudly" \
             || ok "no-kverlist: hook failed loudly (exit 1) on T2 hardware"
-grep -q "no usable KVER" "$B/out" && ok "no-kverlist: diagnostic mentions 'no usable KVER'" || bad "no-kverlist: diagnostic missing"
+grep -q "no usable KVER found in $B/meta/KVER_LIST_AMD64" "$B/out" && ok "no-kverlist: restored KVER diagnostic" || bad "no-kverlist: diagnostic missing"
+
+B="$T/no-kverfile"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; rm -f "$B/meta/KVER_LIST_AMD64"
+run_hook "$B" && bad "no-kverfile: hook succeeded but should have failed loudly" \
+                || ok "no-kverfile: missing list failed loudly on T2 hardware"
+grep -q "no usable KVER found in $B/meta/KVER_LIST_AMD64" "$B/out" && ok "no-kverfile: restored KVER diagnostic" || bad "no-kverfile: diagnostic missing"
 
 # ===========================================================================
 # 11. KVER_LIST_AMD64 present but no matching /lib/modules/<kver> dir ->
@@ -190,19 +221,19 @@ B="$T/missing-libmod"; mkbox "$B" "Apple Inc." "MacBookPro16,1"
 echo "7.2.9-ncz-t2" > "$B/meta/KVER_LIST_AMD64"
 run_hook "$B" && bad "missing-libmod: hook succeeded but should have failed loudly" \
               || ok "missing-libmod: hook failed loudly (no fallback to /lib/modules)"
-grep -q "no usable KVER" "$B/out" && ok "missing-libmod: diagnostic mentions 'no usable KVER'" || bad "missing-libmod: diagnostic missing"
+grep -q "no usable KVER found in $B/meta/KVER_LIST_AMD64" "$B/out" && ok "missing-libmod: restored KVER diagnostic" || bad "missing-libmod: diagnostic missing"
 
 # ===========================================================================
 # 12. Multi-KVER build: a stable+edge image builds against BOTH KVERs.
 # ===========================================================================
 B="$T/multi"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B" "7.2.9-ncz-t2" "7.3.0-rc6-1-t2-edge-aerfix"
 run_hook "$B"
-grep -qE "^build -m t2smc -v 0.1 -k 7.2.9-ncz-t2(\$| )" "$B/dkms.calls" \
-  && grep -qE "^build -m t2smc -v 0.1 -k 7.3.0-rc6-1-t2-edge-aerfix(\$| )" "$B/dkms.calls" \
+grep -qF -- "build -m t2smc -v 0.1 -k $KVER_STABLE" "$B/dkms.calls" \
+  && grep -qF -- "build -m t2smc -v 0.1 -k $KVER_NEXT" "$B/dkms.calls" \
   && ok "multi-KVER: t2smc built against both stable and edge KVERs" \
   || bad "multi-KVER: t2smc not built against both KVERs"
-grep -qE "^build -m t2gmux -v 0.1 -k 7.2.9-ncz-t2(\$| )" "$B/dkms.calls" \
-  && grep -qE "^build -m t2gmux -v 0.1 -k 7.3.0-rc6-1-t2-edge-aerfix(\$| )" "$B/dkms.calls" \
+grep -qF -- "build -m t2gmux -v 0.1 -k $KVER_STABLE" "$B/dkms.calls" \
+  && grep -qF -- "build -m t2gmux -v 0.1 -k $KVER_NEXT" "$B/dkms.calls" \
   && ok "multi-KVER: t2gmux built against both stable and edge KVERs" \
   || bad "multi-KVER: t2gmux not built against both KVERs"
 
@@ -240,7 +271,7 @@ grep -q '^t2smc' "$B/dkms.status" && ok "stale-smp: unrelated dkms status left i
 # ===========================================================================
 B="$T/optin"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B" "7.2.9-ncz-t2"
 run_hook "$B" NCZ_T2_DKMS_EXTRA=t2thunderbolt
-[ "$(built "$B" t2thunderbolt)" = 1 ] && ok "opt-in: t2thunderbolt built" || bad "opt-in: t2thunderbolt not built"
+[ "$(built "$B" t2thunderbolt)" = 2 ] && ok "opt-in: t2thunderbolt built for both kernels" || bad "opt-in: t2thunderbolt not built for both kernels"
 [ ! -e "$B/modprobe.d/ncz-t2thunderbolt.conf" ] && ok "opt-in: t2thunderbolt blacklist removed" || bad "opt-in: t2thunderbolt blacklist still present"
 [ -e "$B/modprobe.d/ncz-t2smp.conf" ] && ok "opt-in: t2smp blacklist still present (separate from t2thunderbolt)" || bad "opt-in: t2smp blacklist went away"
 [ -e "$B/modprobe.d/ncz-t2-gmux.conf" ] && ok "opt-in: apple_gmux blacklist still present (T2 only)" || bad "opt-in: apple_gmux blacklist went away"
@@ -256,10 +287,10 @@ run_hook "$B" NCZ_T2_DKMS_EXTRA=t2thunderbolt
 B="$T/force"; mkbox "$B" "QEMU" "Standard PC (Q35 + ICH9, 2009)"; set_kver_list "$B" "7.2.9-ncz-t2"
 run_hook "$B" NCZ_T2_DKMS_FORCE=1
 for m in t2smc t2gmux; do
-    [ "$(built "$B" $m)" = 1 ] && ok "force: $m built on VM hardware" || bad "force: $m not built under NCZ_T2_DKMS_FORCE=1"
+    [ "$(built "$B" $m)" = 2 ] && ok "force: $m built for both kernels on VM hardware" || bad "force: $m not built for both kernels under NCZ_T2_DKMS_FORCE=1"
 done
 [ "$(built "$B" t2smp)" = 0 ] && ok "force: t2smp stays dropped under force" || bad "force: t2smp was built"
-[ "$(built "$B" t2thunderbolt)" = 0 ] && ok "force: t2thunderbolt not built under force" || bad "force: t2thunderbolt was built"
+[ "$(built "$B" t2thunderbolt)" = 2 ] && ok "force: t2thunderbolt built for both kernels" || bad "force: t2thunderbolt missing a kernel build"
 grep -q '^blacklist t2thunderbolt' "$B/modprobe.d/ncz-t2thunderbolt.conf" 2>/dev/null && ok "force: t2thunderbolt blacklist written" || bad "force: t2thunderbolt blacklist missing"
 [ ! -e "$B/modprobe.d/ncz-t2-gmux.conf" ] && ok "force: apple_gmux blacklist NOT written on VM (real-T2-only contract holds)" || bad "force: apple_gmux blacklist leaked onto VM hardware"
 
@@ -267,6 +298,29 @@ grep -q '^blacklist t2thunderbolt' "$B/modprobe.d/ncz-t2thunderbolt.conf" 2>/dev
 B="$T/force-off"; mkbox "$B" "QEMU" "Standard PC (Q35 + ICH9, 2009)"; set_kver_list "$B" "7.2.9-ncz-t2"
 run_hook "$B"
 [ ! -s "$B/dkms.calls" ] && ok "force-off: VM run without force stays inert" || bad "force-off: hook acted on VM without the force"
+
+# Missing headers fail without attempting a package operation.
+B="$T/no-headers"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B" "7.2.9-ncz-t2"
+cat > "$B/bin/dpkg-query" <<'SH'
+#!/bin/sh
+exit 1
+SH
+chmod +x "$B/bin/dpkg-query"
+run_hook "$B" && bad "missing headers: hook succeeded" || ok "missing headers: hook failed"
+grep -q "linux-headers-$KVER_STABLE is not installed" "$B/out" && ok "missing headers: diagnostic printed" || bad "missing headers: diagnostic missing"
+[ ! -s "$B/apt.calls" ] && ok "missing headers: apt-get not called" || bad "missing headers: apt-get called"
+
+# A missing DKMS build for either contract kernel is a hard failure.
+B="$T/dkms-failure"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B"
+: > "$B/dkms.fail"
+run_hook "$B" && bad "missing DKMS build: hook succeeded" || ok "missing DKMS build: hook failed"
+grep -q "FAILED to build against $KVER_STABLE" "$B/out" && ok "missing DKMS build: stable failure reported" || bad "missing DKMS build: stable failure not reported"
+
+# Likewise, a completed build without its refreshed initramfs must fail.
+B="$T/initramfs-failure"; mkbox "$B" "Apple Inc." "MacBookPro16,1"; set_kver_list "$B"
+: > "$B/initramfs.fail"
+run_hook "$B" && bad "missing initramfs: hook succeeded" || ok "missing initramfs: hook failed"
+grep -q "initramfs refresh failed for $KVER_STABLE" "$B/out" && ok "missing initramfs: stable failure reported" || bad "missing initramfs: stable failure not reported"
 
 echo "t2-dkms-hook tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

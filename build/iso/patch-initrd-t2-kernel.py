@@ -935,6 +935,8 @@ BAKED_HELPERS = [
     "usb-rescan.sh",
     "sshd-watcher.sh",
     "component-selector.sh",
+    "profile-chooser.sh",
+    "profile-state.sh",
     "hostname-suggest.sh",
     "ncz-hostname-gen.sh",
     "ncz-ui.sh",
@@ -1424,6 +1426,46 @@ def patch_t2_kernel(
             f"    baked {NCZ_STARTUP_HOOK_NAME} -> initrd /{NCZ_STARTUP_HOOK_REL} "
             f"({len(NCZ_STARTUP_HOOK_BODY)} bytes)"
         )
+
+        # --- bake the advanced-layout partman check ------------------------
+        # partman runs every executable in usr/lib/partman/check.d/ after the
+        # operator leaves a partitioning step; a non-zero exit keeps them in
+        # the partitioning menu. The check sources the SAME rules library the
+        # post-partman gate sources, so the two call sites cannot drift.
+        # Under usr/, so the usr walk in the filelist below picks it up (a bare
+        # top-level "lib" entry would delete the base initrd's lib->usr/lib
+        # symlink).
+        if helper_dir is not None:
+            _ncz_check_src = helper_dir / "ncz-partman-check.sh"
+            _ncz_rules_src = helper_dir / "partition-layout-rules.sh"
+            if not _ncz_check_src.is_file() or not _ncz_rules_src.is_file():
+                raise RuntimeError(
+                    "FATAL: the partman layout check or its rules library is "
+                    f"missing from {helper_dir} -- baking the check without the "
+                    "rules would silently disable the advanced layout check"
+                )
+            _ncz_dir = overlay_root / "usr" / "lib" / "partman" / "ncz"
+            _ncz_dir.mkdir(parents=True, exist_ok=True)
+            for _src, _name in (
+                (_ncz_check_src, "ncz-partman-check.sh"),
+                (_ncz_rules_src, "partition-layout-rules.sh"),
+            ):
+                _dst = _ncz_dir / _name
+                shutil.copy2(_src, _dst)
+                _dst.chmod(0o755)
+            _check_dir = overlay_root / "usr" / "lib" / "partman" / "check.d"
+            _check_dir.mkdir(parents=True, exist_ok=True)
+            _link = _check_dir / "99ncz-layout"
+            try:
+                _link.unlink()
+            except FileNotFoundError:
+                pass
+            _link.symlink_to("../ncz/ncz-partman-check.sh")
+            log(
+                "    baked the advanced-layout partman check -> initrd "
+                "usr/lib/partman/check.d/99ncz-layout "
+                "(sources usr/lib/partman/ncz/partition-layout-rules.sh)"
+            )
 
         # Real usr-merge gotcha (verbatim from build-iso-di.sh): NEVER
         # emit a bare top-level "lib" dir entry, or a later archive's

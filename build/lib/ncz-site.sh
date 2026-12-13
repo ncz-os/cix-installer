@@ -16,6 +16,12 @@
 #   NCZ_IMAGE_ARCHIVE          image-archive-dir       gated image archive
 #   NCZ_SSPLUGIN_SRC_ROOT      projects-dir            store "projects" root
 #   NCZ_VENDOR_ARCHIVE_DIR     vendor-archive-dir      vendor SDK / bake-asset archive
+#   NCZ_PROJECTS_ROOT          projects-dir            store "projects" root
+#                                                      (build/stage-amd64-kernel.sh
+#                                                       resolves the NEXT-line
+#                                                       t2-kernel-stage pool here
+#                                                       when it is not published
+#                                                       into kernel-staging)
 #   NCZ_AMD64_HOST             amd64-build-host        ssh host for --arch both
 #   NCZ_ARM64_HOST             arm64-build-host        ssh host for --arch both
 #   NCZ_STORE_SSH_COMMAND      store-ssh-command       GIT_SSH_COMMAND for the

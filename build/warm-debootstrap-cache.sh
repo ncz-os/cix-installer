@@ -14,7 +14,7 @@
 #
 # Each fetch is also wrapped in timeout(90): wget's -T bounds the socket timeout,
 # not total transfer, so a stalled connection can otherwise sit forever and pin
-# the wave (observed on a build host: one wget child 45 minutes old).
+# the wave (observed on an arm64 build host: one wget child 45 minutes old).
 #
 # A small serial probe runs first: if the mirror cannot serve even a three-file
 # sample it is down, and spraying several hundred requests at it would waste

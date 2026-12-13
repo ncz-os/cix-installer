@@ -6,7 +6,7 @@ orchestrator's step (see the API call at the end).
 
 Goal: every week, build the Singularity Desktop payload from the current
 upstream heads for **both** arches, prove the downstream patch queue still
-applies, publish the resulting bytes to the artifact store for inspection, and stop.
+applies, publish the resulting bytes to the build store for inspection, and stop.
 Nothing reaches the apt repo, R2, or an image without a human.
 
 ## What runs
@@ -17,7 +17,7 @@ Nothing reaches the apt repo, R2, or an image without a human.
 | reconcile | arm64 | `singularity-pins.sh validate` + `check-patches` — **fails loudly** when a downstream patch no longer applies |
 | build amd64 / arm64 | amd64 / arm64 | `build-singularity.sh` then `build-singularity-deb.sh`, in parallel |
 | checks amd64 / arm64 | same | asserts the build reached `== done ==`, the scenefx shader gate reported OK, the deb carries `libsingularity.so.0` and `bin/singularity-desktop`, `Depends` and the `.depends` sidecar are non-empty; prints an ABI-drift annotation when the payload's libsingularity differs from the plugin lock |
-| upload | arm64 | tarball of the run to `<path><build>/` on the artifact store with `SHA256SUMS` |
+| upload | arm64 | tarball of the run to `/mnt/datapool/projects/ncz-singularity-weekly/<build>/` on the build store with `SHA256SUMS` |
 | summary | arm64 | annotation naming the artifacts and stating, in the pipeline itself, that nothing was published |
 
 ### Why `verify-singularity-payload` is NOT a weekly step
@@ -42,21 +42,21 @@ drift with both shas and links here. Relinking is a release task.
 
 ## Prerequisites (verified 2026-11-05, not assumed)
 
-- **`arm64` queue exists**: a build host's agent config carries
-  `tags="queue=arm64,os=linux,arch=arm64,host=a build host"`.
-- **There is no amd64 agent**: neither a build host nor a build host has a
+- **`arm64` queue exists**: an arm64 build host's agent config carries
+  `tags="queue=arm64,os=linux,arch=arm64,host=ultra88"`.
+- **There is no amd64 agent**: neither an amd64 build host nor an amd64 test host has a
   `buildkite-agent` install or running process, and `/etc/buildkite-agent`
   does not exist on either. The amd64 steps therefore declare `queue: "amd64"`
   and will sit unassigned until an agent is provisioned. They must not be
   pointed at the arm64 queue: `build-singularity.sh` builds natively for the
   host arch, so an arm64 agent would silently produce arm64 bytes under an
   "amd64" label.
-- Provisioning an amd64 agent (a build host, native amd64, the payload build host
-  with docker and the the artifact store mount) is the one infrastructure prerequisite:
-  tags `queue=amd64,os=linux,arch=amd64,host=a build host`.
-- Agents need an SSH key to the artifact store for the upload step (a build host already has
-  one: the 2026-11-05 staging from a build host worked).
-- The pipeline holds **no secrets**: the the artifact store hop uses the agent's key, and
+- Provisioning an amd64 agent (an amd64 build host, native amd64, the payload build host
+  with docker and the build store mount) is the one infrastructure prerequisite:
+  tags `queue=amd64,os=linux,arch=amd64,host=hydra78`.
+- Agents need an SSH key to the build store for the upload step (an arm64 build host already has
+  one: the 2026-11-05 staging from an arm64 build host worked).
+- The pipeline holds **no secrets**: the build store hop uses the agent's key, and
   the schedule token is never in the repository.
 
 Note on the brief's reference to `.buildkite/pipeline.yml` in
@@ -76,7 +76,7 @@ name is invented in this design.
 | `build_*` | compile/link failure in the payload | classify from the log's `^ERROR:`/`^FAILED:` lines (the `error:` substring has ~228 false positives from source text), note the upstream repo and commit, fix the pin or the patch, rebuild |
 | `checks_*` | a real defect: build did not finish its internal gates, or the deb lost a soname/binary/depends | treat as a blocked release candidate; do not publish |
 | ABI-drift annotation | libsingularity moved; the pinned plugin is stale | rebuild the plugin from its pinned source against the new payload, update `post-install/lib/ncz-screensavers-plugin.lock`, re-run `check-ssplugin-abi` |
-| `upload` | the artifact store unreachable or the agent key is missing | infra; artifacts remain on the agent and as Buildkite artifacts |
+| `upload` | the build store unreachable or the agent key is missing | infra; artifacts remain on the agent and as Buildkite artifacts |
 
 ## Publishing (human path, unchanged)
 
@@ -87,13 +87,18 @@ name is invented in this design.
    review (Muse), then the orchestrator publishes (apt repo + R2). The
    pipeline never runs `ncz-reprepro-publish.sh`.
 
-## The schedule (orchestrator applies; requires a scheduling token)
+## The schedule (orchestrator applies; token by key-master name only)
 
 Proposal: Mondays 03:00 America/New_York, branch `release/preview4-20261025`.
 
 ```bash
-# Set BK_TOKEN from your credential provider before scheduling.
-: "${BK_TOKEN:?Set BK_TOKEN before scheduling}"
+# token: key master entry  buildkite / api_access_token   (never inline the value)
+export BK_TOKEN="$(python3 - <<'PY'
+import json, os
+d = json.load(open(os.path.expanduser("~/.api_keys_master.json")))
+print(d["buildkite"]["api_access_token"])
+PY
+)"
 
 curl -sS -X POST \
   -H "Authorization: Bearer ${BK_TOKEN}" \

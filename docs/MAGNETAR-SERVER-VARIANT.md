@@ -421,7 +421,7 @@ simply not shipped.
 ### (f) arm64
 
 Not measured for this branch: it needs the arm64 substrate pool, the arm64 d-i
-initrd and a real arm64 run on a build host, none of which was available in this job
+initrd and a real arm64 run on an arm64 build host, none of which was available in this job
 (`~/Projects/p3-*` and the build hosts were off-limits by the task rules).
 The code is arch-parametric (`--arch arm64`, `--index`/pool path, flavour
 defaulting to arch) and the two size mechanics are arch-independent, but the
@@ -589,7 +589,7 @@ sha256 matches the pins, then install from the published URL.
     desktop entry (the arm64 server Console title names Mali);
   - `25-cix-proprietary.sh` skips `libgtk4-layer-shell0` on a server root
     (it pulled `libgtk-4-1` from the pool).
-  Artifacts on a workstation under `ncz-preview4-artifacts/<arch>-server/`, marked
+  Artifacts on STUDIO under `ncz-preview4-artifacts/<arch>-server/`, marked
   "payload not yet published", with the pinned payload copies.
 
 ## Self-contained media, and the no-LAN-URL rule (2026-10-29)
@@ -598,7 +598,7 @@ sha256 matches the pins, then install from the published URL.
 
 A medium pinned to `http://10.0.2.2` (the KVM gate's host alias) or to a build
 host's private address installs nowhere except the build rack. The first real
-server install proved it: a build host failed in the debootstrap stub with
+server install proved it: an amd64 test host failed in the debootstrap stub with
 `[FETCH] base.squashfs attempt 1..9 failed (rc=4)` while the payload host was
 serving that exact file to that exact machine at 561 MB/s.
 

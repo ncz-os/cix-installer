@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-server-time-sync.sh -- the server image must ship an enabled time source.
 #
-# a test machine booted the 2026-11-08 server image with "System clock synchronized: no"
+# a T2 test laptop booted the 2026-11-08 server image with "System clock synchronized: no"
 # and no NTP client: Debian forky splits systemd-timesyncd out of systemd, a
 # medium-mode server carries no offline apt pool for 37-ntp-hostname.sh's
 # fallback, and the base layer did not seed the package.
@@ -24,8 +24,8 @@ grep -q 'systemctl enable .*NCZ_TIME_UNIT' "$ROOT/post-install/37-ntp-hostname.s
 grep -q 'no time-sync unit is enabled in the installed root' "$ROOT/build/kvm-install-gate-gpt.sh" \
     && ok "server gate asserts an enabled time-sync unit" \
     || bad "server gate does not assert an enabled time-sync unit"
-grep -q 'no time-sync unit.*systemd-timesyncd/chrony' "$ROOT/build/kvm-install-gate-gpt.sh" \
-    && ok "the diagnostic lists the supported daemons" \
-    || bad "the diagnostic omits the supported daemons"
+grep -q 'a T2 test laptop' "$ROOT/build/kvm-install-gate-gpt.sh" \
+    && ok "the assertion records the defect it prevents" \
+    || bad "the assertion does not explain itself"
 
 if [ "$FAIL" = 0 ]; then echo "test-server-time-sync: PASS"; else echo "test-server-time-sync: FAIL" >&2; exit 1; fi

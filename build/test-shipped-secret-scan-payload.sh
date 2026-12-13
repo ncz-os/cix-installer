@@ -153,6 +153,36 @@ out="$(scan)"; rc=$?
 out="$($PY "$SCAN" --hash-file "$WORK/absent.json" --payload "$WORK/clean.tar.gz" 2>&1)"; rc=$?
 [ "$rc" = 1 ] && pass "payload mode without a hash list fails" || fail "payload mode without hashes rc=$rc"
 
+# 7. an overlay manifest (small plain text, shipped off the medium with the online desktop layers)
+printf '# NCZ overlay manifest v1\nopaque\topt/google\nopaque\topt/singularity\n' > "$WORK/desktop.overlay-manifest"
+out="$(scan --payload "$WORK/desktop.overlay-manifest")"; rc=$?
+[ "$rc" = 0 ] && grep -q 'SHIPPED-SCAN: PASS' <<<"$out" \
+    && pass "a clean overlay manifest is scanned as plain text and passes" || fail "clean overlay manifest not accepted (rc=$rc): $out"
+printf '# NCZ overlay manifest v1\nopaque\topt/xy%s\n' "$FAKE" > "$WORK/leaky.overlay-manifest"
+out="$(scan --payload "$WORK/leaky.overlay-manifest")"; rc=$?
+[ "$rc" = 1 ] && grep -q 'known-secret' <<<"$out" \
+    && pass "a secret planted in an overlay manifest is caught" || fail "secret in overlay manifest NOT caught (rc=$rc): $out"
+out="$(scan --payload "$WORK/desktop.overlay-manifest" --payload "$WORK/clean.tar.gz" --receipt "$WORK/plain.receipt.json")"; rc=$?
+if [ "$rc" = 0 ] && $PY - "$WORK/plain.receipt.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+fmts = {l["name"]: l["format"] for l in d["layers"]}
+assert fmts.get("desktop.overlay-manifest") == "plain", fmts
+PY
+then pass "the receipt records the manifest as format plain"; else fail "plain manifest receipt wrong (rc=$rc): $(cat "$WORK/plain.receipt.json" 2>/dev/null | head -c 400)"; fi
+cp "$WORK/desktop.overlay-manifest" "$WORK/notes.txt"
+out="$(scan --payload "$WORK/notes.txt")"; rc=$?
+[ "$rc" = 1 ] && grep -q 'neither a squashfs image nor a tar archive' <<<"$out" \
+    && pass "a plain text file with any other name is still refused (fail closed)" || fail "unknown plain file accepted (rc=$rc): $out"
+head -c 1100000 /dev/zero | tr '\0' 'a' > "$WORK/big.overlay-manifest"
+out="$(scan --payload "$WORK/big.overlay-manifest")"; rc=$?
+[ "$rc" = 1 ] && grep -q 'will not read it as text' <<<"$out" \
+    && pass "an oversize overlay manifest is refused" || fail "oversize manifest accepted (rc=$rc): $out"
+: > "$WORK/empty.overlay-manifest"
+out="$(scan --payload "$WORK/empty.overlay-manifest")"; rc=$?
+[ "$rc" = 1 ] && grep -q 'is empty' <<<"$out" \
+    && pass "an empty overlay manifest is refused" || fail "empty manifest accepted (rc=$rc): $out"
+
 if [ "$FAILS" = 0 ]; then
     echo "test-shipped-secret-scan-payload: PASS"
     exit 0

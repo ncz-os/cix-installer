@@ -73,7 +73,7 @@ HOOK_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 # --- amd64 boot-noise fixes for EVERY amd64 host ---------------------------
 # Before the BUILD_VARIANT and T2 gates below, which exit early: the pcspkr /
 # snd_pcsp duplicate registration hits any amd64 machine whose kernel ships
-# both drivers (a test machine, 2026-11-02), not only T2 Macs. The ucsi_ccg blacklist
+# both drivers (the ASUS test laptop, 2026-11-02), not only T2 Macs. The ucsi_ccg blacklist
 # is operator opt-in only. Details: post-install/lib/amd64-boot-noise.sh.
 if [ -r "$HOOK_LIB_DIR/amd64-boot-noise.sh" ]; then
     # shellcheck source=post-install/lib/amd64-boot-noise.sh
@@ -310,7 +310,7 @@ ncz_t2_apt_acquire() {
     fi
     # apt-get update is best-effort: a stale or unreachable index is logged,
     # but offline already-seeded packages still resolve. No metadata
-    # date-check override (`Acquire::Check-Date=false`) is set here -- that is
+    # date-check skip (`Acquire::Check-Date=false`) is set here -- that is
     # an unrelated TUF/Release-date weakness and not needed: a cached signed
     # index already on disk is used as-is, and a fresh fetch failing date
     # validation is a real failure we want to surface.

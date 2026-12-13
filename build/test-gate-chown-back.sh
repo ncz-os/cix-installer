@@ -45,9 +45,11 @@ t="$(env -u NCZ_CHOWN_BACK -u SUDO_UID bash -c '. "'"$PRIV"'"; ncz_chown_target 
 mkdir -p "$T/d1/sub"; : > "$T/d1/sub/f"
 : > "$CHOWN_LOG"
 NCZ_CHOWN_BACK_FORCE=1 NCZ_CHOWN_BACK=4242:4343 ncz_chown_back "$T/d1"
-grep -Fxq -- "-R 4242:4343 $T/d1" "$CHOWN_LOG" \
-    && ok "ncz_chown_back runs chown -R <target> <dir>" \
-    || { bad "ncz_chown_back did not chown -R"; cat "$CHOWN_LOG"; }
+# The walk is find -xdev (never across a mount point: a bind-mounted /dev under the tree
+# was re-owned once), so chown receives -h <target> <paths>, never -R.
+grep -Eq -- "^-h 4242:4343 .*$T/d1/sub/f" "$CHOWN_LOG" && ! grep -q -- "^-R" "$CHOWN_LOG" \
+    && ok "ncz_chown_back chowns the tree without crossing mounts (find -xdev, no -R)" \
+    || { bad "ncz_chown_back did not chown the tree via find -xdev"; cat "$CHOWN_LOG"; }
 : > "$CHOWN_LOG"
 NCZ_CHOWN_BACK_FORCE=1 NCZ_CHOWN_BACK=4242:4343 ncz_chown_back "$T/does-not-exist"
 [ ! -s "$CHOWN_LOG" ] && ok "a missing dir is skipped, never an error" || { bad "chown attempted on a missing dir"; cat "$CHOWN_LOG"; }
@@ -79,6 +81,19 @@ NCZ_CHOWN_BACK_FORCE=1 NCZ_CHOWN_BACK=4242:4343 bash -c '
 if [ "$rc" = 5 ] && grep -q PREV_EXIT "$CHOWN_LOG" && grep -Fq -- "$T/d3" "$CHOWN_LOG"; then
     ok "a pre-existing EXIT trap is chained (both run) and the status is preserved"
 else bad "pre-existing EXIT trap dropped or status lost (rc=$rc)"; cat "$CHOWN_LOG"; fi
+
+# 3c. installing the trap twice in one shell (once per KVM gate profile) must not
+# chain the handler to itself: that recursed until bash segfaulted (rc=139)
+mkdir -p "$T/d4"; : > "$CHOWN_LOG"
+NCZ_CHOWN_BACK_FORCE=1 NCZ_CHOWN_BACK=4242:4343 bash -c '
+    . "'"$PRIV"'"
+    ncz_trap_chown_back "'"$T/d4"'"
+    ncz_trap_chown_back "'"$T/d4"'"
+    exit 6
+' >/dev/null 2>&1; rc=$?
+if [ "$rc" = 6 ] && grep -Fq -- "$T/d4" "$CHOWN_LOG"; then
+    ok "a repeated trap install does not recurse (rc=$rc, chown ran)"
+else bad "repeated trap install broke the exit (rc=$rc, want 6)"; cat "$CHOWN_LOG"; fi
 
 # 4. wiring: each privileged script sources the library and installs the trap
 for f in build/kvm-install-gate-gpt.sh build/kvm-installer-ui-check.sh build/check-forky-provenance.sh; do

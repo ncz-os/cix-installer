@@ -288,8 +288,8 @@ def stage_payload(
     # before extracting anything, so its absence from the staged node is the
     # intended state of a server payload, not a broken build.
     variant = os.environ.get("NCZ_VARIANT", "desktop").strip().lower()
-    if variant not in ("desktop", "server"):
-        raise SystemExit(f"NCZ_VARIANT must be desktop or server, got {variant!r}")
+    if variant not in ("desktop", "server", "converged"):
+        raise SystemExit(f"NCZ_VARIANT must be desktop, server or converged, got {variant!r}")
     base_layer = squashfs_dir / "base.squashfs"
     _self_contained = variant == "server" and \
         os.environ.get("NCZ_SERVER_PAYLOAD", "online").strip().lower() == "medium"
@@ -313,6 +313,8 @@ def stage_payload(
     desktop_layer = squashfs_dir / "desktop.squashfs"
     desktop_manifest = squashfs_dir / "desktop.overlay-manifest"
     desktop_present = desktop_layer.is_file()
+    if variant == "converged" and not desktop_present:
+        raise SystemExit(f"FATAL: converged medium requires {desktop_layer}")
     if desktop_present:
         assert_squashfs_root_mode(desktop_layer, "desktop")
         verify_overlay_manifest(desktop_manifest, "desktop", desktop_layer)
@@ -333,6 +335,8 @@ def stage_payload(
     hotfix_layer = squashfs_dir / "desktop-hotfix.squashfs"
     hotfix_manifest = squashfs_dir / "desktop-hotfix.overlay-manifest"
     hotfix_present = hotfix_layer.is_file()
+    if variant == "converged" and hotfix_present != hotfix_manifest.is_file():
+        raise SystemExit("FATAL: converged desktop-hotfix requires both squashfs and overlay-manifest")
     # The hotfix is a delta over desktop.squashfs, and `make image` rebuilds
     # it from the Singularity deb on its own while it never builds the
     # desktop layer (that is stage 1). A stale or skipped stage 1 therefore

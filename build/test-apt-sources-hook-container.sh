@@ -45,7 +45,7 @@ Size: 1
 SHA256: 0000000000000000000000000000000000000000000000000000000000000000
 
 EOF
-printf 'Origin: nclawzero\nSuite: forky\nCodename: forky\nArchitectures: all amd64 arm64\nComponents: main\nDate: Mon, 05 Oct 2026 00:00:00 UTC\n' > /cdrom/ncz-payload/apt-repo/Release
+printf 'Origin: NCZ\nSuite: forky\nCodename: forky\nArchitectures: all amd64 arm64\nComponents: main\nDate: Mon, 05 Oct 2026 00:00:00 UTC\n' > /cdrom/ncz-payload/apt-repo/Release
 echo 'deb [trusted=yes] file:///cdrom/ncz-payload/apt-repo /' > /etc/apt/sources.list.d/cixmini-offline.list
 shape() { apt-cache policy ncz-screensavers 2>/dev/null | awk '/^ +[0-9]+ /{print $2}' | sort -u | tr '\n' ' '; }
 

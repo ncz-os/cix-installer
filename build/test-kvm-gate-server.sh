@@ -201,7 +201,7 @@ grep  "No root filesystem was installed" "$WORK/fetch-off.log" >/dev/null && ok 
 # --- 7: the gate serves and checks the pool (option B) ---------------------
 G="$ROOT/kvm-install-gate-gpt.sh"
 grep -q 'cp "$NCZ_GATE_SERVER_POOL" "$SRV_DIR$prefix/' "$G" && ok "gate: the pool is copied into the served dir at its pinned path" || bad "gate: the pool is not served"
-grep -q 'refused unsafe base path' "$G" && ok "gate: the serve prefix is path-checked" || bad "gate: prefix not sanitized"
+grep -q 'refused unsafe base path' "$G" && ok "gate: the serve prefix is sanitized against traversal" || bad "gate: prefix not sanitized"
 grep -q 'unsafe artifact name in the manifest pins' "$G" && ok "gate: manifest-derived names are validated before copy" || bad "gate: names not validated"
 grep  '\$1 ~ /^ncz-pool-/' "$G" >/dev/null && grep -q '\$1 ~ /^ncz-assets-/' "$G" \
     && ok "gate: the bundle and pool pins are read by name (two untar rows)" || bad "gate: untar rows are not told apart"

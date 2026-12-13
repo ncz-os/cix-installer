@@ -12,10 +12,7 @@
 # KNOWN_ORPHANS is the one tolerated exception, printed on every run:
 #   44-apple-vbt-spoof.sh (amd64) is orphaned the same way (measured on a
 #   MacBookPro16,1: "ORPHAN: 44-apple-vbt-spoof.sh", no spoof_osx_version in refind.conf).
-#   Allowlisting it alone would not help: it appends to /boot/efi/EFI/BOOT/refind.conf at
-#   44, and ncz-refind-refresh-amd64.sh (run by 70-bootloader and on every kernel upgrade)
-#   deletes and regenerates that file without the line. The fix belongs in the refresh
-#   script; remove the entry here when that lands.
+#   The installed menu is owned by ncz-boot-refresh.
 #
 # This runs the REAL run-all.sh in baked mode (its /etc/ncz-baked check redirected to a
 # fixture flag) against a stub for every

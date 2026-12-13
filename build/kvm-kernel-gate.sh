@@ -37,7 +37,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="${1:-$REPO/assets/kernel/mainline/Image-cixmini.bin}"
 CONFIG="${2:-}"
 TIMEOUT="${GATE_TIMEOUT:-120}"
-LOG="$(mktemp "${TMPDIR:-/tmp}/kvm-kernel-gate.XXXXXX.log")"
+LOG="$(mktemp "${TMPDIR:-$REPO}/kvm-kernel-gate.XXXXXX")"
 
 # Accelerator policy, in one place so the test suite can exercise every combination.
 # KVM only when the guest architecture matches this host: a cross-arch boot under KVM
@@ -49,6 +49,16 @@ gate_accel() { # <karch> <host-arch> <kvm-readable: 1|0>
     esac
   fi
   echo tcg
+}
+
+# A native-arch host whose /dev/kvm exists but is not readable must fail, not emulate.
+# Returns 0 when the run may continue, 1 when it must stop. NCZ_ALLOW_TCG=1 accepts TCG.
+gate_kvm_guard() { # <karch> <host-arch> <kvm-readable: 1|0> <dev-kvm-exists: 1|0>
+  case "$1:$2" in
+    arm64:aarch64|amd64:x86_64)
+      if [ "$3" != "1" ] && [ "$4" = "1" ] && [ "${NCZ_ALLOW_TCG:-0}" != 1 ]; then return 1; fi ;;
+  esac
+  return 0
 }
 
 # Sourced (by build/test-kvm-gate-arch-symbols.sh): define the policy and stop.
@@ -141,6 +151,10 @@ fi
 # otherwise an arm64 image on an x86 host fails on the accelerator and looks like a bad kernel.
 HOST_ARCH="$(uname -m)"
 KVM_READABLE=0; [ -r /dev/kvm ] && KVM_READABLE=1
+KVM_EXISTS=0; [ -e /dev/kvm ] && KVM_EXISTS=1
+if ! gate_kvm_guard "$KARCH" "$HOST_ARCH" "$KVM_READABLE" "$KVM_EXISTS"; then
+  fail "/dev/kvm is present but unusable on a native $HOST_ARCH host; refusing to emulate. Fix: sudo chgrp kvm /dev/kvm && sudo chmod 0666 /dev/kvm (or NCZ_ALLOW_TCG=1 to accept TCG)"
+fi
 ACCEL="$(gate_accel "$KARCH" "$HOST_ARCH" "$KVM_READABLE")"
 if [ "$KARCH" = arm64 ]; then
   QEMU=qemu-system-aarch64; MACH="-M virt"; CONSOLE="console=ttyAMA0"

@@ -1,0 +1,22 @@
+From da3cdabbc99802815cfb7294c1a07c322fdacad4 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 25 Nov 2026 12:00:00 -0500
+Subject: [PATCH] fix: bind the animated icons switch to its setting
+---
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index 3801f4d..8223a9a 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -1208,9 +1208,7 @@ namespace Singularity {
+ 
+             if (settings.settings_schema.has_key("animated-icons")) {
+                 var animated_icons_row = new SwitchRow(_("Animated Icons"), _("Play short motions in app and desktop icons"), settings.get_boolean("animated-icons"));
+-                animated_icons_row.switch_btn.notify["active"].connect(() => {
+-                    settings.set_boolean("animated-icons", animated_icons_row.switch_btn.active);
+-                });
++                settings.bind("animated-icons", animated_icons_row.switch_btn, "active", SettingsBindFlags.DEFAULT);
+                 app_group.add_row(animated_icons_row);
+             }
+ 
+-- 
+2.44.0

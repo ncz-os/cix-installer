@@ -22,7 +22,7 @@ SKIP=$(sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}_SKIP_DESKTOP_RE
 
 files=()
 for f in preseed/*.sh preseed/preseed.cfg post-install/*.sh post-install/lib/*.sh \
-         assets/refind/*.sh assets/refind/zz1-ncz-refind-refresh-amd64 assets/ncz-cli.sh \
+         assets/refind/*.sh assets/ncz-cli.sh \
          build/iso/build-refind-esp.py; do
     [ -f "$f" ] || continue
     case "$f" in post-install/[0-9]*) printf '%s\n' "${f##*/}" | grep -E "$SKIP" >/dev/null && continue ;; esac

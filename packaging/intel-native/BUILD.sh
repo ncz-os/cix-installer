@@ -75,7 +75,7 @@ JOBS=${JOBS:-4}
 created=0
 cleanup() { if [ "$created" = 1 ]; then docker stop "$DOCKER_NAME" >/dev/null; fi; }
 trap cleanup EXIT
-# The task bind contains every build/cache<path> path. /tmp is also a
+# The task bind contains every build/cache/home/temp path. /tmp is also a
 # disk-backed task bind for tools that ignore TMPDIR. Host CA data is read-only.
 docker run --rm -d --init --name "$DOCKER_NAME" --cpus "$JOBS" \
   --memory "${BUILD_MEMORY:-16g}" --pids-limit 4096 \

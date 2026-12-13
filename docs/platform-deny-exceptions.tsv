@@ -8,8 +8,5 @@
 37-ntp-hostname.sh	sky1-soc	warning text about Sky1 boards lacking an RTC; the logic is generic
 55-greeter.sh	sky1-soc	After=/Wants=cix-detect-display.service in 11-ncz-display-detect.conf, written on arm64 only and removed on other arches (r201; build/test-greeter-display-detect.sh)
 55-greeter.sh	sky1-accel	echo text mentioning Mali; the greeter itself is GPU-neutral wlr-layer-shell
-60-boot-splash.sh	sky1-soc	After=cix-detect-display.service ordering; harmless when the unit is absent (amd64)
-60-boot-splash.sh	sky1-accel	sed that strips linlondp/panthor from initramfs modules; a no-op where they are absent
 93-zram-swap.sh	sky1-soc	message text citing the Sky1 kernel config as the audit source
-95-console-font-autosize.sh	amd64-t2	comment-style text on a font table line ("MacBook panel"); no T2 logic
 99-diagnostics.sh	sky1-soc	documentation text in the diagnostics index and rescue-mode note

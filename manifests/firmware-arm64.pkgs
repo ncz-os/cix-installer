@@ -19,16 +19,39 @@
 #   MS-R1 M.2 WiFi+BT:  realtek (RTL8125/8127 rtl_nic, RTW89 Sky1 M.2,
 #                       r8152 USB-ETH, rtw88/rtl_bt), mediatek (MT7922/Mt7961/
 #                       MT7925 -- MS-R1 M.2 module)
-#   hotplug allowance:  atheros (ath9k/ath10k/ath11k/ath12k QCNFA M.2/PCIe and
-#                       USB dongles), ath9k-htc (tiny USB), amd-graphics
-#                       (amdgpu works on arm64; the O6N has a real PCIe slot)
+#   M.2 / PCIe / USB Wi-Fi + Bluetooth hotplug allowance (2026-11-28:
+#   ship firmware for the common adapters on both architectures):
+#     - atheros:  ath9k/ath10k/ath11k/ath12k QCNFA/QCA M.2/PCIe and USB dongles
+#                 (firmware-atheros carries ath10k/ath11k/ath12k confirmed in
+#                 the pinned forky snapshot 20261123T024836Z, firmware-atheros
+#                 20261019-1); ath9k-htc (tiny USB)
+#     - intel:    iwlwifi (AX200/AX201/AX210/AX211/BE200) -- firmware-iwlwifi
+#                 carries both the iwlwifi-*.ucode radio blobs and the Intel
+#                 Bluetooth ibt-*.sfi/.ddc blobs (verified against the pinned
+#                 snapshot package lists: firmware-iwlwifi 20261019-1 ships
+#                 ~290 intel/ibt-* files, while firmware-intel-misc 20261019-1
+#                 ships none), so firmware-iwlwifi is the only Intel network
+#                 package kept here
+#     - broadcom: brcmfmac (brcm/brcmfmac*) PCIe/USB Broadcom cards --
+#                 firmware-brcm80211 (the T2 Apple boards stay on their own
+#                 tarball path)
+#     - marvell/nxp: libertas legacy SDIO/USB, plus the mwifiex pcie/usb blobs
+#                 (mrvl/pcie*, mrvl/usb*, mrvl/usbusb*) -- firmware-libertas
+#   amd-graphics (amdgpu works on arm64; the O6N has a real PCIe slot)
 #   metapackages/deps:  firmware-linux{,-free,-nonfree} (firmware-linux-nonfree
 #                       Depends: firmware-misc-nonfree, firmware-amd-graphics)
 #   catch-all:          misc-nonfree (dependency of firmware-linux-nonfree;
 #                       carries kernel-wide misc blobs)
+#
+# The complement (packages deliberately NOT shipped on arm64) is
+# manifests/firmware-bom-arm64.allow; verify-firmware-bom.sh fails unless
+# published == declared U declared-in-allow for the target arch.
 firmware-amd-graphics
 firmware-ath9k-htc
 firmware-atheros
+firmware-brcm80211
+firmware-iwlwifi
+firmware-libertas
 firmware-linux
 firmware-linux-free
 firmware-linux-nonfree

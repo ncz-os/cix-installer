@@ -67,6 +67,12 @@ done
 
 P="$T/payload/opt/singularity"
 mkdir -p "$P/bin" "$P/lib" "$P/share/glib-2.0/schemas"
+# iride runtime: build-singularity-deb.sh fail-closes when opt/singularity/lib
+# lacks libiride.so*, so the fixture payload must stage a plausible shared
+# object (build-singularity.sh copies the zig-built /usr/lib/libiride.so*).
+printf '\x7fELF\x02\x01\x01' > "$P/lib/libiride.so.0.9.0"
+cp "$P/lib/libiride.so.0.9.0" "$P/lib/libiride.so"
+chmod 0755 "$P/lib/libiride.so" "$P/lib/libiride.so.0.9.0"
 cp "$SYS_ELF" "$P/bin/singularity-desktop"
 printf '#!/bin/sh\nexec /opt/singularity/bin/singularity-desktop "$@"\n' > "$P/bin/singularity-labwc-session"
 chmod 0755 "$P/bin/singularity-desktop" "$P/bin/singularity-labwc-session"
@@ -161,6 +167,28 @@ elif grep -q 'libncz-fixture.so.0' "$T/unres.log"; then
     pass "unresolvable external soname is a hard error"
 else
     fail "resolver failed without naming the missing soname: $(tail -3 "$T/unres.log")"
+fi
+
+# 6. the libiride.so* presence gate fails closed when the payload lacks it,
+#    and accepts one that has it. The glob is expanded in a loop, so an absent
+#    match must leave the array empty rather than holding the literal pattern.
+iride_gate_sees() {  # iride_gate_sees <staged payload root>; true when libiride.so* is present
+    local stage="$1" libs=() lib
+    for lib in "$stage/lib/"libiride.so*; do
+        [ -e "$lib" ] && libs+=("$lib")
+    done
+    [ "${#libs[@]}" -gt 0 ]
+}
+mkdir -p "$T/noiride/lib"
+if iride_gate_sees "$P"; then
+    pass "the fixture payload's libiride.so* is seen by the deb gate"
+else
+    fail "the deb gate does not see the fixture's libiride.so*"
+fi
+if iride_gate_sees "$T/noiride"; then
+    fail "the deb gate passes a payload with no libiride.so*"
+else
+    pass "the deb gate refuses a payload with no libiride.so*"
 fi
 
 if [ "$fails" -ne 0 ]; then

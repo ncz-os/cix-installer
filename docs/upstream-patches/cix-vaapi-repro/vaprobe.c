@@ -13,13 +13,21 @@
 
 static const char *rtfmt(unsigned int v) {
     static char b[256];
-    b[0] = 0;
-    if (v & VA_RT_FORMAT_YUV420)    strcat(b, "YUV420 ");
-    if (v & VA_RT_FORMAT_YUV422)    strcat(b, "YUV422 ");
-    if (v & VA_RT_FORMAT_YUV444)    strcat(b, "YUV444 ");
-    if (v & VA_RT_FORMAT_YUV420_10) strcat(b, "YUV420_10 ");
-    if (v & VA_RT_FORMAT_RGB32)     strcat(b, "RGB32 ");
-    if (!b[0]) strcat(b, "(none)");
+    size_t used = 0;
+    b[0] = '\0';
+#define APPEND_FORMAT(bit, name) do { \
+    if (v & (bit)) { \
+        int n = snprintf(b + used, sizeof(b) - used, "%s ", name); \
+        if (n > 0 && (size_t)n < sizeof(b) - used) used += (size_t)n; \
+    } \
+} while (0)
+    APPEND_FORMAT(VA_RT_FORMAT_YUV420, "YUV420");
+    APPEND_FORMAT(VA_RT_FORMAT_YUV422, "YUV422");
+    APPEND_FORMAT(VA_RT_FORMAT_YUV444, "YUV444");
+    APPEND_FORMAT(VA_RT_FORMAT_YUV420_10, "YUV420_10");
+    APPEND_FORMAT(VA_RT_FORMAT_RGB32, "RGB32");
+#undef APPEND_FORMAT
+    if (used == 0) snprintf(b, sizeof(b), "(none)");
     return b;
 }
 
@@ -95,6 +103,7 @@ int main(int argc, char **argv) {
                 vaDestroyConfig(dpy, cfg); continue;
             }
             VASurfaceAttrib *list = calloc(n, sizeof(*list));
+            if (!list) { perror("calloc"); vaDestroyConfig(dpy, cfg); continue; }
             st = vaQuerySurfaceAttributes(dpy, cfg, list, &n);
             printf("  pass2: st=%s num_attribs=%u\n", vaErrorStr(st), n);
 

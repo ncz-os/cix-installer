@@ -286,6 +286,11 @@ fcitx5-chinese-addons
 fcitx5-config-qt
 im-config
 
+# Qt6 Wayland shell integration (xdg-shell etc.). libqt6waylandclient6 alone is
+# not enough: without qt6-wayland every Qt6 app aborts under Wayland ("No shell
+# integration named xdg-shell found"): shotcut, fcitx5-config-qt, fcitx5-migrator.
+qt6-wayland
+
 # --- browser + media -------------------------------------------------------
 # Vivaldi installs from the staged upstream .deb in 52-vivaldi.sh and remains
 # the default browser. Real, official Google Chrome for arm64 Linux (public
@@ -498,12 +503,7 @@ drawing
 imv
 swayimg
 
-# zstd: post-install/72-rescue-partition.sh unpacks rescue-rootfs.tar.zst on the
-# installed system and hard-requires it. The base layer is the Debian forky
-# rootfs tarball, which (unlike Ubuntu) does not ship zstd, and the base layer
-# installs no manifest -- so this delta is what puts it on the target. Without
-# it 72 aborts, RESCUE_READY is never written, and ncz-refind-refresh refuses
-# to install BOOTAA64.EFI, failing the install as unbootable.
+# zstd unpacks the rescue rootfs before ncz-boot-refresh publishes the ESP menu.
 zstd
 
 # Generic Linux firmware. Debian splits what Ubuntu ships as one linux-firmware

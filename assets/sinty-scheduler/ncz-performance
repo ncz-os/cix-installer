@@ -1,0 +1,122 @@
+#!/bin/sh
+# ncz-performance -- command line front end to the Sinty scheduler service (sinty-schedd).
+# The service owns the state: this tool only asks it over D-Bus (the same calls the
+# Settings > Performance switch makes) and records the choice in /etc/ncz/performance.conf.
+# See docs/PERFORMANCE-SCHEDULER.md.
+# THE CONFIG FILE IS SHARED. /etc/ncz/performance.conf holds one "key=value"
+# row per setting, and other NCZ components add their own keys to it. This
+# wrapper therefore writes ONLY its own key and leaves every other row and
+# every comment in place. The one writer for that file is
+# ncz-performance-conf.sh (post-install/lib/ncz-performance-conf.sh in the
+# source tree, installed as /usr/lib/ncz/ncz-performance-conf.sh by
+# post-install/91-ncz-sinty-scheduler.sh), which the post-install hook sources
+# too, so both sides of the package boundary write the file the same way.
+#
+# TEST SEAMS. NCZ_PERFORMANCE_CONF (the config file, default
+# /etc/ncz/performance.conf), NCZ_PERF_CONF_LIB (the writer library),
+# NCZ_PERFORMANCE_ROOT (the module/sysfs tree, default /).
+set -eu
+
+CONF=${NCZ_PERFORMANCE_CONF:-/etc/ncz/performance.conf}
+CONF_LIB=${NCZ_PERF_CONF_LIB:-/usr/lib/ncz/ncz-performance-conf.sh}
+UNIT=sinty-schedd.service
+BUS_NAME=dev.sinty.Scheduler
+BUS_PATH=/dev/sinty/Scheduler
+BUS_IFACE=dev.sinty.Scheduler1
+
+usage() {
+    echo "usage: ncz-performance scheduler on|off|status [--dry-run]" >&2
+    echo "       ncz-performance service enable|disable|status [--dry-run]" >&2
+    exit 2
+}
+[ "$(id -u)" -eq 0 ] || { echo "ncz-performance: root required" >&2; exit 1; }
+[ "$#" -ge 2 ] || usage
+group=$1
+action=$2
+dry=0
+if [ "$#" -gt 2 ]; then [ "$#" -eq 3 ] && [ "$3" = --dry-run ] || usage; dry=1; fi
+case "$group:$action" in
+    scheduler:on|scheduler:off|scheduler:status|service:enable|service:disable|service:status) ;;
+    *) usage ;;
+esac
+
+# The module exists on the 7.4 kernel line only; 7.3.x is never touched.
+kernel=$(uname -r)
+SYSROOT=${NCZ_PERFORMANCE_ROOT:-}
+module_available() {
+    case "$kernel" in 7.3.*) return 1 ;; esac
+    [ -e "$SYSROOT/sys/kernel/sinty_scheduler" ] && return 0
+    if [ -r "$SYSROOT/lib/modules/$kernel/modules.dep" ]; then
+        grep -Eq 'sinty_scheduler\.ko[^:]*:' "$SYSROOT/lib/modules/$kernel/modules.dep" && return 0
+    fi
+    # If modules.dep is missing, treat as unavailable only when /sys/kernel/sinty_scheduler is also absent
+    return 1
+}
+
+set_key() {  # set_key KEY VALUE: replace or append one key, keep every other line
+    if [ ! -r "$CONF_LIB" ]; then
+        echo "ncz-performance: missing $CONF_LIB" >&2
+        exit 1
+    fi
+    # shellcheck source=post-install/lib/ncz-performance-conf.sh
+    . "$CONF_LIB"
+    ncz_perf_conf_set "$CONF" "$1" "$2"
+}
+
+enabled_now() {
+    busctl get-property "$BUS_NAME" "$BUS_PATH" "$BUS_IFACE" Enabled 2>/dev/null | grep -q '^b true$'
+}
+set_enabled() {
+    busctl call --timeout=60 "$BUS_NAME" "$BUS_PATH" "$BUS_IFACE" SetEnabled b "$1" >/dev/null
+}
+
+if [ "$group" = scheduler ]; then
+    if ! module_available; then
+        echo "sinty scheduler unavailable for kernel $kernel"
+        exit 3
+    fi
+    case "$action" in
+        status)
+            if enabled_now; then echo "sinty scheduler on"; else echo "sinty scheduler off"; fi
+            ;;
+        on)
+            [ "$dry" -eq 0 ] || { echo "would ask $BUS_NAME to enable the scheduler"; exit 0; }
+            set_enabled true
+            set_key scheduler on
+            ;;
+        off)
+            [ "$dry" -eq 0 ] || { echo "would ask $BUS_NAME to disable the scheduler and restore the previous one"; exit 0; }
+            set_enabled false
+            set_key scheduler off
+            ;;
+    esac
+    exit 0
+fi
+
+case "$action" in
+    status)
+        if [ "$(systemctl is-enabled "$UNIT" 2>/dev/null || true)" = masked ]; then
+            echo "sinty scheduler service disabled"
+        else
+            echo "sinty scheduler service enabled"
+        fi
+        ;;
+    enable)
+        [ "$dry" -eq 0 ] || { echo "would unmask, enable and start $UNIT"; exit 0; }
+        systemctl unmask "$UNIT"
+        systemctl enable --now "$UNIT"
+        set_key scheduler_service enabled
+        ;;
+    disable)
+        [ "$dry" -eq 0 ] || { echo "would switch the scheduler off, then stop, disable and mask $UNIT"; exit 0; }
+        # The daemon restores the previous scheduler only when it is asked to switch off;
+        # stopping it does not, so ask first.
+        if module_available && enabled_now; then
+            set_enabled false
+            set_key scheduler off
+        fi
+        systemctl disable --now "$UNIT"
+        systemctl mask "$UNIT"
+        set_key scheduler_service disabled
+        ;;
+esac

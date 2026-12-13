@@ -149,7 +149,7 @@ echo "[59-ncz-screensavers] installed $PKG $INSTALLED_VER"
 # 4388x2468 at ~175 ms a frame). Both fixes live in the package, in the 74 hack
 # binaries and in the feed path, so installing only the engine binary would leave
 # the other savers -- and the lock-screen path -- on the old behaviour. The deb is
-# staged on the medium by 58-screensaver-shader.sh's asset set.
+# staged on the medium from the build-inputs store or payload pool, when present.
 ARCH="$(dpkg --print-architecture 2>/dev/null)"
 STAGED=""
 for c in /usr/local/lib/cix-installer/assets/screensaver "$ARCH" \
@@ -204,6 +204,19 @@ fi
 # installer owns the assertion that the catalogue carries 74 titles.
 ROWS=$(wc -l < /usr/share/ncz-screensavers/hacks.tsv 2>/dev/null | tr -d ' ')
 echo "[59-ncz-screensavers] shipped catalogue rows: ${ROWS:-0}"
+
+# The deb is the only source of the saver (it updates through apt, independent
+# of the OS image): the engine, shader and schema on disk must be the package's
+# own files. dpkg --verify reports a changed file as a line with a "5" (digest)
+# in its flags; an overlay left by an older layer would show up here.
+if command -v dpkg >/dev/null 2>&1; then
+    OVERLAID=$(dpkg --verify "$PKG" 2>/dev/null | grep -E '^..5.*(/usr/lib/ncz-screensavers/blackhole_gles3|/usr/share/ncz-screensavers/shaders/blackhole\.frag|/dev\.ncz\.screensaver\.gschema\.xml)' || true)
+    if [ -n "$OVERLAID" ]; then
+        echo "[59-ncz-screensavers] FATAL: saver files differ from the $PKG package (an overlay would defeat apt updates):" >&2
+        echo "$OVERLAID" >&2
+        exit 1
+    fi
+fi
 
 echo "[59-ncz-screensavers] OK: $PKG $INSTALLED_VER installed and asserted"
 # The settings plugin needs the engine (Depends: ncz-screensavers), so it comes last.

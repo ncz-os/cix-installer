@@ -3,7 +3,10 @@
 Decision (2026-10-05, after an audit of the T2 patch set against 7.3): the in-kernel `apple_gmux` driver
 is blacklisted on Apple T2 hardware. The DKMS `t2gmux` is the sole owner of
 the APP000B function (dGPU mux power control). On non-T2 Macs and PCs the
-in-kernel driver is untouched.
+in-kernel driver is untouched. DKMS builds `t2gmux` and `t2smc` against the
+headers for the exact installed kernel release; without them, the build is
+skipped and the T2 machine boots without its GPUs, so the image installs
+headers for every shipped kernel.
 
 ## What is bought
 Two drivers cannot both claim the `APP000B` function on a T2 Mac:
@@ -57,3 +60,18 @@ held 9502 (`drivers/platform/x86/apple-gmux.c`) covers only
 - `docs/T2-SMP.md` — `t2smp` dropped in favour of in-kernel 9001.
 - `assets/refind/ncz-t2-detect.sh` — DMI T2 detection (shared).
 - `assets/kernel/t2gmux/PROVENANCE` — pinned upstream commit.
+# T2 kernel gate
+
+On T2 DMI hardware, boot each shipped kernel version and check:
+
+```sh
+uname -r
+lsmod | grep -E '^(t2gmux|t2smc) '
+dmesg | grep -F 'Found gmux'
+dmesg | grep -F 'deferred probe pending'
+```
+
+Both modules must appear in `lsmod`, the log must contain `Found gmux`, and
+no GPU PCI device may remain in `deferred probe pending`. Do not inspect
+amdgpu debugfs on T2 hosts. Record the kernel version and results for every
+shipped kernel in the hardware gate report.

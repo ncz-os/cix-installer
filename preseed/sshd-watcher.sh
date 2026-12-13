@@ -75,7 +75,7 @@ if [ -d /target/etc ]; then
     rc_tmp="/target/etc/.resolv.conf.ncz.$$"
     rm -f "$rc_tmp"
     cat > "$rc_tmp" <<EOF
-# nclawzero install-time DNS (public-only; no site gateway baked in) —
+# NCZ install-time DNS (public-only; no site gateway baked in) —
 # replaced by systemd-resolved on first boot.
 nameserver 8.8.8.8
 nameserver 1.1.1.1
@@ -172,7 +172,7 @@ deb [trusted=yes] file:///cdrom ${NCZ_BASE_CODENAME:-forky} main
 EOF
 cat > /target/etc/apt/preferences.d/00cixmini-bootstrap-pool.pref <<'EOF'
 Package: *
-Pin: release o=nclawzero
+Pin: release o=NCZ
 Pin-Priority: 1001
 EOF
 
@@ -193,7 +193,7 @@ if [ -x /target/usr/bin/apt-get ] && [ -n "$CHROOT_BIN" ]; then
         || echo "[ncz-bootstrap-pool] local apt-get update failed; pkgsel may use network fallback" >> "$LOG"
 fi
 
-echo "[ncz-bootstrap-pool] file:///cdrom source and nclawzero pin installed" >> "$LOG"
+echo "[ncz-bootstrap-pool] file:///cdrom source and NCZ pin installed" >> "$LOG"
 exit 0
 NCZBOOTSTRAPPOOL
 
@@ -257,7 +257,7 @@ install_ncz_disable_popcon_hook
 mkdir -p /etc/udhcpc
 cat > /etc/udhcpc/default.script <<'UDHCPCDEFAULT'
 #!/bin/sh
-# nclawzero d-i custom udhcpc script — installs resolv.conf with
+# NCZ d-i custom udhcpc script — installs resolv.conf with
 # fallback nameservers (8.8.8.8 + 1.1.1.1) ALWAYS present, regardless
 # of what DHCP serves. The LAN router DNS may or may not be reliable;
 # the public anycast resolvers always are.
@@ -304,7 +304,7 @@ echo "[watcher] installed custom /etc/udhcpc/default.script for resolv.conf fall
 # overwrite this with the full chain (LAN router + 8.8.8.8 + 1.1.1.1)
 # on first bound event.
 {
-    echo "search nclawzero.lan"
+    echo "search ncz.lan"
     echo "nameserver 8.8.8.8"
     echo "nameserver 1.1.1.1"
     echo "options timeout:2 attempts:3"
@@ -368,7 +368,7 @@ ensure_resolv_conf() {
     rc_tmp="/tmp/.watcher-resolv.tmp.$$"
     {
         if [ "$include_router" = "1" ] && [ -n "$ROUTER" ]; then
-            echo "search nclawzero.lan"
+            echo "search ncz.lan"
             echo "nameserver $ROUTER"
         fi
         echo "nameserver 8.8.8.8"

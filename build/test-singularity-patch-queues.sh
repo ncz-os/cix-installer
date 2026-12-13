@@ -69,6 +69,35 @@ for dir in "$PATCHES"/*/; do
 done
 
 [ "$queues" -gt 0 ] || nok "found at least one patch queue"
+
+# The singularity-desktop queue is the ROOT repo's own queue: it must reach the
+# build's generic patch step at the TOP level (not subprojects/), and
+# check-patches must map it to the "." pin so it is verified against the pinned
+# superproject. Both sites are generic (they predate this queue); these
+# assertions keep them honest so the queue can never silently go inert.
+echo "== singularity-desktop root-repo wiring =="
+PINS_SH="$REPO/build/singularity-pins.sh"
+if [ -d "$PATCHES/singularity-desktop" ]; then
+    # build-singularity.sh: the generic loop applies a queue named after the
+    # checkout's own basename at "." (the root-repo exception).
+    if grep -q 'for _sub in /ncz-patches/\*/' "$BUILD" \
+        && grep -q '\[ "$_name" = "$(basename "$PWD")" \]' "$BUILD" \
+        && grep -q '_tree="\."' "$BUILD"; then
+        ok "build-singularity.sh applies the root-repo queue at the top level"
+    else
+        nok "build-singularity.sh lacks the root-repo top-level apply site"
+    fi
+    # singularity-pins.sh: patch_dir_path maps singularity-desktop -> "." so
+    # check-patches applies the queue to the pinned superproject commit.
+    if grep -q 'singularity-desktop) echo "\."' "$PINS_SH"; then
+        ok "singularity-pins.sh maps singularity-desktop to the '.' pin (check-patches covers it)"
+    else
+        nok "singularity-pins.sh does not map singularity-desktop to '.'"
+    fi
+else
+    nok "singularity-desktop queue directory is missing"
+fi
+
 echo "patch-queue map: $queues queue(s) checked"
 echo "test-singularity-patch-queues: $pass passed, $fail failed"
 [ "$fail" = 0 ]

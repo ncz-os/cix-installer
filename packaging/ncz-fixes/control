@@ -1,0 +1,3 @@
+Depends: ncz-boot-fixes (= 1.0.1~preview09)
+Description: NCZ system configuration transition
+ Transitional package for the consolidated boot, console and EFI fixes.

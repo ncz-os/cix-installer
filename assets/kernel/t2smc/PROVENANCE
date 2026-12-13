@@ -14,7 +14,7 @@ DKMS PACKAGE_VERSION: 0.2 (bumped from 0.1 for the 2026-11-14 re-vendor.  Rule: 
   tracks the VENDORED CONTENT, not upstream tags — any change to src/** or patches/*.patch MUST
   bump PACKAGE_VERSION (monotonic) and record the new content identity in the ledger below.
   Rationale: without the bump a stale dkms cache re-ships the previous module build — observed on
-  a test machine 2026-11-14 (old bent-patch module reloaded after re-vendor because both trees claimed
+  a T2 test laptop 2026-11-14 (old bent-patch module reloaded after re-vendor because both trees claimed
   PACKAGE_VERSION 0.1).  Guard: tests/test_t2_pkgver_guard_20261114.py.)
 
 Vendored layout:
@@ -68,7 +68,7 @@ Local modifications:
     unsigned int, and does not read F%dTg for a target write.  The envelope
     capture is non-fatal: if the SMC cannot report the limits the write path
     falls back to the live F%dMn/F%dMx.  A fan target of 0 is NOT range-checked:
-    it skips the range check and takes upstream's own hand-back path
+    it skips the validator and takes upstream's own hand-back path
     (clear fan_manual, F%dMd = 0), because upstream now defines target 0 as
     "return the fan to SMC control" (513a82d); no speed is written for it.
     The charge-limit and temperature-allocation validators that earlier versions
@@ -79,7 +79,7 @@ Local modifications:
     read an uninitialised int when a second caller observes the cache
     already populated.
   - patches/0005-t2smc-telemetry-robust.patch: saturate the float-telemetry
-    shift before it exceeds the 64-bit range (t2smc_read_scaled), and stop reading from an
+    shift before it overflows u64 (t2smc_read_scaled), and stop reading from an
     uninitialised value16/signed16/val in t2smc_power_show() (every read-failure
     path now returns before the value is used; upstream's trailing common
     `if (ret)` check stays for the cases that do not touch val first).
@@ -92,7 +92,7 @@ Per-patch disposition against 8c7f725 (2026-11-14 refresh):
                                   t2smc_device, init_keycache, hwmon_write, devm cleanup, ...);
                                   merged by hand onto the new structure.  Upstream still has
                                   no fan range validation (hwmon_write only rejects val < 0).
-                                  Single behaviour adaptation: target 0 skips the range check
+                                  Single behaviour adaptation: target 0 skips the validator
                                   (see above), since the old patch's "reject below factory min"
                                   would have blocked upstream's new hand-back-to-SMC feature.
                                   Dead helpers t2smc_temp_alloc_count and t2smc_charge_limit_valid
@@ -131,9 +131,10 @@ Per-patch disposition against 8c7f725 (2026-11-14 refresh):
                                   new BATTERY_POWER negation (`val = -val`) and the
                                   TIME_TO_EMPTY/FULL conversion now return on error before
                                   touching val/value16.  Residual note: the saturation path
-                                  returns the most negative value for an out-of-range negative
-                                  exponent and upstream's BATTERY_POWER then negates it (the
-                                  kernel build wraps this; only out-of-range input reaches it).
+                                  returns LONG_MIN for a negative exponent overflow and
+                                  upstream's BATTERY_POWER then negates it (kernel builds
+                                  with -fno-strict-overflow, so it wraps; pathological input
+                                  only).
   Verified: GNU patch 2.8.1 applies 0001, 0003, 0005 (dkms.conf order) to the pristine
   src/t2smc.c with no offset/fuzz; the result compiles against 7.3.4-t2-ncz (r303 headers)
   and bash build/test-t2smc-range.sh passes.

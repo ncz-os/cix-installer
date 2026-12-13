@@ -271,6 +271,70 @@ rf_image_parts() {
   fi
 }
 
+
+# ---- remote-image releases ---------------------------------------------------------
+# A release whose images are too large for release assets (Preview 5: one online
+# image per architecture, each over GitHub's 2 GiB limit) keeps the images on
+# public object storage and links to them. Its staged folder holds only
+#   REMOTE-IMAGES.tsv  one row per image, tab separated:
+#                      arch  zst_name  zst_bytes  zst_sha256  raw_name  raw_bytes  raw_sha256  url
+#   SHA256SUMS         "<raw_sha256>  <raw_name>" per row, in row order
+#   NOTES.md  TITLE  [PRERELEASE]
+# and no parts and no join script. The images themselves are not release assets.
+rf_layout_remote() {
+  local dir=$1 need_notes=${2:-} bad=0 f rows=0 arches="" expect="" want
+  local arch zn zb zs rn rb rs url extra
+  err() { echo "ERROR: $*" >&2; bad=1; }
+  for f in "$dir"/* "$dir"/.[!.]*; do
+    [ -e "$f" ] || continue
+    case "${f##*/}" in
+      REMOTE-IMAGES.tsv|SHA256SUMS|NOTES.md|TITLE|PRERELEASE) ;;
+      *) err "file not allowed in a remote-image release folder: ${f##*/}" ;;
+    esac
+  done
+  while IFS=$'\t' read -r arch zn zb zs rn rb rs url extra; do
+    [ -n "$arch" ] || continue
+    rows=$((rows+1))
+    [ -z "${extra:-}" ] && [ -n "${url:-}" ] || { err "REMOTE-IMAGES.tsv row $rows needs exactly 8 tab-separated columns"; continue; }
+    case "$arch" in amd64|arm64) ;; *) err "row $rows: unknown architecture $arch"; continue ;; esac
+    case " $arches " in *" $arch "*) err "row $rows: more than one image for $arch"; continue ;; esac
+    arches="$arches $arch"
+    [[ $zn =~ ^ncz-os-$arch-[0-9]{8}-[0-9a-f]{6,40}-converged\.img\.zst$ ]] || err "row $rows: bad compressed image name $zn"
+    [[ $rn == "${zn%.zst}" ]] || err "row $rows: $rn is not $zn without .zst"
+    [[ $zb =~ ^[0-9]+$ && $rb =~ ^[0-9]+$ ]] || err "row $rows: sizes must be numbers"
+    [[ $zs =~ ^[0-9a-f]{64}$ && $rs =~ ^[0-9a-f]{64}$ ]] || err "row $rows: sha256 values must be 64 lowercase hex digits"
+    [[ $url =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+/$zn$ ]] || err "row $rows: url must be an https URL ending in /$zn"
+    expect+="$rs  $rn"$'\n'
+  done < "$dir/REMOTE-IMAGES.tsv"
+  [ "$rows" -gt 0 ] || err "REMOTE-IMAGES.tsv lists no images"
+  case "$arches " in *" amd64 "*) ;; *) err "REMOTE-IMAGES.tsv needs an image for amd64" ;; esac
+  case "$arches " in *" arm64 "*) ;; *) err "REMOTE-IMAGES.tsv needs an image for arm64" ;; esac
+  if [ -f "$dir/SHA256SUMS" ]; then
+    cmp -s "$dir/SHA256SUMS" <(printf '%s' "$expect") || err "SHA256SUMS is not the raw image checksums of REMOTE-IMAGES.tsv, in row order"
+  else err "SHA256SUMS not found"; fi
+  if [ -z "$need_notes" ] || [ -f "$dir/NOTES.md" ]; then :; else err "NOTES.md not found"; fi
+  [ "$bad" -eq 0 ] || return 2
+  printf 'common\tSHA256SUMS\tSHA256SUMS\n'
+  [ ! -f "$dir/NOTES.md" ] || printf 'common\tNOTES.md\tNOTES.md\n'
+}
+
+# rf_check_remote_notes NOTES REMOTE-IMAGES.tsv  ->  "ok<TAB>text" / "DIFF<TAB>text" lines
+# The notes must show, for every image, its download URL and both checksums.
+rf_check_remote_notes() {
+  python3 -I - "$1" "$2" <<'PY'
+import sys
+body = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+for line in open(sys.argv[2], encoding="utf-8"):
+    f = line.rstrip("\n").split("\t")
+    if len(f) < 8: continue
+    arch, zn, zb, zs, rn, rb, rs, url = f[:8]
+    miss = [w for w, ok in (("download URL", url in body), ("sha256 of the .zst file", zs in body),
+                            ("sha256 of the raw .img", rs in body), ("raw image name", rn in body)) if not ok]
+    if miss: print("DIFF\tthe notes do not show %s for %s" % (", ".join(miss), zn))
+    else: print("ok\tnotes: %s image with its URL and both checksums" % arch)
+PY
+}
+
 # rf_layout DIR [--need-notes]  ->  "<group>\t<path relative to DIR>\t<name>"
 # per file in the canonical order. Requires all four images and verifies
 # every part against its PARTS
@@ -278,6 +342,7 @@ rf_image_parts() {
 # and returns 2 on any problem.
 rf_layout() {
   local dir=$1 need_notes=${2:-} a p pf sf want name got suffix img raw zipped
+  if [ -f "$dir/REMOTE-IMAGES.tsv" ]; then rf_layout_remote "$dir" "$need_notes"; return; fi
   local arches=() bad=0 lines=() flavor_sums=()
   local -A seen=()
   err() { echo "ERROR: $*" >&2; bad=1; }

@@ -1,0 +1,12 @@
+Package: ncz-npu
+Version: 1.0.0
+Section: misc
+Priority: optional
+Architecture: all
+Maintainer: CIX NCZ-OS <installer@cixsystems.com>
+Description: Vendor-neutral NPU abstraction layer for NCZ-OS
+ Provides /usr/bin/ncz-npu for sysfs/devnode-only discovery of CIX aipu,
+ Intel IVPU and AMD XDNA NPUs with fail-honest status reporting.
+ Backends are plugin modules (aipu is real; ivpu and amdxdna do
+ detection, health and runtime-library presence probing only).
+ No vendor SDK is required and no vendor runtime is installed.

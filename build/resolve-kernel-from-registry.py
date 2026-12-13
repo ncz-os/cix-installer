@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """resolve-kernel-from-registry.py -- the kernel this image build uses, from the kernel-ci registry.
 
-The kernel-ci promotion registry is the
+The kernel-ci promotion registry (fleet-ops gitops/fleet/kernel-ci, registry.json on the build store) is the
 single source of truth: its `current` pointer per arch is the kernel the next image is built
 with, and a promotion changes the next build without a commit here. The committed pins
 (assets/kernel/amd64-stable/KVER + PKGVERSION, assets/kernel/mainline.release) are the reviewed
@@ -13,7 +13,7 @@ usage: build/resolve-kernel-from-registry.py --arch amd64|arm64 [--registry PATH
            [--allow-committed-manifests] [--root DIR] [--format env|json]
 
 Registry path: --registry, else $NCZ_KERNEL_REGISTRY, else
-registry.json in the current directory.
+/mnt/argonas/datapool/projects/kernel-ci/registry.json.
 Output (env): NCZ_KERNEL_SOURCE=registry|committed-manifests, NCZ_KERNEL_KVER, NCZ_KERNEL_REV,
 NCZ_KERNEL_PKGVERSION (amd64), NCZ_KERNEL_RELEASE (arm64), NCZ_KERNEL_STAGED_DIR, NCZ_KERNEL_BUILD,
 NCZ_KERNEL_RETIRED, NCZ_KERNEL_PIN_DRIFT (1 when the committed pins name a different build).
@@ -30,7 +30,7 @@ import pathlib
 import re
 import sys
 
-DEFAULT = "registry.json"
+DEFAULT = "/mnt/argonas/datapool/projects/kernel-ci/registry.json"
 ARCH_TREE = {"amd64": "t2-amd64", "arm64": "sky1-arm64"}
 
 

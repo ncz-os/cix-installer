@@ -13,7 +13,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 HOOK="$HERE/../post-install/79-dkms-prep.sh"
-W="$(mktemp -d -t dkms-prep.XXXXXX)"
+W="$HERE/../.dkms-prep-test.$$"; mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 pass=0; fail=0
 

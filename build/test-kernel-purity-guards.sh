@@ -1,119 +1,22 @@
 #!/bin/bash
-# test-kernel-purity-guards.sh -- regression test for the runtime/image-build
-# kernel-purity guards added by the Cygnus 26.10 kernel policy (2026-10-04):
-#
-#  1. assets/refind/ncz-refind-refresh.sh (arm64) and
-#     assets/refind/ncz-refind-refresh-amd64.sh must each REJECT a
-#     Debian-named (7.1.x / *-arm64 / *-amd64) kernel as the default. Under the
-#     unified 7.3 policy (2026-10-05) an -rcN IS a permitted default
-#     while KERNEL-POLICY RC_DEFAULT_ALLOWED=1, so the runtime guard no longer
-#     refuses -rcN; the series enforcement is the build-time verifier's job.
-#     The guard `case` block is extracted verbatim from the shipped script and
-#     executed against sample KVERs, so this tests the real code, not a copy.
-#  2. The raw GPT image build (build/build-installer-image.sh, which drives
-#     build/iso/patch-initrd-t2-kernel.py) must boot the installer with our
-#     staged amd64 kernel, not the substrate's Debian forky 7.1.x kernel.
-#     This is checked structurally (the amd64 branch selects a linux-image-*.deb
-#     from assets/kernel/amd64-stable and hands it to the initrd patcher, which
-#     extracts boot/vmlinuz-<kver> from that .deb) because assembling a real
-#     image is not a unit test.
-#
-# Usage: build/test-kernel-purity-guards.sh
+# Verify the installer image and baked root enforce the kernel policy.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
-ARM64="$REPO/assets/refind/ncz-refind-refresh.sh"
-AMD64="$REPO/assets/refind/ncz-refind-refresh-amd64.sh"
 IMGBUILD="$REPO/build/build-installer-image.sh"
 INITRD_PATCHER="$REPO/build/iso/patch-initrd-t2-kernel.py"
 SQUASH="$REPO/build/build-squashfs-layers.sh"
 KVMGATE="$REPO/build/kvm-install-gate-gpt.sh"
 VERIFIER="$REPO/build/verify-installed-target.sh"
 AMMANIFEST="$REPO/assets/kernel/amd64-stable-manifest.json"
-for f in "$ARM64" "$AMD64" "$IMGBUILD" "$INITRD_PATCHER" "$SQUASH" "$KVMGATE" "$VERIFIER" "$AMMANIFEST"; do
+for f in "$IMGBUILD" "$INITRD_PATCHER" "$SQUASH" "$KVMGATE" "$VERIFIER" "$AMMANIFEST"; do
     [ -r "$f" ] || { echo "EXTRACT FAILED: cannot read $f" >&2; exit 2; }
 done
 
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  PASS  $1"; }
 bad() { FAIL=$((FAIL+1)); echo "  FAIL  $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/        /'; }
-
-# Extract the first guard `case` block (a whole case...esac) for $var from a
-# refresh script. Accepts the three spellings the shipped scripts use:
-#   case "$VAR" in            -- plain (arm64: ncz-refind-refresh.sh)
-#   case "${VAR}" in           -- brace form
-#   case "${VAR:-}" in         -- set -u safe (amd64: ncz-refind-refresh-amd64.sh)
-# The regex is anchored and variable-bound, so unrelated case blocks in the
-# same script (e.g. case "$ROOT_PARTUUID" in, case "${1:-}" in) do not match.
-extract_guard() {  # script varname
-    awk -v v="$2" '
-        $0 ~ ("^case \"(\\$" v "|\\$\\{" v "\\}|\\$\\{" v ":-\\})\" in") { inblk=1 }
-        inblk { print }
-        inblk && /^esac/ { exit }
-    ' "$1"
-}
-
-# run_guard <script> <var> <kver> -> echoes exit status
-run_guard() {
-    local script="$1" var="$2" kver="$3" snippet
-    snippet="$(extract_guard "$script" "$var")"
-    if [ -z "$snippet" ]; then printf '99'; return; fi
-    ( export "$var=$kver"; set +e; eval "$snippet" ) >/dev/null 2>&1
-    printf '%s' $?
-}
-
-echo "=== arm64 refresh script guard (ncz-refind-refresh.sh) ==="
-snippet="$(extract_guard "$ARM64" KVER_NEXT)"
-[ -n "$snippet" ] && ok "KVER_NEXT guard block present" || bad "no KVER_NEXT guard block found"
-run_guard "$ARM64" KVER_NEXT "7.3.0-rc6-sky1-ncz" >/dev/null
-[ "$(run_guard "$ARM64" KVER_NEXT 7.3.0-rc6-sky1-ncz)" = 0 ] && ok "accepts the NCZ 7.3.0-rc6 Sky1 KVER (rc default allowed)" || bad "rejected the NCZ 7.3.0-rc6 Sky1 KVER"
-[ "$(run_guard "$ARM64" KVER_NEXT 7.1.4-arm64)" != 0 ] && ok "rejects Debian 7.1.4-arm64" || bad "accepted Debian 7.1.4-arm64"
-[ "$(run_guard "$ARM64" KVER_NEXT 6.1.0-13-arm64)" != 0 ] && ok "rejects Debian 6.1.0-13-arm64" || bad "accepted Debian 6.1.0-13-arm64"
-
-echo "=== amd64 refresh script guard (ncz-refind-refresh-amd64.sh) ==="
-snippet="$(extract_guard "$AMD64" KVER_STABLE)"
-[ -n "$snippet" ] && ok "KVER_STABLE guard block present" || bad "no KVER_STABLE guard block found"
-[ "$(run_guard "$AMD64" KVER_STABLE 7.3.0-rc7-t2-ncz)" != 0 ] && ok "rejects the retired NCZ 7.3.0-rc7 T2 KVER (line moved to 7.4)" || bad "accepted the retired NCZ 7.3.0-rc7 T2 KVER"
-[ "$(run_guard "$AMD64" KVER_STABLE 7.3.4-t2-ncz)" != 0 ] && ok "rejects the retired NCZ 7.3.4 T2 KVER (the whole 7.3 series is retired)" || bad "accepted the retired NCZ 7.3.4 T2 KVER"
-[ "$(run_guard "$AMD64" KVER_STABLE 7.3-rc5)" != 0 ] && ok "rejects a retired 7.3-rc KVER shape" || bad "accepted a retired 7.3-rc KVER shape"
-[ "$(run_guard "$AMD64" KVER_STABLE 7.4.0-rc2-t2-ncz)" = 0 ] && ok "accepts the NCZ 7.4.0-rc2 T2 KVER (rc default allowed)" || bad "rejected the NCZ 7.4.0-rc2 T2 KVER"
-[ "$(run_guard "$AMD64" KVER_STABLE 7.4.0-rc3-t2-ncz)" = 0 ] && ok "accepts the NCZ 7.4.0-rc3 T2 KVER (rc default allowed)" || bad "rejected the NCZ 7.4.0-rc3 T2 KVER"
-[ "$(run_guard "$AMD64" KVER_STABLE 7.1.10-1-amd64)" != 0 ] && ok "rejects Debian 7.1.10-1-amd64" || bad "accepted Debian 7.1.10-1-amd64"
-
-echo "=== extractor recognizes all three guard-block shapes ==="
-# Feed a synthetic script containing an unrelated case block plus one guard
-# block in each spelling; the extractor must return exactly the KVER_STABLE
-# block (case...esac) and must not capture the OTHER_VAR block.
-syn_dir="$(mktemp -d)"
-cleanup_syn() { rm -rf "$syn_dir"; }
-trap cleanup_syn EXIT
-write_synthetic() {  # shape -> writes guard-test.sh with $shape guard block
-    local shape="$1" f="$syn_dir/guard-test.sh"
-    cat > "$f" <<'SYN'
-case "$OTHER_VAR" in
-    *
-        exit 1
-        ;;
-esac
-
-SYN
-    printf 'case "%s" in\n    bad*\n        exit 1\n        ;;\nesac\n' "$shape" >> "$f"
-}
-for shape in '$KVER_STABLE' '${KVER_STABLE}' '${KVER_STABLE:-}'; do
-    write_synthetic "$shape"
-    got="$(extract_guard "$syn_dir/guard-test.sh" KVER_STABLE)"
-    first="$(printf '%s\n' "$got" | head -1)"
-    last="$(printf '%s\n' "$got" | tail -1)"
-    if [ "$first" = "case \"$shape\" in" ] && [ "$last" = "esac" ] \
-        && ! printf '%s\n' "$got" | grep -q "OTHER_VAR"; then
-        ok "extractor matches the $shape shape and stops at esac"
-    else
-        bad "extractor failed on shape: $shape" "got: $(printf '%s' "$got" | head -3)"
-    fi
-done
-rm -rf "$syn_dir"
-trap - EXIT
 
 echo "=== raw GPT image build: amd64 installer boots our kernel, not Debian's ==="
 # The kernel/initrd step must have an explicit arm64 branch and an else
@@ -171,18 +74,25 @@ echo "=== boot-GPU fix (2010): installer AND installed kernel are the pinned r2 
 if python3 - "$AMMANIFEST" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-p = d["source"]["t2_cyclops_patch"]
+# The two-line pin manifest records the mandatory patch under required_source
+# (the one-kernel era used source); the verifier accepts either key.
+p = (d.get("source") or d.get("required_source") or {}).get("t2_cyclops_patch", "")
 assert p.endswith("2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch"), p
-# A pin whose build is not staged yet (the 2026-11-16 7.4.0-rc3-2 rebuild)
-# carries no vmlinuz sha256 on purpose: the manifest must SAY why
-# (notes_missing_hashes), and build-installer-image.sh then refuses to build
-# because it reads identity.vmlinuz_sha256 unconditionally and fails closed on
-# the empty value. A pin that silently drops the hash without that note is
-# still a failure.
+# A pin whose build is not staged yet carries no vmlinuz sha256 on purpose:
+# the manifest must SAY why -- either notes_missing_hashes (one-kernel era)
+# or an explicit artifacts_status=pending with a note that hashes are recorded
+# when the build is staged (two-line era; never invented). build-installer-
+# image.sh reads identity.vmlinuz_sha256 unconditionally and fails closed on
+# the empty value. A pin that silently drops the hash is still a failure.
 v = d["identity"].get("vmlinuz_sha256")
 if not v:
-    assert d.get("notes_missing_hashes"), "no vmlinuz_sha256 pin and no notes_missing_hashes"
-    assert "vmlinuz_sha256" in d["notes_missing_hashes"], "notes_missing_hashes does not name vmlinuz_sha256"
+    if d.get("notes_missing_hashes"):
+        assert "vmlinuz_sha256" in d["notes_missing_hashes"], "notes_missing_hashes does not name vmlinuz_sha256"
+    else:
+        assert d.get("artifacts_status") == "pending", "no vmlinuz_sha256 pin and no pending/notes explanation"
+        assert not d.get("artifacts"), "artifacts_status=pending but artifacts are recorded"
+        note = str(d.get("note", "")) + " " + str(d.get("identity", {}).get("note", ""))
+        assert "staged" in note, "pending manifest does not explain the missing hashes"
 else:
     assert len(v) == 64, v
 PY

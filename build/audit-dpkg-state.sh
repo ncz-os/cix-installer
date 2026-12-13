@@ -7,7 +7,7 @@
 #
 # WHY THIS EXISTS. The fleet probe that ran before this did `sudo -n dpkg --audit`,
 # which needs a password on every test host, so it printed nothing on all six and
-# proved nothing while looking like a clean result. The real state on a test machine was
+# proved nothing while looking like a clean result. The real state on a T2 test laptop was
 # `iF` on a kernel image plus three unpacked module packages, hidden behind it.
 #
 # Second reason: an UNPACKED module package is not always harmless. On 2026-11-05
@@ -34,16 +34,20 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
 SNAP=
+KERNEL_ROOT=""
+KERNEL_ARCH=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --snapshot) SNAP="${2:?--snapshot needs a file}"; shift 2 ;;
+        --kernel-root) KERNEL_ROOT="${2:?--kernel-root needs a directory}"; shift 2 ;;
+        --arch) KERNEL_ARCH="${2:?--arch needs amd64|arm64}"; shift 2 ;;
         -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
         *) echo "usage: $(basename "$0") [--snapshot FILE]" >&2; exit 2 ;;
     esac
 done
 
 command -v python3 >/dev/null 2>&1 || { echo "audit-dpkg-state: python3 is required" >&2; exit 2; }
-T="$(mktemp "${TMPDIR:-/tmp}/ncz-dpkaudit.XXXXXX")" || exit 2
+T="$(mktemp "${TMPDIR:-$HERE/..}/ncz-dpkaudit.XXXXXX")" || exit 2
 trap 'rm -f "$T"' EXIT
 
 if [ -n "$SNAP" ]; then
@@ -123,7 +127,7 @@ for pkg, path in rows_owns:
 # The failing state is `built`: DKMS has something to install into that path and the
 # package already owns it, so dkms refuses without --force and the kernel postinst
 # dies. `installed` means DKMS already put its own artifact there and skips - proven on
-# a test machine: after `dkms install --force`, the same call returns "already installed ...
+# a T2 test laptop: after `dkms install --force`, the same call returns "already installed ...
 # skip" instead of "override by specifying --force". So "installed" is not a collision.
 collisions = []
 for (mod, kver, state) in rows_dkms:
@@ -148,3 +152,41 @@ print("audit-dpkg-state: %d package(s); %d residue; %d dkms/prebuilt collision(s
       % (len(rows_pkg), len(residue), len(collisions), len(held), len(leftover)))
 sys.exit(1 if (residue or collisions) else 0)
 PY
+AUDIT_RC=$?
+
+# Optional image-root audit used by build gates. Verify both contract-selected
+# package sets and their boot/module artifacts; snapshots remain dpkg-only.
+if [ -n "$KERNEL_ROOT" ]; then
+    [ -d "$KERNEL_ROOT" ] || { echo "audit-dpkg-state: missing kernel root: $KERNEL_ROOT" >&2; exit 2; }
+    case "$KERNEL_ARCH" in amd64|arm64) ;; *) echo "audit-dpkg-state: --kernel-root requires --arch amd64|arm64" >&2; exit 2 ;; esac
+    . "$HERE/lib/kernel-lines.sh"
+    _flavour=""
+    if [ -r "$KERNEL_ROOT/etc/ncz/flavour" ]; then IFS= read -r _flavour < "$KERNEL_ROOT/etc/ncz/flavour" || true; fi
+    case "$_flavour" in desktop|server) ;; *) echo "audit-dpkg-state: FAIL: missing or invalid /etc/ncz/flavour" >&2; exit 1 ;; esac
+    _ks="$(ncz_kl_kver stable "$KERNEL_ARCH")" || exit 2
+    _kn="$(ncz_kl_kver next "$KERNEL_ARCH")" || exit 2
+    _status="$KERNEL_ROOT/var/lib/dpkg/status"
+    _kfail=0
+    for _k in "$_ks" "$_kn"; do
+        for _p in "linux-image-$_k" "linux-headers-$_k"; do
+            awk -v p="$_p" 'BEGIN{RS=""} $0 ~ "(^|\\n)Package: " p "(\\n|$)" && $0 ~ /(^|\n)Status: install ok installed(\n|$)/ {found=1} END{exit !found}' "$_status" \
+                || { echo "audit-dpkg-state: FAIL: $_p is not installed" >&2; _kfail=1; }
+        done
+        { [ -d "$KERNEL_ROOT/lib/modules/$_k" ] || [ -d "$KERNEL_ROOT/usr/lib/modules/$_k" ]; } \
+            || { echo "audit-dpkg-state: FAIL: module tree missing for $_k" >&2; _kfail=1; }
+        [ -s "$KERNEL_ROOT/boot/initrd.img-$_k" ] \
+            || { echo "audit-dpkg-state: FAIL: initramfs missing for $_k" >&2; _kfail=1; }
+    done
+    _actual="$(awk 'BEGIN{RS=""} /(^|\n)Status: install ok installed(\n|$)/ { if (match($0, /(^|\n)Package: linux-(image|headers)-[^\n]+/)) { s=substr($0,RSTART,RLENGTH); sub(/^.*Package: /,"",s); print s } }' "$_status" | sort)"
+    _expected="$(printf '%s\n' "linux-image-$_ks" "linux-headers-$_ks" "linux-image-$_kn" "linux-headers-$_kn" | sort)"
+    [ "$_actual" = "$_expected" ] \
+        || { echo "audit-dpkg-state: FAIL: image/header package set is not exactly the two contract pairs" >&2; _kfail=1; }
+    _module_dir="$KERNEL_ROOT/usr/lib/modules"
+    [ -d "$_module_dir" ] || _module_dir="$KERNEL_ROOT/lib/modules"
+    _trees="$(find "$_module_dir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort)"
+    _want_trees="$(printf '%s\n' "$_ks" "$_kn" | sort)"
+    [ "$_trees" = "$_want_trees" ] \
+        || { echo "audit-dpkg-state: FAIL: module trees are not exactly the two contract KVERs" >&2; _kfail=1; }
+    [ "$_kfail" = 0 ] || AUDIT_RC=1
+fi
+exit "$AUDIT_RC"

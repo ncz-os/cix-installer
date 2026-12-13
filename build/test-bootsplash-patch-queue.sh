@@ -2,9 +2,9 @@
 # test-bootsplash-patch-queue.sh — the boot splash must keep its OWN patch queue.
 #
 # Two separate things carry patches for that repository and both must exist:
-#   1. patch_dir_path() maps the standalone pins (vetro, singularity-boot-splash)
-#      to their own rows, otherwise check-patches looks under subprojects/ and a
-#      boot-splash patch can never be verified;
+#   1. patch_dir_path() maps the standalone pins (vetro, singularity-boot-splash,
+#      iride) to their own rows, otherwise check-patches looks under subprojects/
+#      and a boot-splash patch can never be verified;
 #   2. build-singularity.sh applies that queue to the boot-splash clone itself,
 #      separate from the singularity-loginui queue it applies inside the bundled
 #      renderer copy.
@@ -24,10 +24,10 @@ for f in "$PINS" "$BUILD"; do
 done
 
 # 1. the mapping
-if grep -q 'vetro|singularity-boot-splash) echo "\$1"' "$PINS"; then
+if grep -q 'vetro|singularity-boot-splash|iride) echo "\$1"' "$PINS"; then
     ok "patch_dir_path maps the standalone pins to their own rows"
 else
-    bad "patch_dir_path no longer maps vetro/singularity-boot-splash to \$1"
+    bad "patch_dir_path no longer maps vetro/singularity-boot-splash/iride to \$1"
 fi
 if grep -q 'singularity-desktop) echo "\."' "$PINS"; then
     ok "patch_dir_path still maps singularity-desktop to ."

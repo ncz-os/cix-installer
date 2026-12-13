@@ -5,7 +5,7 @@ the measures in the order given in section 4.
 
 Scope: `build/build-image.sh` and the scripts it calls, on the Preview4 branch
 (`release/preview4-20261025`, HEAD `fb022bc5`), as exercised by the 2026-10-29
-builds on a build host (amd64) and a build host (arm64).
+builds on an amd64 build host (amd64) and an arm64 build host (arm64).
 
 Evidence used (paths relative to the evidence bundle given to this task):
 
@@ -80,9 +80,9 @@ shippable images.
 ### C2 -- per-host input drift
 
 - **Evidence.**
-  - T item 2: on a build host, `NCZ_SUBSTRATE_CACHE_DIRS` was unset although the ISO existed
+  - T item 2: on an arm64 build host, `NCZ_SUBSTRATE_CACHE_DIRS` was unset although the ISO existed
     under `~/ncz-assets/substrate`.
-  - T item 5: "the manifest expects kernel debs r293 but a build host's
+  - T item 5: "the manifest expects kernel debs r293 but an arm64 build host's
     ~/ncz-assets/kernel-staging only holds up to r292".
   - R2 `05-provenance-inputs.log:1-8`:
     `FAIL [mirror] cixmini-boot 1.6+r292 arm64 :: not authorized by the verified snapshot index or a reviewed vendor/NCZ/sid-exceptions ledger`,
@@ -170,7 +170,7 @@ shippable images.
   the pin from `release.conf` via `ncz_pin_snapshot` (which is already exercised at
   line 1180), and the fixture should be self-contained.
 - **Minutes wasted.** About 40 (T item 4). This includes discovering that the
-  arm64 `base.pin` line had been refreshed only in a build host's clone.
+  arm64 `base.pin` line had been refreshed only in an arm64 build host's clone.
 
 ### C5 -- stale intermediate artifacts
 
@@ -220,8 +220,8 @@ shippable images.
     `WARN: git tree is not clean; the artifact will record git=...`).
   - T item 4: a re-pin committed with only the amd64 half. R1
     `01-refresh-substrate.log` shows the pipeline itself rewrote the tracked file on
-    a build host:
-    `wrote manifests/base.pin: arm64 substrate efa75a8f ... -> snapshot 20261026T022331Z`.
+    an arm64 build host:
+    `wrote <work-dir>/manifests/base.pin: arm64 substrate efa75a8f ... -> snapshot 20261026T022331Z`.
     This happens because `--full` defaults to `--substrate refresh`
     (`build/build-image.sh` header, `--substrate`), and `stage_refresh_substrate()`
     (858-911) runs `build/refresh-substrate.sh` in place. Every full build on a
@@ -264,7 +264,7 @@ shippable images.
     (`build/build-image.sh:730-734`), `layers-preflight.sh check_resources()`
     (`NCZ_LAYERS_MIN_FREE_GB`, default 60), and the reaper policy.
   - Peak usage is not recorded per run. Today's builds ran with 790 GB free on
-    a build host's `/`, so the 60 GB guard was never tested.
+    an amd64 build host's `/`, so the 60 GB guard was never tested.
   - The cost is time: offline-mirror took 788 s cold (A1 `.out:1959`) versus 107 s
     warm (A2 `.out:1921`).
 - **Stage detected / could have been.** 00 and stage 60's preflight. This class is a
@@ -445,7 +445,7 @@ current tree without the change.
   writes tracked files. On a stale pin it fails with
   `pin stale: run build/repin.sh and commit`, or writes candidate pins into
   `$RUN_DIR/repin/` for review. This removes the R1 behaviour of rewriting
-  `manifests/base.pin` in place on a build host.
+  `manifests/base.pin` in place on an arm64 build host.
 - **Tests** (new `build/test-repin.sh`, with refresh and classify stubbed by
   fixtures):
   - Positive: both arches move, the ledger is regenerated, and the tests pass. All
@@ -466,7 +466,7 @@ current tree without the change.
 
 - **Checks.** Cross-file agreement inside the commit, with no host involved:
   - `assets/kernel/mainline.release` revision equals the `+rNNN` revision in
-    `assets/kernel-manifest.json` and in the `ncz-packages.tsv` a test machine rows.
+    `assets/kernel-manifest.json` and in the `ncz-packages.tsv` cixmini rows.
     Today: r292 vs r293, which fails.
   - Every `.deb` tracked in git under `assets/` has an exact
     `ncz-packages.tsv`/`vendor-debs.tsv` row with a matching sha256. Today:
@@ -825,7 +825,7 @@ on the parent commit):
 
 **Could not verify**
 
-- a build host's actual host state (kernel-staging contents, substrate cache, config
+- an arm64 build host's actual host state (kernel-staging contents, substrate cache, config
   files). No access to other hosts was allowed. C2's host half rests on T item 5
   and R2's logs.
 - The arm64 provenance-gate result. R2 build3 ends inside secret-scan (`.out:10441`),

@@ -10,25 +10,33 @@
 #    mirrors (their absence was the rc=100 behind the 13/20/25/38 WARNs)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-STAGER="$ROOT/build/stage-build-inputs.sh"
 T="$(mktemp -d "${TMPDIR:-/var/tmp}/bi.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1"; }
 
 # --- synthetic store/tree/manifest ------------------------------------------------------------
+snapshot=20990101T000000Z   # synthetic: a test never carries the real pin (build/test-no-pin-literals.sh)
+STAGER="$T/fixture/build/stage-build-inputs.sh"
+mkdir -p "$T/fixture/build/lib"
+cp "$ROOT/build/stage-build-inputs.sh" "$STAGER"
+cp "$ROOT/build/lib/mirror-apt-opts.sh" "$T/fixture/build/lib/"
+printf 'NCZ_BASE_MIRROR_SNAPSHOT="%s"\n' "$snapshot" > "$T/fixture/release.conf"
 mkdir -p "$T/src/assets/mgmt" "$T/src/assets/python311" "$T/store"
 head -c 4096 /dev/urandom > "$T/src/assets/mgmt/ncz-mgmt-rootfs.tar.zst"
 head -c 2048 /dev/urandom > "$T/src/assets/python311/uv"
-printf '# test pins\namd64\tassets/mgmt/ncz-mgmt-rootfs.tar.zst\t-\t0\tmgmt\namd64\tassets/python311/uv\t-\t0\tuv\narm64\tassets/mgmt/ncz-mgmt-rootfs.tar.zst\t-\t0\tmgmt arm64\n' > "$T/pins.tsv"
+printf '# test pins\namd64\tassets/mgmt/ncz-mgmt-rootfs.tar.zst\t-\t0\tmgmt\namd64\tassets/python311/uv\t-\t0\tuv\narm64\tassets/mgmt/ncz-mgmt-rootfs.tar.zst\t-\t0\tmgmt arm64\t%s\n' "$snapshot" > "$T/pins.tsv"
 run() { NCZ_BUILD_INPUTS_DIR="$T/store" NCZ_BUILD_INPUTS_TSV="$T/pins.tsv" NCZ_BUILD_INPUTS_TREE="$1" bash "$STAGER" "${@:2}"; }
 
-# 1. publish writes the store and rewrites the pins
-run "$T/src" --arch amd64 --publish >"$T/o1" 2>&1; rc=$?
+# 1. publish refuses a rootfs without a snapshot, then writes the store and pins
+rootfs=assets/mgmt/ncz-mgmt-rootfs.tar.zst
+(unset M8_SNAPSHOT; run "$T/src" --arch amd64 --only "$rootfs" --publish) >"$T/o1-refused" 2>&1; refused_rc=$?
+run "$T/src" --arch amd64 --publish --snapshot "$snapshot" >"$T/o1" 2>&1; rc=$?
 sha=$(sha256sum "$T/src/assets/python311/uv" | awk '{print $1}')
-if [ $rc = 0 ] && [ -f "$T/store/amd64/assets/mgmt/ncz-mgmt-rootfs.tar.zst" ] && grep -q "$sha" "$T/pins.tsv" \
-   && grep -q '^arm64' "$T/pins.tsv" && grep -q '^# test pins' "$T/pins.tsv"; then ok "publish copies to the store and rewrites pins (other arch + comments kept)"
-else bad "publish (rc=$rc)"; cat "$T/o1"; fi
+if [ "$refused_rc" -ne 0 ] && grep -Fq "MISSING/BAD: $rootfs: refusing to publish a rootfs row without --snapshot <timestamp> (M8); a rebuilt tarball must state the snapshot it was built at" "$T/o1-refused" \
+   && [ $rc = 0 ] && [ -f "$T/store/amd64/$rootfs" ] && grep -q "$sha" "$T/pins.tsv" \
+   && grep -q '^arm64' "$T/pins.tsv" && grep -q '^# test pins' "$T/pins.tsv"; then ok "publish refuses a missing snapshot, then copies to the store and rewrites pins (other arch + comments kept)"
+else bad "publish (rc=$rc, without snapshot rc=$refused_rc)"; cat "$T/o1-refused" "$T/o1"; fi
 
 # 2. fetch into an empty tree stages both files byte-identically
 mkdir -p "$T/dst"
@@ -66,7 +74,7 @@ mkdir -p "$T/dst3"; rm -rf "$T/store/arm64"
 run "$T/dst3" --arch arm64 >"$T/o6" 2>&1; rc=$?
 if [ $rc != 0 ] && grep -q 'MISSING/BAD: assets/mgmt/ncz-mgmt-rootfs.tar.zst not in the store' "$T/o6"; then ok "missing input fails loudly, naming the file"; else bad "missing input (rc=$rc)"; cat "$T/o6"; fi
 # 7. no store mounted but everything already staged still passes; unstaged fails
-NCZ_BUILD_INPUTS_DIR=/nonexistent/x NCZ_BUILD_INPUTS_TSV="$T/pins.tsv" NCZ_BUILD_INPUTS_TREE="$T/src" bash "$STAGER" --arch amd64 >"$T/o7" 2>&1; rc=$?
+NCZ_BUILD_INPUTS_DIR="$T/no-store" NCZ_BUILD_INPUTS_TSV="$T/pins.tsv" NCZ_BUILD_INPUTS_TREE="$T/src" bash "$STAGER" --arch amd64 >"$T/o7" 2>&1; rc=$?
 if [ $rc = 0 ]; then ok "no store mounted is fine when the tree is already staged"; else bad "already-staged tree rejected without a store (rc=$rc)"; cat "$T/o7"; fi
 
 # --- the real manifest ---------------------------------------------------------------------------
@@ -86,16 +94,21 @@ if awk '/^\$\(ROOT\)\/assets\/python311\/uv:/ {f=1; next} f && /^[^\t]/ {exit} f
     bad "Makefile python311 rule still falls back to the unpinned build-python311-assets.sh"; else ok "Makefile python311 rule uses the pinned store only"; fi
 grep -n 'ncz-mgmt-rootfs.tar.zst" "\$MG' -A1 "$ROOT/build/build-squashfs-layers.sh" | grep -q '|| true' \
     && bad "build-squashfs-layers.sh still swallows a failed mgmt rootfs copy" || ok "mgmt rootfs copy failure is fatal"
-grep -q 'install -d -m 0755 /etc/modules-load.d' "$ROOT/post-install/38-recovery-container.sh" \
-    && ok "hook 38 creates /etc/modules-load.d (a real run died there)" || bad "hook 38 does not create /etc/modules-load.d"
+BOOT_FIXES="$ROOT/packaging/ncz-boot-fixes/root/usr/lib"
+grep -q '^modprobe macvlan ' "$BOOT_FIXES/ncz/ncz-recovery-netparent" \
+    && grep -Fxq 'ExecStart=/usr/lib/ncz/ncz-recovery-netparent' "$BOOT_FIXES/systemd/system/ncz-recovery-netparent.service" \
+    && grep -Fxq 'Before=systemd-nspawn@ncz-recovery.service' "$BOOT_FIXES/systemd/system/ncz-recovery-netparent.service" \
+    && ok "the recovery netparent service loads macvlan before container startup" || bad "the recovery netparent service does not load macvlan before container startup"
 # --- recovery/rescue archives carry no per-device identity ------------------------------------
 grep -q 'rm -f "\$CHROOT"/etc/ssh/ssh_host_\* "\$CHROOT/var/lib/dbus/machine-id"' "$ROOT/build/build-mgmt-rootfs.sh" \
     && grep -q 'rootfs carries SSH host keys, files under a ~/.ssh or a machine-id' "$ROOT/build/build-mgmt-rootfs.sh" \
     && ok "mgmt rootfs drops SSH host keys + machine-id and fails if any remain" || bad "mgmt rootfs may pack SSH host keys or a machine-id"
 grep -q 'rm -f "\$CHROOT"/etc/ssh/ssh_host_\*' "$ROOT/build/build-rescue-rootfs.sh" \
     && ok "rescue rootfs drops SSH host keys" || bad "rescue rootfs may pack SSH host keys"
-grep -q 'ssh-keygen -A -f "\$MACHINE_ROOT"' "$ROOT/post-install/38-recovery-container.sh" \
-    && ok "hook 38 generates per-device container host keys" || bad "hook 38 does not generate container host keys"
+grep -Fq 'rm -f "$staging"/etc/ssh/ssh_host_*' "$BOOT_FIXES/ncz/ncz-recovery-init" \
+    && grep -Fxq 'ExecStart=/usr/lib/ncz/ncz-recovery-init' "$BOOT_FIXES/systemd/system/ncz-recovery-init.service" \
+    && grep -Fq '"$CHROOT/etc/systemd/system/ssh.service.wants/sshd-keygen.service"' "$ROOT/build/build-mgmt-rootfs.sh" \
+    && ok "recovery init removes inherited keys and container sshd generates per-device host keys" || bad "recovery container host key generation is not wired"
 if grep -q 'ncz-rescue-net-fallback' "$ROOT/build/build-rescue-rootfs.sh"; then
     bad "rescue rootfs still builds a static-address fallback"; else ok "rescue rootfs networking is DHCP only"; fi
 

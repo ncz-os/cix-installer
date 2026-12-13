@@ -33,15 +33,12 @@ firmware-netxen	# 2.2 MB: NetXen/QLogic 10-GbE
 firmware-nvidia-graphics	# 153 MB: nouveau/tegra GPU blobs
 firmware-nvidia-gsp	# 59 MB: NVIDIA GSP (Turing+ proprietary)
 # --- Intel silicon the Sky1 platform does not contain.
-firmware-intel-graphics	# 32 MB: i915/xe iGPU + Arc
-firmware-intel-misc	# 23 MB: Intel server/SoC misc (QAT, HFI1, e100)
-firmware-intel-sound	# 5 MB: Intel HDMI/display audio DSP
-firmware-sof-signed	# 55 MB: Intel Sound Open Firmware
-firmware-iwlwifi	# 189 MB: Intel WiFi; net-firmware.tsv labels it "amd64 laptops"
+firmware-intel-graphics	# 32 MB: i915/xe iGPU + Arc (no Intel iGPU on Sky1 SoC; the M.2 slot takes PCIe cards, not Intel display silicon)
+firmware-intel-misc	# 26 MB: Intel server/SoC misc (QAT, HFI1, e100, ice, VPU) -- no Bluetooth blobs in it (the Intel BT ibt-* files live in firmware-iwlwifi, confirmed in the pinned snapshot package lists)
+firmware-intel-sound	# 5 MB: Intel HDMI/display audio DSP (sound, not network; no Intel audio DSP on Sky1)
+firmware-sof-signed	# 55 MB: Intel Sound Open Firmware (sound, not network)
 # --- Other-SoC / legacy / vendor-specific firmware with no Sky1 device.
-firmware-brcm80211	# 18 MB: Broadcom brcmfmac upstream boards; T2 uses its own tarball
-firmware-cirrus	# 9 MB: Cirrus CS42L43/sdca laptop audio amps
-firmware-libertas	# 11 MB: Marvell Libertas (old WiFi)
+firmware-cirrus	# 9 MB: Cirrus CS42L43/sdca laptop audio amps (sound, not network)
 firmware-ti-connectivity	# 5 MB: TI WL18xx (BeagleBone class)
 firmware-samsung	# 3 MB: Samsung Exynos MFC
 firmware-siano	# 1.4 MB: Siano DVB tuners
@@ -50,3 +47,7 @@ firmware-ipw2x00	# 1.6 MB: Intel PRO/Wireless 2100/2200 (pre-2006)
 firmware-zd1211	# 0.06 MB: ZyDAS ZD1211 USB WiFi (pre-2006)
 firmware-carl9170	# 0.04 MB: Atheros AR9170 USB WiFi (pre-2010)
 firmware-ast	# 0.04 MB: ASPEED BMC display (servers)
+# --- arm64-only packages: published for arm64 alone, so they are not in the
+#     architecture-neutral manifests/firmware.pkgs (the amd64 BOM). A row whose
+#     reason carries the tag arm64-only is outside the firmware.pkgs partition.
+firmware-apple-avd	# arm64-only; 0.4 MB: Apple Silicon video decoder (AVD), new in the 20261207 snapshot; no Apple SoC on Sky1

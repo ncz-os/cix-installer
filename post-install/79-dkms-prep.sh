@@ -53,9 +53,41 @@ unset _ncz_pg_arch
 set -uo pipefail
 
 echo "[79] preparing kernel headers for DKMS"
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+if [ -z "${NCZ_SKY1_SINGLE_KVER:-}" ]; then
+    KL_LIB="${NCZ_KERNEL_LINES_LIB:-}"
+    [ -n "$KL_LIB" ] || KL_LIB="$SCRIPT_DIR/lib/kernel-lines.sh"
+    [ -r "$KL_LIB" ] || KL_LIB="$SCRIPT_DIR/../build/lib/kernel-lines.sh"
+    [ -r "$KL_LIB" ] || KL_LIB=/usr/local/lib/cix-installer/build/lib/kernel-lines.sh
+    [ -r "$KL_LIB" ] || KL_LIB=/usr/local/lib/cix-installer/lib/kernel-lines.sh
+    [ -r "$KL_LIB" ] || { echo "[79] ERROR: kernel-lines helper is missing" >&2; exit 1; }
+    # shellcheck source=../build/lib/kernel-lines.sh
+    . "$KL_LIB"
+    _all_kvers="$(ncz_kl_all_kvers arm64)" || { echo "[79] ERROR: cannot resolve both Sky1 KVERs" >&2; exit 1; }
+    # Prepare EVERY contract kernel and report all failures at the end: stopping at the first
+    # failing kernel left the other kernel's DKMS modules unbuilt (cix-gpu-kmd stayed `added` for
+    # 7.4.0-rc4 after 7.3.5 failed, and ncz-boot-refresh then refused the bootloader).
+    _failed=""
+    for _kv in $_all_kvers; do
+        if [ ! -d "${NCZ_LIB_MODULES:-/lib/modules}/$_kv/build" ]; then
+            echo "[79] ERROR: required headers tree missing for $_kv" >&2
+            _failed="$_failed $_kv(no-headers)"
+            continue
+        fi
+        NCZ_SKY1_SINGLE_KVER="$_kv" "${NCZ_DKMS_PREP_SINGLE:-$(readlink -f "$0")}" || {
+            echo "[79] ERROR: DKMS preparation failed for $_kv; continuing with the remaining kernel(s)" >&2
+            _failed="$_failed $_kv"
+        }
+    done
+    if [ -n "$_failed" ]; then
+        echo "[79] ERROR: DKMS preparation failed for:$_failed" >&2
+        exit 1
+    fi
+    exit 0
+fi
 
-# --- resolve the kernel we are preparing ------------------------------------
-KVER="${KVER_NEXT:-}"
+# --- resolve the exact kernel this invocation prepares ----------------------
+KVER="${NCZ_SKY1_SINGLE_KVER:-${KVER_NEXT:-}}"
 if [ -z "$KVER" ]; then
     # newest installed kernel that has a build tree
     for d in /lib/modules/*/build; do
@@ -64,11 +96,12 @@ if [ -z "$KVER" ]; then
         KVER="$k"
     done
 fi
-if [ -z "$KVER" ] || [ ! -d "/lib/modules/$KVER/build" ]; then
+LIBMOD="${NCZ_LIB_MODULES:-/lib/modules}"
+if [ -z "$KVER" ] || [ ! -d "$LIBMOD/$KVER/build" ]; then
     echo "[79] no kernel build tree found — skipping (DKMS will be unavailable)"
     exit 0
 fi
-B="/lib/modules/$KVER/build"
+B="$LIBMOD/$KVER/build"
 echo "[79] target kernel $KVER"
 
 # --- 4. toolchain ------------------------------------------------------------
@@ -288,4 +321,91 @@ elif [ -n "$REL" ]; then
 fi
 
 echo "[79] DKMS prep done"
+if ! command -v dkms >/dev/null 2>&1; then
+    echo "[79] ERROR: dkms unavailable for $KVER" >&2
+    exit 1
+fi
+
+# --- DKMS autoinstall --------------------------------------------------------
+# The kernel package ships prebuilt Mali modules in <kver>/updates/
+# (build/build-kernel-debs.sh), and cix-gpu-kmd builds the same modules from the
+# same source, so both carry the same MODULE_VERSION. dkms install then refuses
+# its own build ("Module .../updates/mali_kbase.ko already installed at version
+# r53p0-00eac0, override by specifying --force", "Installation aborted", exit 6),
+# leaves cix-gpu-kmd "built", and autoinstall exits non-zero although every other
+# module installed and the prebuilt modules load (2026-12-12 arm64 KVM gate, both
+# kernels). That refusal is not a failure of this hook: 82-mali-gpu.sh decides
+# whether the DKMS build replaces the prebuilt modules (struct module check, then
+# dkms install --force) and asserts "installed" for every kernel. Forcing here
+# would skip that check and also dkms's obsolete and pre_install checks, so
+# tolerate exactly this refusal and nothing else:
+#   - the package failed with dkms status 6 and "Installation aborted",
+#   - every refusal is "already installed at version" (not "is not newer", not
+#     "obsoleted"), naming a module directly in <kver>/updates/ (not updates/dkms/)
+#     that exists and carries this kernel's vermagic,
+#   - the package is cix-gpu-kmd (the only one whose modules the kernel package
+#     prebuilds; aipu and cix-vpu-driver must install normally),
+#   - "Error! Installation aborted." is the only Error! line in its section,
+#   - dkms reports that package at the version autoinstall tried "built" for this kernel,
+#   - at least one package was checked this way.
+# Any other failed package, or a missing dependency, still fails the hook.
+# (cix-gpu-kmd-dkms +ncz7 and later ship a dkms version override, so dkms no longer
+# refuses; this tolerance covers images and systems that still carry an older deb.)
+ncz_dkms_collision_only() {  # <kver> <autoinstall output file>
+    local _k=$1 _log=$2 _failed _ent _m _v _seg _p _vm _n _checked=0
+    _failed=$(awk -v p="Autoinstall on $_k failed for module(s) " \
+        'index($0, p) == 1 { s = substr($0, length(p) + 1); sub(/\.$/, "", s); print s }' "$_log" | tail -n 1)
+    [ -n "$_failed" ] || return 1
+    grep -q 'autoinstall failed due to missing dependencies' "$_log" && return 1
+    for _ent in $_failed; do
+        case "$_ent" in *"(6)") ;; *) return 1 ;; esac
+        _m=${_ent%"(6)"}
+        [ "$_m" = cix-gpu-kmd ] || return 1
+        _v=$(awk -v h="Autoinstall of module $_m/" -v k=" for kernel $_k " \
+            'index($0, h) == 1 { s = substr($0, length(h) + 1); i = index(s, k); if (i > 1) print substr(s, 1, i - 1) }' "$_log" | tail -n 1)
+        [ -n "$_v" ] || return 1
+        _seg=$(awk -v h="Autoinstall of module $_m/" \
+            'index($0, h) == 1 { on = 1; next }
+             on && (index($0, "Autoinstall of module ") == 1 || index($0, "Autoinstall on ") == 1) { on = 0 }
+             on' "$_log")
+        printf '%s\n' "$_seg" | grep -qx 'Error! Installation aborted\.' || return 1
+        printf '%s\n' "$_seg" | grep '^Error!' | grep -qvx 'Error! Installation aborted\.' && return 1
+        printf '%s\n' "$_seg" | grep -qE 'is not newer than|obsoleted' && return 1
+        _n=0
+        while IFS= read -r _p; do
+            [ -n "$_p" ] || continue
+            case "$_p" in */"$_k"/updates/*) ;; *) return 1 ;; esac
+            case "${_p#*/"$_k"/updates/}" in */*) return 1 ;; esac
+            [ -f "$_p" ] || return 1
+            _vm=$(modinfo -F vermagic "$_p" 2>/dev/null | awk '{print $1}')
+            [ "$_vm" = "$_k" ] || return 1
+            _n=$((_n + 1))
+        done <<EOF
+$(printf '%s\n' "$_seg" | sed -n 's/^Module \(.*\) already installed at version .*, override by specifying --force$/\1/p')
+EOF
+        [ "$_n" -gt 0 ] || return 1
+        dkms status -m "$_m" -v "$_v" -k "$_k" 2>/dev/null | grep -q "^$_m/$_v, $_k, [^:]*: built" || return 1
+        echo "[79] $_m/$_v is built for $_k; dkms kept the kernel package's $_n prebuilt module(s) in updates/ (same version, vermagic $_k); 82-mali-gpu.sh decides the install"
+        _checked=$((_checked + 1))
+    done
+    [ "$_checked" -gt 0 ]
+}
+
+_ai_log=$(mktemp) || { echo "[79] ERROR: cannot create a temporary file" >&2; exit 1; }
+dkms autoinstall -k "$KVER" 2>&1 | tee "$_ai_log"
+_ai_rc=${PIPESTATUS[0]}
+if [ "$_ai_rc" != 0 ]; then
+    if ncz_dkms_collision_only "$KVER" "$_ai_log"; then
+        echo "[79] DKMS autoinstall for $KVER: the only refusal is the prebuilt module(s) above; not a failure"
+    else
+        rm -f "$_ai_log"
+        echo "[79] ERROR: DKMS autoinstall failed for $KVER" >&2
+        exit 1
+    fi
+fi
+rm -f "$_ai_log"
+if ! update-initramfs -u -k "$KVER" || [ ! -s "${NCZ_BOOT_DIR:-/boot}/initrd.img-$KVER" ]; then
+    echo "[79] ERROR: DKMS initramfs refresh failed for $KVER" >&2
+    exit 1
+fi
 exit 0

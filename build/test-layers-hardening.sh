@@ -137,6 +137,85 @@ tsv="$(lc "$good" --prev "$prev")"
 assert_check "$tsv" member-list-determinism WARN "member list differs from prev: WARN"
 
 # ===========================================================================
+echo "== check-layers.sh: one-kernel, two-line arm64 contract =="
+# arm64 base carries BOTH NCZ lines (stable + next, KERNEL-LINES): exactly that pair passes,
+# a third tree / a missing line / a stale rc fails. amd64 keeps the single-tree rule.
+KSTABLE="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver stable arm64)"
+KNEXT="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver next arm64)"
+AMD_STABLE="$(tr -d '[:space:]' < "$ROOT/assets/kernel/amd64-stable/KVER")"
+lc_arch() {  # <arch> <layer> -> TSV
+    local a="$1" layer="$2"; shift 2
+    bash "$CL" "$layer" --arch "$a" --stage t "$@" 2>/dev/null
+}
+mk_kl() {  # <name> <kver>... -> layer dir with those module trees
+    local d="$T/$1"; shift; cp -a "$good" "$d"
+    local k; for k in "$@"; do mkdir -p "$d/usr/lib/modules/$k"; : > "$d/usr/lib/modules/$k/modules.dep"; done
+    printf '%s' "$d"
+}
+a_pair="$(mk_kl a-pair "$KSTABLE" "$KNEXT")"
+assert_check "$(lc_arch arm64 "$a_pair")" one-kernel PASS "arm64 base with stable+next trees: one-kernel PASS"
+assert_check "$(lc_arch arm64 "$good")" one-kernel PASS "arm64 layer with no module tree (overlay): PASS"
+a_third="$(mk_kl a-third "$KSTABLE" "$KNEXT" 7.2.7-sky1-ncz)"
+assert_check "$(lc_arch arm64 "$a_third")" one-kernel FAIL "arm64 third module tree: FAIL"
+a_miss="$(mk_kl a-miss "$KNEXT")"
+assert_check "$(lc_arch arm64 "$a_miss")" one-kernel FAIL "arm64 missing the stable line: FAIL"
+a_rc="$(mk_kl a-rc "$KSTABLE" 7.4.0-rc3-sky1-ncz)"
+assert_check "$(lc_arch arm64 "$a_rc")" one-kernel FAIL "arm64 stale rc instead of the next line: FAIL"
+printf '%s' "$(lc_arch arm64 "$a_third")" | grep -q "unexpected: 7.2.7-sky1-ncz" \
+    && ok "arm64 failure names the unexpected tree" || bad "arm64 failure does not name the unexpected tree"
+# amd64: one or both contract lines pass, a third or stale tree fails
+m_one="$(mk_kl m-one "$AMD_STABLE")"
+assert_check "$(lc_arch amd64 "$m_one")" one-kernel PASS "amd64 single expected tree: PASS"
+AMD_NEXT="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver next amd64)"
+m_two="$(mk_kl m-two "$AMD_STABLE" "$AMD_NEXT")"
+assert_check "$(lc_arch amd64 "$m_two")" one-kernel PASS "amd64 stable+next trees (hook helper staged, both lines installed): PASS"
+m_third="$(mk_kl m-third "$AMD_STABLE" "$AMD_NEXT" 7.2.7-t2-ncz)"
+assert_check "$(lc_arch amd64 "$m_third")" one-kernel FAIL "amd64 third tree: FAIL"
+m_stale="$(mk_kl m-stale "$AMD_STABLE" 7.4.0-rc3-t2-ncz)"
+assert_check "$(lc_arch amd64 "$m_stale")" one-kernel FAIL "amd64 stale rc next to stable: FAIL"
+m_wrong="$(mk_kl m-wrong 7.0.1-t2-ncz)"
+assert_check "$(lc_arch amd64 "$m_wrong")" one-kernel FAIL "amd64 wrong KVER: FAIL"
+
+echo "== check-layers.sh: hook helper libs staged beside the post-install hooks =="
+META="usr/local/lib/cix-installer"
+h_ok="$T/hl-ok"; cp -a "$good" "$h_ok"; mkdir -p "$h_ok/$META/post-install/lib" "$h_ok/$META/build/lib" "$h_ok/$META/assets/kernel"
+: > "$h_ok/$META/post-install/10-our-kernel.sh"; printf '# lib\n' > "$h_ok/$META/build/lib/kernel-lines.sh"; printf '# lib\n' > "$h_ok/$META/post-install/lib/kernel-lines.sh"; printf 'LINES_SCHEMA=1\n' > "$h_ok/$META/assets/kernel/KERNEL-LINES"
+for a in amd64 arm64; do assert_check "$(lc_arch $a "$h_ok")" hook-libs PASS "$a layer with hooks + helper + KERNEL-LINES: hook-libs PASS"; done
+h_nolib="$T/hl-nolib"; cp -a "$good" "$h_nolib"; mkdir -p "$h_nolib/$META/post-install"; : > "$h_nolib/$META/post-install/10-our-kernel.sh"
+for a in amd64 arm64; do assert_check "$(lc_arch $a "$h_nolib")" hook-libs FAIL "$a layer with hooks but no helper: hook-libs FAIL"; done
+printf '%s' "$(lc_arch arm64 "$h_nolib")" | grep -q "kernel-lines.sh" && ok "hook-libs failure names the missing helper" || bad "hook-libs failure does not name the helper"
+h_nopi="$T/hl-nopi"; cp -a "$h_ok" "$h_nopi"; rm -f "$h_nopi/$META/post-install/lib/kernel-lines.sh"
+assert_check "$(lc_arch arm64 "$h_nopi")" hook-libs FAIL "helper only under build/lib, not post-install/lib (the 56-t2-dkms lookup): hook-libs FAIL"
+h_nokl="$T/hl-nokl"; cp -a "$h_ok" "$h_nokl"; rm -f "$h_nokl/$META/assets/kernel/KERNEL-LINES"
+assert_check "$(lc_arch arm64 "$h_nokl")" hook-libs FAIL "helper without KERNEL-LINES: hook-libs FAIL"
+assert_check "$(lc_arch arm64 "$good")" hook-libs SKIP "layer without post-install hooks: hook-libs SKIP"
+h_delta="$T/hl-delta"; cp -a "$good" "$h_delta"; mkdir -p "$h_delta/$META/post-install"; : > "$h_delta/$META/post-install/58-screensaver-shader.sh"
+assert_check "$(lc_arch arm64 "$h_delta" --lower "$h_ok")" hook-libs PASS "overlay delta finds the helper in its lower layer"
+
+echo "== check-layers.sh: amd64 base carries both kernel lines' staged debs =="
+KS="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver stable amd64)"; PS="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_pkg stable amd64)"
+KN="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver next amd64)"; PN="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_pkg next amd64)"
+mk_ka() {  # <name> -> hook layer with all four debs
+    local d="$T/$1" a="$T/$1/$META/assets/kernel"; cp -a "$good" "$d"; mkdir -p "$d/$META/post-install" "$a/amd64-stable" "$a/amd64-next"
+    : > "$d/$META/post-install/10-amd64-kernel.sh"
+    : > "$a/amd64-stable/linux-image-${KS}_${PS}_amd64.deb"; : > "$a/amd64-stable/linux-headers-${KS}_${PS}_amd64.deb"
+    : > "$a/amd64-next/linux-image-${KN}_${PN}_amd64.deb"; : > "$a/amd64-next/linux-headers-${KN}_${PN}_amd64.deb"
+    printf '%s' "$d"
+}
+ka_ok="$(mk_ka ka-ok)"
+assert_check "$(lc_arch amd64 "$ka_ok")" amd64-kernel-assets PASS "amd64 layer with both lines (image+headers): PASS"
+ka_nonext="$(mk_ka ka-nonext)"; rm -rf "$ka_nonext/$META/assets/kernel/amd64-next"
+assert_check "$(lc_arch amd64 "$ka_nonext")" amd64-kernel-assets FAIL "amd64 base without amd64-next: FAIL"
+printf '%s' "$(lc_arch amd64 "$ka_nonext")" | grep -q "amd64-next/linux-image-" && ok "failure names the missing amd64-next image deb" || bad "failure does not name the missing deb"
+ka_nohdr="$(mk_ka ka-nohdr)"; rm -f "$ka_nohdr/$META/assets/kernel/amd64-stable/linux-headers-${KS}_${PS}_amd64.deb"
+assert_check "$(lc_arch amd64 "$ka_nohdr")" amd64-kernel-assets FAIL "amd64 base without the stable headers deb: FAIL"
+ka_wrongpkg="$(mk_ka ka-wrong)"; mv "$ka_wrongpkg/$META/assets/kernel/amd64-next/linux-image-${KN}_${PN}_amd64.deb" "$ka_wrongpkg/$META/assets/kernel/amd64-next/linux-image-${KN}_0.0-1_amd64.deb"
+assert_check "$(lc_arch amd64 "$ka_wrongpkg")" amd64-kernel-assets FAIL "amd64 next deb at the wrong package version: FAIL"
+assert_check "$(lc_arch amd64 "$good")" amd64-kernel-assets SKIP "amd64 layer without hooks: SKIP"
+ka_delta="$T/ka-delta"; cp -a "$good" "$ka_delta"; mkdir -p "$ka_delta/$META/post-install"; : > "$ka_delta/$META/post-install/58-screensaver-shader.sh"
+assert_check "$(lc_arch amd64 "$ka_delta" --lower "$ka_ok")" amd64-kernel-assets PASS "overlay delta finds both lines in its lower layer"
+[ -z "$(lc_arch arm64 "$ka_nonext" | awk -F'\t' '$3=="amd64-kernel-assets"')" ] && ok "arm64 layers are not asked for amd64 kernel debs" || bad "arm64 layer got an amd64-kernel-assets row"
+
 echo "== layers-preflight.sh =="
 PFCHK="$T/pf-checks.tsv"
 PF() {  # [args...] -> writes the TSV to $PFCHK; echoes the human log

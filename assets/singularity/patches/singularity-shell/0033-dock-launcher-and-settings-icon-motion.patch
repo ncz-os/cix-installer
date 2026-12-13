@@ -1,0 +1,1656 @@
+From: Jason Perlow <jperlow@gmail.com>
+Subject: [PATCH] dock, launcher, overview and settings icons play their Iride motion
+
+Carries the upstream singularity-shell commits cf4a0cd (animate dock and Settings icons and
+preview Iride files) and bbe2ff1 (animate overview icons and give settings pages live headers)
+onto the pinned shell da25158e0 and the carried queue. The pin predates both, so the dock and the
+app launcher never called the icon motion code that libsingularity already ships. The system
+page logo box is dropped as in bbe2ff1 (its new page header shows the icon with motion).
+Retire this patch when the shell pin moves past bbe2ff1.
+---
+diff --git a/src/components/app_switcher/app_switcher.vala b/src/components/app_switcher/app_switcher.vala
+index 40d82fe..5a5e153 100644
+--- a/src/components/app_switcher/app_switcher.vala
++++ b/src/components/app_switcher/app_switcher.vala
+@@ -4,7 +4,13 @@ using GtkLayerShell;
+ namespace Singularity {
+ 
+     private class SwitcherGridItem : Box {
++        public const int HEIGHT = 160;
++        public const int MAX_WIDTH = 284;
++        private const int MIN_WIDTH = 120;
++        private const int WAITING_WIDTH = 240;
++
+         private AppSystem.Window win;
++        private Box thumb_box;
+         private Picture preview_img;
+         private Image fallback_icon;
+         private bool is_destroyed = false;
+@@ -15,11 +21,9 @@ namespace Singularity {
+             this.win = win;
+ 
+             add_css_class("app-switcher-item");
++            add_css_class("preview");
+             if (selected) add_css_class("selected");
+-            margin_top = 8;
+-            margin_bottom = 8;
+-            margin_start = 8;
+-            margin_end = 8;
++            valign = Align.CENTER;
+ 
+             this.destroy.connect(on_destroy);
+             setup_ui();
+@@ -35,58 +39,52 @@ namespace Singularity {
+         }
+ 
+         private void setup_ui() {
+-            // Fixed-size clipping container for the thumbnail
+-            var thumb_box = new Box(Orientation.VERTICAL, 0);
+-            thumb_box.set_size_request(300, 200);
+-            thumb_box.hexpand = false;
+-            thumb_box.vexpand = false;
++            thumb_box = new Box(Orientation.VERTICAL, 0);
++            thumb_box.set_size_request(WAITING_WIDTH, HEIGHT);
+             thumb_box.overflow = Overflow.HIDDEN;
+             thumb_box.add_css_class("switcher-thumbnail-box");
+ 
+             var overlay = new Overlay();
+-            overlay.set_size_request(300, 200);
+-            overlay.hexpand = false;
+-            overlay.vexpand = false;
++            overlay.vexpand = true;
+ 
+             preview_img = new Picture();
+-            preview_img.content_fit = ContentFit.COVER;
+-            preview_img.hexpand = false;
+-            preview_img.vexpand = false;
+-            preview_img.set_size_request(300, 200);
+-            preview_img.add_css_class("switcher-thumbnail");
+-            overlay.set_child(preview_img);
+-
+-            // Fallback icon shown centered until capture succeeds
++            preview_img.content_fit = ContentFit.CONTAIN;
++            preview_img.can_shrink = true;
++            preview_img.add_css_class("window-preview-thumbnail");
++            var sized = new Box(Orientation.VERTICAL, 0);
++            overlay.set_child(sized);
++            overlay.add_overlay(preview_img);
++
+             fallback_icon = new Image();
+-            fallback_icon.pixel_size = 48;
++            fallback_icon.pixel_size = 64;
+             AppSwitcher.apply_window_icon(fallback_icon, win);
+             fallback_icon.halign = Align.CENTER;
+             fallback_icon.valign = Align.CENTER;
+-            fallback_icon.add_css_class("switcher-thumbnail-fallback");
++            fallback_icon.margin_bottom = 24;
+             overlay.add_overlay(fallback_icon);
+ 
+-            // Small icon overlaid at bottom-left
+-            var small_icon = new Image();
+-            small_icon.pixel_size = 24;
+-            AppSwitcher.apply_window_icon(small_icon, win);
+-            small_icon.halign = Align.START;
+-            small_icon.valign = Align.END;
+-            small_icon.margin_start = 4;
+-            small_icon.margin_bottom = 4;
+-            small_icon.add_css_class("switcher-thumbnail-icon");
+-            overlay.add_overlay(small_icon);
++            var title_bar = new Box(Orientation.HORIZONTAL, 6);
++            title_bar.add_css_class("window-preview-titlebar");
++            title_bar.halign = Align.CENTER;
++            title_bar.valign = Align.END;
++            title_bar.margin_start = 8;
++            title_bar.margin_end = 8;
+ 
+-            thumb_box.append(overlay);
+-            append(thumb_box);
++            var icon = new Image();
++            icon.pixel_size = 24;
++            AppSwitcher.apply_window_icon(icon, win);
++            icon.add_css_class("window-preview-icon");
++            title_bar.append(icon);
+ 
+             var label = new Label(sanitize_utf8(win.title ?? win.app_id ?? ""));
+-            label.add_css_class("caption");
+-            label.halign = Align.CENTER;
++            label.add_css_class("window-preview-label");
+             label.ellipsize = Pango.EllipsizeMode.END;
+-            label.max_width_chars = 32;
+-            label.width_request = 300;
+-            label.margin_top = 4;
+-            append(label);
++            label.max_width_chars = 22;
++            title_bar.append(label);
++            overlay.add_overlay(title_bar);
++
++            thumb_box.append(overlay);
++            append(thumb_box);
+ 
+             capture_preview();
+         }
+@@ -102,6 +100,7 @@ namespace Singularity {
+                 buf.length = h * s;
+                 try {
+                     var texture = new Gdk.MemoryTexture(w, h, Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED, new Bytes(buf), s);
++                    thumb_box.set_size_request((HEIGHT * w / h).clamp(MIN_WIDTH, MAX_WIDTH), HEIGHT);
+                     preview_img.set_paintable(texture);
+                     fallback_icon.visible = false;
+                 } catch (Error e) {
+@@ -118,7 +117,15 @@ namespace Singularity {
+ 
+     public class AppSwitcher : Singularity.Shell.ShellDialog {
+         private Box outer_box;
++        private const int MAX_COLUMNS = 5;
++        private const int GRID_GAP = 12;
++        private const int GRID_INSET = 8;
++
+         private FlowBox items_box;
++        private Box grid_box;
++        private Gee.ArrayList<Widget> items = new Gee.ArrayList<Widget>();
++        private int grid_width = 800;
++        private int grid_height = 500;
+         private ScrolledWindow scroll;
+         private List<AppSystem.Window> windows;
+         private int selected_index = 0;
+@@ -195,9 +202,12 @@ namespace Singularity {
+             items_box.margin_bottom = 8;
+             items_box.margin_start = 8;
+             items_box.margin_end = 8;
++            grid_box = new Box(Orientation.VERTICAL, GRID_GAP);
++            grid_box.margin_top = GRID_INSET;
++            grid_box.margin_bottom = GRID_INSET;
++            grid_box.margin_start = GRID_INSET;
++            grid_box.margin_end = GRID_INSET;
+             configure_layout();
+-
+-            scroll.set_child(items_box);
+             outer_box.append(scroll);
+             content_box.append(outer_box);
+             hide();
+@@ -263,34 +273,58 @@ namespace Singularity {
+         }
+ 
+         private void rebuild_ui() {
+-            while (items_box.get_first_child() != null)
+-                items_box.remove(items_box.get_first_child());
++            clear_items();
+             if (windows.length() == 0) return;
++            int columns = grid_columns();
++            Box? row = null;
+             int i = 0;
+             foreach (var win in windows) {
+                 if (win == null) { i++; continue; }
+                 int idx = i;
+-                var item = _list_mode ? build_list_item(win, idx == selected_index)
+-                                      : build_grid_item(win, idx == selected_index);
++                Widget item;
++                if (_list_mode) {
++                    item = build_list_item(win, idx == selected_index);
++                    var child = new FlowBoxChild();
++                    child.set_child(item);
++                    items_box.append(child);
++                } else {
++                    item = build_grid_item(win, idx == selected_index);
++                    if (row == null || items.size % columns == 0) {
++                        row = new Box(Orientation.HORIZONTAL, GRID_GAP);
++                        row.halign = Align.CENTER;
++                        grid_box.append(row);
++                    }
++                    row.append(item);
++                }
+                 var c = new GestureClick();
+                 c.pressed.connect((n, x, y) => { selected_index = idx; activate_selected(); });
+                 item.add_controller(c);
+-                var child = new FlowBoxChild();
+-                child.set_child(item);
+-                items_box.append(child);
++                items.add(item);
+                 i++;
+             }
+             update_viewport_size();
+         }
+ 
++        private void clear_items() {
++            items.clear();
++            while (items_box.get_first_child() != null)
++                items_box.remove(items_box.get_first_child());
++            while (grid_box.get_first_child() != null)
++                grid_box.remove(grid_box.get_first_child());
++        }
++
+         private int grid_columns() {
+-            return int.max(1, default_width / 332);
++            int slot = SwitcherGridItem.MAX_WIDTH + GRID_GAP;
++            return ((grid_width - 2 * GRID_INSET + GRID_GAP) / slot).clamp(1, MAX_COLUMNS);
+         }
+ 
+         private void configure_layout() {
+-            int columns = _list_mode ? 1 : grid_columns();
+-            items_box.min_children_per_line = columns;
+-            items_box.max_children_per_line = columns;
++            items_box.min_children_per_line = 1;
++            items_box.max_children_per_line = 1;
++            scroll.propagate_natural_width = !_list_mode;
++            scroll.max_content_width = _list_mode ? default_width : grid_width;
++            scroll.max_content_height = _list_mode ? default_height : grid_height;
++            scroll.set_child(_list_mode ? (Widget) items_box : (Widget) grid_box);
+         }
+ 
+         private void update_viewport_size() {
+@@ -298,9 +332,10 @@ namespace Singularity {
+             if (_list_mode) {
+                 scroll.set_size_request(360, int.min(500, count * 48 + 16));
+             } else {
+-                int columns = int.min(count, grid_columns());
++                int columns = grid_columns();
+                 int rows = (count + columns - 1) / columns;
+-                scroll.set_size_request(columns * 332 + 16, int.min(default_height, rows * 260));
++                int height = rows * SwitcherGridItem.HEIGHT + (rows - 1) * GRID_GAP + 2 * GRID_INSET;
++                scroll.set_size_request(-1, int.min(grid_height, height));
+             }
+         }
+ 
+@@ -381,25 +416,20 @@ namespace Singularity {
+         }
+ 
+         private void update_selection(int old_idx, int new_idx) {
+-            var child = items_box.get_first_child();
+-            int i = 0;
+-            while (child != null) {
+-                var item = ((FlowBoxChild)child).get_child();
+-                if (i == old_idx) item.remove_css_class("selected");
+-                if (i == new_idx) {
+-                    item.add_css_class("selected");
+-                    scroll_selected_into_view(child);
+-                }
+-                child = child.get_next_sibling();
+-                i++;
++            if (old_idx < items.size) items[old_idx].remove_css_class("selected");
++            if (new_idx < items.size) {
++                items[new_idx].add_css_class("selected");
++                scroll_selected_into_view(items[new_idx]);
+             }
+         }
+ 
+         private void scroll_selected_into_view(Gtk.Widget item) {
+-            Gtk.Allocation alloc;
+-            item.get_allocation(out alloc);
+-            scroll_axis_into_view(scroll.hadjustment, alloc.x, alloc.width);
+-            scroll_axis_into_view(scroll.vadjustment, alloc.y, alloc.height);
++            Gtk.Widget content = _list_mode ? (Gtk.Widget) items_box : (Gtk.Widget) grid_box;
++            Graphene.Rect bounds;
++            if (!item.compute_bounds(content, out bounds)) return;
++            int inset = GRID_INSET;
++            scroll_axis_into_view(scroll.hadjustment, (int) bounds.origin.x, (int) bounds.size.width + 2 * inset);
++            scroll_axis_into_view(scroll.vadjustment, (int) bounds.origin.y, (int) bounds.size.height + 2 * inset);
+         }
+ 
+         private void scroll_axis_into_view(Gtk.Adjustment adj, int item_start, int item_size) {
+@@ -425,8 +455,7 @@ namespace Singularity {
+             cancel_tap_check();
+             // Remove grid items first so SwitcherGridItem.on_destroy() cancels
+             // any in-flight captures before the window is hidden.
+-            while (items_box.get_first_child() != null)
+-                items_box.remove(items_box.get_first_child());
++            clear_items();
+             hide();
+         }
+ 
+@@ -478,9 +507,9 @@ namespace Singularity {
+                 int max_h = int.max(180, (int)(geom.height * 0.60));
+                 default_width = int.min(800, max_w);
+                 default_height = int.min(500, max_h);
+-                scroll.max_content_width = default_width;
+-                scroll.max_content_height = default_height;
+-                if (items_box != null) configure_layout();
++                grid_width = int.max(320, (int)(geom.width * 0.9) - 80);
++                grid_height = int.max(180, (int)(geom.height * 0.8));
++                configure_layout();
+             }
+         }
+     }
+diff --git a/src/components/desktop/desktop_icons.vala b/src/components/desktop/desktop_icons.vala
+index 3c9e770..6e30370 100644
+--- a/src/components/desktop/desktop_icons.vala
++++ b/src/components/desktop/desktop_icons.vala
+@@ -354,7 +354,7 @@ namespace Singularity {
+             string? path = file.get_path();
+             if (content_type == "application/x-desktop" && path != null
+                 && set_icon_from_desktop_entry(icon_widget, path)) {
+-            } else if (content_type.has_prefix("image/") && path != null) {
++            } else if (Singularity.FileSystem.ImageTypes.can_preview(content_type) && path != null) {
+                 uint64 mtime = info.get_attribute_uint64("time::modified");
+                 string cache_key = path + ":" + mtime.to_string();
+                 Gdk.Pixbuf? cached = _icon_pixbuf_cache.lookup(cache_key);
+diff --git a/src/components/dock/dock.vala b/src/components/dock/dock.vala
+index 6fe78f6..96634c6 100644
+--- a/src/components/dock/dock.vala
++++ b/src/components/dock/dock.vala
+@@ -33,6 +33,7 @@ namespace Singularity {
+         private bool _app_items_dirty = false;
+         private HashMap<string, Gtk.Widget> _item_cache = new HashMap<string, Gtk.Widget>();
+         private int _cached_icon_size = -1;
++        private Gee.HashSet<string>? _open_apps = null;
+         private bool _cached_extended = false;
+         private bool _intro_played = false;
+         private bool _refreshed_once = false;
+@@ -1708,6 +1709,7 @@ namespace Singularity {
+                 }
+             }
+ 
++            announce_opened_apps(desired_keys);
+             update_active_app(app_system.get_focused_app_id());
+             this.queue_resize();
+ 
+@@ -1720,6 +1722,20 @@ namespace Singularity {
+             }
+         }
+ 
++        private void announce_opened_apps(Gee.Collection<string> keys) {
++            var open = new Gee.HashSet<string>();
++            foreach (var key in keys) {
++                if (!key.has_prefix("pin:") && !key.has_prefix("run:")) continue;
++                string app_id = key.substring(4);
++                if (count_app_windows(app_id) == 0) continue;
++                open.add(app_id);
++                if (_open_apps != null && !_open_apps.contains(app_id) && _item_cache.has_key(key)) {
++                    DockIconMotion.opened(_item_cache[key]);
++                }
++            }
++            _open_apps = open;
++        }
++
+         public void play_intro() {
+             if (!is_primary || _intro_played) return;
+             if (!_refreshed_once) { _intro_pending = true; return; }
+@@ -1978,6 +1994,16 @@ namespace Singularity {
+             wrapper.append(indicator_row);
+         }
+ 
++        private void animate_shell_button(Gtk.Box wrapper, Gtk.Box pill, Gtk.Button btn) {
++            wrapper.set_data("dock_button", btn);
++            unowned Gtk.Box item_weak = wrapper;
++            var hover = new Gtk.EventControllerMotion();
++            hover.enter.connect(() => DockIconMotion.entered(item_weak, magnifier.enabled));
++            hover.leave.connect(() => DockIconMotion.left(item_weak));
++            pill.add_controller(hover);
++            btn.clicked.connect(() => DockIconMotion.activated(item_weak));
++        }
++
+         private Gtk.Widget? create_item_for_key(string key, string[] pinned, int icon_size) {
+             if (key == "__update__") {
+                 Gtk.Box wrapper, pill;
+@@ -2082,6 +2108,7 @@ namespace Singularity {
+                 });
+                 btn.clicked.connect(() => { workspace_clicked(); });
+                 pill.append(btn);
++                animate_shell_button(wrapper, pill, btn);
+                 return wrapper;
+             }
+             if (key == "sep" || key == "ressep") {
+@@ -2664,7 +2691,9 @@ namespace Singularity {
+             var hover = new Gtk.EventControllerMotion();
+             unowned Gtk.Box pill_weak = pill;
+             unowned Gtk.Revealer rev_weak = suffix_revealer;
++            unowned Gtk.Box item_weak = wrapper;
+             hover.enter.connect(() => {
++                DockIconMotion.entered(item_weak, magnifier.enabled);
+                 if (suffix_box.get_first_child() != null && !rev_weak.reveal_child) {
+                     pin_expansion();
+                     pill_weak.add_css_class("expanded");
+@@ -2678,6 +2707,7 @@ namespace Singularity {
+                 arm_preview_show(pill_weak, app_id);
+             });
+             hover.leave.connect(() => {
++                DockIconMotion.left(item_weak);
+                 if (!_kept_expanded.contains(app_id) && rev_weak.reveal_child) {
+                     pill_weak.remove_css_class("expanded");
+                     rev_weak.reveal_child = false;
+@@ -2709,6 +2739,7 @@ namespace Singularity {
+             btn.destroy.connect(() => pause.disconnect(pause_watch));
+             btn.clicked.connect(() => {
+                 pause.resume(app_id);
++                DockIconMotion.activated(wrapper_weak);
+                 var app_wins = new Gee.ArrayList<AppSystem.Window>();
+                 foreach (var w in app_system.get_windows())
+                     if (w.app_id != null && dock_matches(app_id, w.app_id)) app_wins.add(w);
+diff --git a/src/components/dock/dock_launch_feedback.vala b/src/components/dock/dock_launch_feedback.vala
+index 32b0d6e..4a3ceac 100644
+--- a/src/components/dock/dock_launch_feedback.vala
++++ b/src/components/dock/dock_launch_feedback.vala
+@@ -57,12 +57,68 @@ namespace Singularity {
+         }
+     }
+ 
++    public class DockIconMotion : Object {
++        private Singularity.Animation.IconHover hover = new Singularity.Animation.IconHover();
++        private bool launching = false;
++
++        private static DockIconMotion of(Gtk.Widget wrapper) {
++            var state = wrapper.get_data<DockIconMotion>("icon_motion");
++            if (state != null) return state;
++            state = new DockIconMotion();
++            wrapper.set_data<DockIconMotion>("icon_motion", state);
++            return state;
++        }
++
++        public static void entered(Gtk.Widget wrapper, bool magnified) {
++            of(wrapper).hover.entered(icon_of(wrapper), magnified ? DockMagnifier.MAX_SCALE : 1.0);
++        }
++
++        public static void left(Gtk.Widget wrapper) {
++            of(wrapper).hover.left();
++        }
++
++        public static void activated(Gtk.Widget wrapper) {
++            of(wrapper).hover.activated(icon_of(wrapper));
++        }
++
++        public static void launched(Gtk.Widget wrapper) {
++            of(wrapper).launching = true;
++            activated(wrapper);
++        }
++
++        public static void opened(Gtk.Widget wrapper) {
++            var state = of(wrapper);
++            if (state.launching) {
++                state.launching = false;
++                return;
++            }
++            if (wrapper.get_mapped()) {
++                activated(wrapper);
++                return;
++            }
++            wrapper.add_tick_callback((item, clock) => {
++                activated(item);
++                return Source.REMOVE;
++            });
++        }
++
++        private static Gtk.Image? icon_of(Gtk.Widget wrapper) {
++            var button = wrapper.get_data<Gtk.Button>("dock_button");
++            if (button == null) return null;
++            var bin = button.get_child() as Singularity.Animation.MotionBin;
++            var content = bin != null ? bin.child : button.get_child();
++            var sharp = content as DockSharpIcon;
++            return sharp != null ? sharp.image : content as Gtk.Image;
++        }
++    }
++
+     public class DockLaunchFeedback : Object {
+         public const double BOUNCE = 0.28;
+         public const double STRETCH = 3.0;
+         public const uint GIVE_UP_SECONDS = 10;
+ 
+         public static void play(Gtk.Widget wrapper, string position) {
++            DockIconMotion.launched(wrapper);
+             ripple(wrapper);
+             bounce(wrapper, position);
+             stretch_dot(wrapper);
+diff --git a/src/components/dock/dock_resources.vala b/src/components/dock/dock_resources.vala
+index 7ebca56..a2d07ca 100644
+--- a/src/components/dock/dock_resources.vala
++++ b/src/components/dock/dock_resources.vala
+@@ -124,7 +124,7 @@ namespace Singularity {
+         // File visual (thumbnail or themed icon)
+         private void set_file_visual(Gtk.Image img, GLib.File file, string path, int icon_size) {
+             string? ct = content_type_for(file);
+-            if (ct != null && ct.has_prefix("image/")) {
++            if (Singularity.FileSystem.ImageTypes.can_preview(ct)) {
+                 try {
+                     var pb = Singularity.Compute.load_scaled(path, icon_size, icon_size, true);
+                     img.set_from_paintable(Gdk.Texture.for_pixbuf(pb));
+@@ -236,7 +236,7 @@ namespace Singularity {
+                     var entry = build_popover_entry(child, info.get_name(), img, pop);
+                     flow.append(entry);
+ 
+-                    if (ct != null && ct.has_prefix("image/") && path != "") {
++                    if (Singularity.FileSystem.ImageTypes.can_preview(ct) && path != "") {
+                         var job = new ThumbJob();
+                         job.path = path; job.img = img;
+                         pending.add(job);
+@@ -317,7 +317,7 @@ namespace Singularity {
+                 while ((info = en.next_file()) != null && result.length < max) {
+                     if (info.get_is_hidden()) continue;
+                     string? ct = info.get_content_type();
+-                    if (ct != null && ct.has_prefix("image/")) {
++                    if (Singularity.FileSystem.ImageTypes.can_preview(ct)) {
+                         var child = dir.resolve_relative_path(info.get_name());
+                         string? p = child.get_path();
+                         if (p != null) result += p;
+diff --git a/src/components/overview/app_launcher_grid.vala b/src/components/overview/app_launcher_grid.vala
+index 427a122..2782fee 100644
+--- a/src/components/overview/app_launcher_grid.vala
++++ b/src/components/overview/app_launcher_grid.vala
+@@ -1000,6 +1000,7 @@ namespace Singularity {
+             img.halign = Align.CENTER;
+             img.valign = Align.CENTER;
+             load_app_icon(img, app.get_icon());
++            Singularity.Animation.IconHover.attach(btn, img);
+ 
+             box.append(img);
+ 
+@@ -1114,6 +1115,7 @@ namespace Singularity {
+                 img.icon_name = fallback;
+                 return;
+             }
++            Singularity.Animation.IconMotion.set_source(img, file);
+             string key = "%s@%d".printf(file.get_uri(), icon_size * scale);
+             var cached = _icon_textures.lookup(key);
+             if (cached != null) {
+@@ -1154,7 +1156,7 @@ namespace Singularity {
+             try {
+                 var path = job.file.get_path();
+                 var pixbuf = path != null
+-                    ? Singularity.Compute.load_scaled(path, job.px, job.px, true)
++                    ? Singularity.Compute.load_icon_scaled(path, job.px)
+                     : new Gdk.Pixbuf.from_stream_at_scale(job.file.read(), job.px, job.px, true);
+                 texture = new Gdk.MemoryTexture(pixbuf.width, pixbuf.height,
+                     pixbuf.has_alpha ? Gdk.MemoryFormat.R8G8B8A8 : Gdk.MemoryFormat.R8G8B8,
+diff --git a/src/components/overview/overview.vala b/src/components/overview/overview.vala
+index 8443e6f..f047124 100644
+--- a/src/components/overview/overview.vala
++++ b/src/components/overview/overview.vala
+@@ -9,7 +9,7 @@ namespace Singularity {
+     public class Overview : Gtk.Window {
+         private AppLauncherGrid launcher_grid;
+         private ScrolledWindow scrolled_window;
+-        private Singularity.Widgets.SearchEntry search_entry;
++        private Singularity.Widgets.SearchBubble search_entry;
+         private AppSystem app_system;
+         private SearchManager search_manager;
+         private ListBox search_results_list;
+@@ -17,8 +17,13 @@ namespace Singularity {
+         private ScrolledWindow results_scrolled;
+         private Gtk.Window? anchor_window;
+         private Box main_box;
++        private Picture background_picture;
+         private Box grid_container;
++        private Box list_container;
++        private Singularity.Widgets.Clamp results_clamp;
+         private const int GRID_BOTTOM = 100;
++        private const int GRID_TOP = 40;
++        private const int RESULTS_TOP = 20;
+         private const int DOCK_CLEARANCE = 56;
+         private Singularity.Animation.MotionBin stage;
+         private GLib.Settings desktop_settings;
+@@ -52,8 +57,19 @@ namespace Singularity {
+         public signal void hiding();
+ 
+         private void update_background_effect() {
+-            Singularity.Style.BackgroundEffect.apply(this,
+-                Singularity.Style.BackgroundEffect.read(desktop_settings));
++            var mode = Singularity.Style.BackgroundEffect.read(desktop_settings);
++            Singularity.Style.BackgroundEffect.apply(this, mode);
++            update_wallpaper();
++        }
++
++        private void update_wallpaper() {
++            var texture = WallpaperManager.get_default().display_texture;
++            bool shown = texture != null && Singularity.Style.BackgroundEffect.read(desktop_settings)
++                == Singularity.Style.BackgroundEffectMode.DISABLED;
++            background_picture.paintable = shown ? texture : null;
++            background_picture.visible = shown;
++            if (shown) main_box.remove_css_class("overview-box");
++            else main_box.add_css_class("overview-box");
+         }
+ 
+         public Overview(Gtk.Application app, Gtk.Window? anchor = null) {
+@@ -96,15 +112,15 @@ namespace Singularity {
+                     var selected = search_results_list.get_selected_row();
+                     if (selected == null) {
+                         var first = search_results_list.get_row_at_index(0);
+-                        if (first != null) search_results_list.select_row(first);
++                        if (first != null) select_result(first);
+                     } else {
+                         int idx = selected.get_index();
+                         if (keyval == Gdk.Key.Down) {
+                             var next = search_results_list.get_row_at_index(idx + 1);
+-                            if (next != null) search_results_list.select_row(next);
++                            if (next != null) select_result(next);
+                         } else if (idx > 0) {
+                             var prev = search_results_list.get_row_at_index(idx - 1);
+-                            if (prev != null) search_results_list.select_row(prev);
++                            if (prev != null) select_result(prev);
+                         }
+                     }
+                     return true;
+@@ -135,7 +151,7 @@ namespace Singularity {
+                     !is_arrow &&
+                     !is_editable_focused()) {
+                     if (!search_entry.has_focus) {
+-                        search_entry.grab_focus();
++                        search_entry.grab_focus_entry();
+                     }
+                 }
+                 return false;
+@@ -150,14 +166,23 @@ namespace Singularity {
+             main_box.add_css_class("overview-box");
+             main_box.vexpand = true;
+             main_box.hexpand = true;
+-            stage = new Singularity.Animation.MotionBin(main_box);
++            background_picture = new Picture();
++            background_picture.content_fit = ContentFit.COVER;
++            background_picture.can_shrink = true;
++            background_picture.visible = false;
++            background_picture.add_css_class("overview-background-wallpaper");
++            var backdrop = new Overlay();
++            backdrop.set_child(background_picture);
++            backdrop.add_overlay(main_box);
++            stage = new Singularity.Animation.MotionBin(backdrop);
+             set_child(stage);
++            WallpaperManager.get_default().wallpaper_changed.connect(update_wallpaper);
+             desktop_settings = new GLib.Settings("dev.sinty.desktop");
+             desktop_settings.changed["background-effect"].connect(update_background_effect);
+             map.connect_after(update_background_effect);
+ 
+-            search_entry = new Singularity.Widgets.SearchEntry();
+-            search_entry.placeholder_text = _("Type to search");
++            search_entry = new Singularity.Widgets.SearchBubble(_("Type to search"));
++            search_entry.large = true;
+             search_entry.width_request = 400;
+             search_entry.halign = Align.CENTER;
+             search_entry.hexpand = false;
+@@ -165,23 +190,25 @@ namespace Singularity {
+             search_entry.margin_bottom = 12;
+             search_entry.entry.search_delay = 0;
+             search_entry.search_changed.connect(on_search_changed);
+-            main_box.append(search_entry);
++            search_entry.valign = Align.START;
+ 
+             content_stack = new Stack();
+             content_stack.transition_type = StackTransitionType.CROSSFADE;
+             content_stack.hexpand = true;
+             content_stack.vexpand = true;
+-            main_box.append(content_stack);
++            var floating = new Overlay();
++            floating.vexpand = true;
++            floating.set_child(content_stack);
++            floating.add_overlay(search_entry);
++            main_box.append(floating);
+ 
+             // App Grid View
+             scrolled_window = new ScrolledWindow();
+             scrolled_window.hscrollbar_policy = PolicyType.NEVER;
+             scrolled_window.vscrollbar_policy = PolicyType.AUTOMATIC;
+-            scrolled_window.overlay_scrolling = false;
+             content_stack.add_named(scrolled_window, "grid");
+ 
+             grid_container = new Box(Orientation.VERTICAL, 0);
+-            grid_container.margin_top = 40;
+             grid_container.margin_bottom = GRID_BOTTOM;
+             grid_container.margin_start = 12;
+             grid_container.margin_end = 12;
+@@ -207,6 +234,13 @@ namespace Singularity {
+                 launcher_grid.show_widget_picker(launcher_grid, x, y);
+             });
+             launcher_grid.add_controller(grid_rc);
++            notify["focus-widget"].connect(() => {
++                GLib.Idle.add(() => {
++                    keep_focus_clear();
++                    return GLib.Source.REMOVE;
++                });
++            });
++            place_under_search();
+ 
+             // Search Results View
+             var search_view_box = new Box(Orientation.VERTICAL, 0);
+@@ -216,16 +250,14 @@ namespace Singularity {
+             results_scrolled = new ScrolledWindow();
+             results_scrolled.hscrollbar_policy = PolicyType.NEVER;
+             results_scrolled.vscrollbar_policy = PolicyType.AUTOMATIC;
+-            results_scrolled.width_request = RESULTS_WIDTH;
+             results_scrolled.hexpand = true;
+             results_scrolled.vexpand = true;
+-            results_scrolled.halign = Align.CENTER;
+             search_view_box.append(results_scrolled);
+ 
+-            var list_container = new Box(Orientation.VERTICAL, 0);
+-            list_container.margin_top = 20;
++            list_container = new Box(Orientation.VERTICAL, 0);
+             list_container.margin_bottom = 100;
+-            results_scrolled.set_child(list_container);
++            results_clamp = new Singularity.Widgets.Clamp(list_container, RESULTS_WIDTH);
++            results_scrolled.set_child(results_clamp);
+ 
+             search_results_list = new ListBox();
+             search_results_list.add_css_class("search-results-list");
+@@ -237,7 +269,10 @@ namespace Singularity {
+                 Widget? child = search_results_list.get_first_child();
+                 while (child != null) {
+                     var r = child as SearchResultRow;
+-                    if (r != null && r != row) r.hide_preview_keyboard();
++                    if (r != null && r != row) {
++                        r.hide_preview_keyboard();
++                        r.rest_icon_keyboard();
++                    }
+                     child = child.get_next_sibling();
+                 }
+                 // Show preview on newly selected row
+@@ -302,8 +337,8 @@ namespace Singularity {
+             if (first != null && keep_top) search_results_list.select_row(first);
+         }
+ 
+-        private void on_search_changed(Singularity.Widgets.SearchEntry entry) {
+-            string query = entry.text.strip();
++        private void on_search_changed(string text) {
++            string query = text.strip();
+             if (query == "") {
+                 content_stack.visible_child_name = "grid";
+                 stop_search();
+@@ -362,6 +397,8 @@ namespace Singularity {
+                     }
+                 }
+                 update_grid_columns();
++                place_under_search();
++                scrolled_window.vadjustment.value = 0;
+ 
+                 Gdk.Monitor? grid_mon = GtkLayerShell.get_monitor(this) ?? Singularity.FormFactor.main_monitor();
+                 bool under_dock = Singularity.FormShell.wants_dock(grid_mon)
+@@ -383,7 +420,7 @@ namespace Singularity {
+                 animate_stage(true);
+                 // Focus search entry so the user can type immediately;
+                 // arrow keys still navigate the grid (see key_pressed handler).
+-                search_entry.grab_focus();
++                search_entry.grab_focus_entry();
+                 shown();
+             }
+         }
+@@ -396,6 +433,7 @@ namespace Singularity {
+ 
+         private const int GRID_COLUMN_SLOT = 232;
+         private const int GRID_CELL = 200;
++        private const int GRID_ROW = 152;
+         private const int GRID_SPACING = 16;
+         private const int SEARCH_WIDTH = 400;
+         private const int RESULTS_WIDTH = 640;
+@@ -403,6 +441,33 @@ namespace Singularity {
+         private const int PHONE_GRID_SPACING = 8;
+         private const int PHONE_CELL_HEIGHT = 104;
+ 
++        private void select_result(ListBoxRow row) {
++            search_results_list.select_row(row);
++            var result_row = row as SearchResultRow;
++            if (result_row != null) result_row.animate_icon_keyboard();
++        }
++
++        private int search_clearance() {
++            int natural;
++            search_entry.measure(Orientation.VERTICAL, -1, null, out natural, null, null);
++            return natural;
++        }
++
++        private void place_under_search() {
++            int clearance = search_clearance();
++            grid_container.margin_top = clearance + GRID_TOP;
++            list_container.margin_top = clearance + RESULTS_TOP;
++        }
++
++        private void keep_focus_clear() {
++            var focused = get_focus();
++            if (focused == null || !focused.is_ancestor(scrolled_window)) return;
++            Graphene.Rect bounds;
++            if (!focused.compute_bounds(scrolled_window, out bounds)) return;
++            double hidden = search_clearance() - bounds.origin.y;
++            if (hidden > 0) scrolled_window.vadjustment.value -= hidden;
++        }
++
+         private void update_grid_columns() {
+             Gdk.Monitor? grid_mon = GtkLayerShell.get_monitor(this);
+             if (grid_mon == null) {
+@@ -437,11 +502,11 @@ namespace Singularity {
+                 int slot = avail / PHONE_GRID_COLUMNS;
+                 launcher_grid.set_cell_metrics(slot, slot - PHONE_GRID_SPACING, PHONE_CELL_HEIGHT, PHONE_GRID_SPACING, PHONE_GRID_COLUMNS);
+                 search_entry.width_request = avail;
+-                results_scrolled.width_request = avail;
++                results_clamp.maximum = avail;
+             } else {
+-                launcher_grid.set_cell_metrics(GRID_COLUMN_SLOT, GRID_CELL, GRID_CELL, GRID_SPACING, 0);
++                launcher_grid.set_cell_metrics(GRID_COLUMN_SLOT, GRID_CELL, GRID_ROW, GRID_SPACING, 0);
+                 search_entry.width_request = SEARCH_WIDTH;
+-                results_scrolled.width_request = RESULTS_WIDTH;
++                results_clamp.maximum = RESULTS_WIDTH;
+             }
+             launcher_grid.set_columns_for_width(avail);
+             launcher_grid.viewport_hint = avail_h;
+@@ -644,7 +709,7 @@ namespace Singularity {
+                 is_showing = true;
+                 showing = true;
+                 set_keyboard_mode(this, GtkLayerShell.KeyboardMode.ON_DEMAND);
+-                search_entry.grab_focus();
++                search_entry.grab_focus_entry();
+             } else {
+                 is_showing = false;
+                 showing = false;
+diff --git a/src/components/overview/search_result_row.vala b/src/components/overview/search_result_row.vala
+index f1a2fb2..34ccbb9 100644
+--- a/src/components/overview/search_result_row.vala
++++ b/src/components/overview/search_result_row.vala
+@@ -8,6 +8,8 @@ namespace Singularity {
+         private Revealer? _preview_revealer = null;
+         private Box? _preview_content = null;
+         private uint _hover_timer = 0;
++        private Image _icon;
++        private Singularity.Animation.IconHover _icon_hover = new Singularity.Animation.IconHover();
+ 
+         public signal void request_close();
+ 
+@@ -41,6 +43,11 @@ namespace Singularity {
+             icon_img.pixel_size = 40;
+             icon_img.valign = Align.CENTER;
+             row_box.append(icon_img);
++            _icon = icon_img;
++            var icon_motion = new EventControllerMotion();
++            icon_motion.enter.connect((x, y) => _icon_hover.entered(_icon));
++            icon_motion.leave.connect(() => _icon_hover.left());
++            add_controller(icon_motion);
+ 
+             var text_box = new Box(Orientation.VERTICAL, 2);
+             text_box.valign = Align.CENTER;
+@@ -166,6 +173,15 @@ namespace Singularity {
+             return box;
+         }
+ 
++        public void animate_icon_keyboard() {
++            _icon_hover.left();
++            _icon_hover.entered(_icon);
++        }
++
++        public void rest_icon_keyboard() {
++            _icon_hover.left();
++        }
++
+         public void show_preview_keyboard() {
+             if (_preview_revealer == null) return;
+             if (_hover_timer != 0) {
+@@ -207,7 +223,7 @@ namespace Singularity {
+             string mime = result.mime_type ?? "";
+             string uri = result.action_id;
+ 
+-            if (mime.has_prefix("image/")) {
++            if (Singularity.FileSystem.ImageTypes.can_preview(mime)) {
+                 load_image_preview(uri);
+             } else if (mime.has_prefix("text/")) {
+                 load_text_preview.begin(uri);
+diff --git a/src/components/preview/preview_dialog.vala b/src/components/preview/preview_dialog.vala
+index 7e46425..dc64d90 100644
+--- a/src/components/preview/preview_dialog.vala
++++ b/src/components/preview/preview_dialog.vala
+@@ -233,7 +233,7 @@ namespace Singularity {
+ 
+             if (info.get_file_type() == FileType.DIRECTORY) {
+                 show_folder(gen);
+-            } else if (mime.has_prefix("image/")) {
++            } else if (Singularity.FileSystem.ImageTypes.can_preview(mime)) {
+                 show_image(gen, mime);
+             } else if (mime.has_prefix("video/")) {
+                 show_media(gen, true);
+diff --git a/src/components/run_dialog/run_dialog.vala b/src/components/run_dialog/run_dialog.vala
+index dff858c..a3d9a69 100644
+--- a/src/components/run_dialog/run_dialog.vala
++++ b/src/components/run_dialog/run_dialog.vala
+@@ -1235,7 +1235,7 @@ namespace Singularity {
+             }
+ 
+             string mime_type = result.mime_type;
+-            if (mime_type.has_prefix("image/")) {
++            if (Singularity.FileSystem.ImageTypes.can_preview(mime_type)) {
+                 show_image_preview(result);
+             } else if (mime_type.has_prefix("text/")
+                     || mime_type == "application/json"
+diff --git a/src/components/sidebar/pages/account_detail_page.vala b/src/components/sidebar/pages/account_detail_page.vala
+index 452e346..a42f4aa 100644
+--- a/src/components/sidebar/pages/account_detail_page.vala
++++ b/src/components/sidebar/pages/account_detail_page.vala
+@@ -61,12 +61,13 @@ namespace Singularity.SidebarPages {
+             box.margin_start = 12;
+             box.margin_end = 12;
+             var icon = new Image.from_icon_name(account.icon_name);
+-            icon.pixel_size = 64;
++            icon.pixel_size = Singularity.Widgets.PageHero.ICON_SIZE;
++            Singularity.Animation.IconMotion.play_when_shown(icon);
+             box.append(icon);
+             var text = new Box(Orientation.VERTICAL, 4);
+             text.valign = Align.CENTER;
+             var name = new Label(account.display_name);
+-            name.add_css_class("title-3");
++            name.add_css_class("title-2");
+             name.xalign = 0;
+             name.ellipsize = Pango.EllipsizeMode.END;
+             text.append(name);
+diff --git a/src/components/sidebar/pages/add_account_page.vala b/src/components/sidebar/pages/add_account_page.vala
+index ca9be6f..fb4425b 100644
+--- a/src/components/sidebar/pages/add_account_page.vala
++++ b/src/components/sidebar/pages/add_account_page.vala
+@@ -107,7 +107,6 @@ namespace Singularity.SidebarPages {
+             picker.compact = true;
+             picker.app_icon_name = "singularity-account-generic";
+             picker.title = _("Add an Account");
+-            picker.subtitle = _("Choose where your account is. Its mail, calendars, contacts, tasks and files appear in your apps.");
+             foreach (var p in known()) {
+                 string id = p.id;
+                 string name = p.name;
+@@ -178,10 +177,11 @@ namespace Singularity.SidebarPages {
+             box.margin_top = 12;
+             box.margin_start = 12;
+             var icon = new Image.from_icon_name(providers.has_key(id) ? providers[id].icon_name : icon_for(id));
+-            icon.pixel_size = 48;
++            icon.pixel_size = Singularity.Widgets.PageHero.ICON_SIZE;
++            Singularity.Animation.IconMotion.play_when_shown(icon);
+             box.append(icon);
+             var label = new Label(name);
+-            label.add_css_class("title-3");
++            label.add_css_class("title-2");
+             label.valign = Align.CENTER;
+             box.append(label);
+             return box;
+diff --git a/src/components/sidebar/pages/add_printer_page.vala b/src/components/sidebar/pages/add_printer_page.vala
+index cbd3dff..783b706 100644
+--- a/src/components/sidebar/pages/add_printer_page.vala
++++ b/src/components/sidebar/pages/add_printer_page.vala
+@@ -338,14 +338,15 @@ namespace Singularity.SidebarPages {
+             head.margin_start = 12;
+             head.margin_end = 12;
+             var icon = new Image.from_icon_name(icon_for_target(name));
+-            icon.pixel_size = 72;
++            icon.pixel_size = Singularity.Widgets.PageHero.ICON_SIZE;
++            Singularity.Animation.IconMotion.play_when_shown(icon);
+             icon.valign = Align.CENTER;
+             head.append(icon);
+             var text = new Box(Orientation.VERTICAL, 3);
+             text.valign = Align.CENTER;
+             text.hexpand = true;
+             var title = new Label(name);
+-            title.add_css_class("title-3");
++            title.add_css_class("title-2");
+             title.xalign = 0;
+             title.wrap = true;
+             text.append(title);
+diff --git a/src/components/sidebar/pages/app_details_page.vala b/src/components/sidebar/pages/app_details_page.vala
+index 21f7f94..cafebbb 100644
+--- a/src/components/sidebar/pages/app_details_page.vala
++++ b/src/components/sidebar/pages/app_details_page.vala
+@@ -64,7 +64,8 @@ namespace Singularity.SidebarPages {
+             box.margin_start = 12;
+             box.margin_end = 12;
+             var icon = new Image.from_gicon(app_info.get_icon());
+-            icon.pixel_size = 64;
++            icon.pixel_size = Singularity.Widgets.PageHero.ICON_SIZE;
++            Singularity.Animation.IconMotion.play_when_shown(icon);
+             box.append(icon);
+             var vbox = new Box(Orientation.VERTICAL, 4);
+             vbox.valign = Align.CENTER;
+diff --git a/src/components/sidebar/pages/collaboration_page.vala b/src/components/sidebar/pages/collaboration_page.vala
+index 28d162c..b09a35a 100644
+--- a/src/components/sidebar/pages/collaboration_page.vala
++++ b/src/components/sidebar/pages/collaboration_page.vala
+@@ -24,7 +24,7 @@ namespace Singularity.SidebarPages {
+ 
+             unavailable = new StatusPage();
+             unavailable.compact = true;
+-            unavailable.icon_name = "system-users-symbolic";
++            unavailable.icon_name = "system-users";
+             unavailable.title = _("Collaboration Is Not Installed");
+             unavailable.description = _("Install Nearby to send things and work together with people around you.");
+             unavailable.visible = false;
+diff --git a/src/components/sidebar/pages/connected_devices_page.vala b/src/components/sidebar/pages/connected_devices_page.vala
+index 59dfb50..ce463dd 100644
+--- a/src/components/sidebar/pages/connected_devices_page.vala
++++ b/src/components/sidebar/pages/connected_devices_page.vala
+@@ -45,7 +45,6 @@ namespace Singularity.SidebarPages {
+             welcome.compact = true;
+             welcome.app_icon_name = "dev.sinty.Nearby";
+             welcome.title = _("Connect Your Phone");
+-            welcome.subtitle = _("Send files and links, share the clipboard, and see the phone's notifications and messages here. Install KDE Connect on Android or iPhone, or GSConnect on another computer, and pair it below.");
+             welcome.add_action("phone", _("Get the App for Your Phone"),
+                 _("KDE Connect is free on Android and iPhone"), () => {
+                     try {
+diff --git a/src/components/sidebar/pages/dictation_page.vala b/src/components/sidebar/pages/dictation_page.vala
+index 71cd357..7c04849 100644
+--- a/src/components/sidebar/pages/dictation_page.vala
++++ b/src/components/sidebar/pages/dictation_page.vala
+@@ -59,7 +59,6 @@ namespace Singularity.SidebarPages {
+             welcome.compact = true;
+             welcome.app_icon_name = "singularity-dictation";
+             welcome.title = _("Get a Speech Model");
+-            welcome.subtitle = _("Dictation needs a speech model on this computer. Small models are quick, larger ones are more accurate.");
+             welcome.add_action("singularity-dictation", _("Download a Speech Model"),
+                 _("Pick a language and a size"), open_models);
+             add_widget(welcome);
+diff --git a/src/components/sidebar/pages/displays_page.vala b/src/components/sidebar/pages/displays_page.vala
+index b6ae330..c4c03b9 100644
+--- a/src/components/sidebar/pages/displays_page.vala
++++ b/src/components/sidebar/pages/displays_page.vala
+@@ -6,7 +6,7 @@ namespace Singularity.SidebarPages {
+     public class DisplaysPage : SettingsPage {
+         private DisplayManager display_manager;
+         private Singularity.Shell.MonitorPreview preview;
+-        private ListBox monitor_list;
++        private PreferencesGroup monitor_list;
+         private PreferencesGroup settings_group;
+         private SelectionRow resolution_row;
+         private ActionRow scale_row;
+@@ -60,14 +60,10 @@ namespace Singularity.SidebarPages {
+             preview.shell_monitor_changed.connect(on_preview_shell_monitor_changed);
+             preview_frame.child = preview;
+             add_widget(preview_frame);
+-            var list_frame = new Frame(null);
+-            list_frame.add_css_class("card");
+-            monitor_list = new ListBox();
+-            monitor_list.selection_mode = SelectionMode.SINGLE;
+-            monitor_list.add_css_class("content");
++            monitor_list = new PreferencesGroup();
++            monitor_list.selectable = true;
+             monitor_list.row_selected.connect(on_monitor_selected);
+-            list_frame.child = monitor_list;
+-            add_widget(list_frame);
++            add_group(monitor_list);
+             settings_group = new PreferencesGroup(_("Settings"));
+             add_group(settings_group);
+             build_settings_ui();
+@@ -269,33 +265,20 @@ namespace Singularity.SidebarPages {
+ 
+         private void on_monitors_changed() {
+             string? prev_name = selected_monitor != null ? selected_monitor.name : null;
+-            var child = monitor_list.get_first_child();
+-            while (child != null) {
+-                monitor_list.remove(child);
+-                child = monitor_list.get_first_child();
+-            }
++            monitor_list.clear();
+             int restore_idx = 0;
+             int i = 0;
+             foreach (var m in display_manager.get_monitors()) {
+-                var row = new Box(Orientation.HORIZONTAL, 12);
+-                row.margin_top = 12; row.margin_bottom = 12; row.margin_start = 12; row.margin_end = 12;
+-                var icon = new Image.from_icon_name("video-display-symbolic");
+-                row.append(icon);
+                 string title = m.description ?? m.name ?? _("Unknown Display");
+-                var label = new Label(title);
+-                label.hexpand = true;
+-                label.halign = Align.FILL;
+-                label.xalign = 0;
+-                label.ellipsize = Pango.EllipsizeMode.END;
+-                label.width_chars = 1;
+-                label.tooltip_text = title;
+-                row.append(label);
+-                monitor_list.append(row);
++                var row = new ActionRow(title, null, "video-display-symbolic");
++                row.selectable = true;
++                row.tooltip_text = title;
++                monitor_list.add_row(row);
+                 if (prev_name != null && m.name == prev_name) restore_idx = i;
+                 i++;
+             }
+             if (display_manager.get_monitors().length() > 0) {
+-                monitor_list.select_row(monitor_list.get_row_at_index(restore_idx));
++                monitor_list.select_index(restore_idx);
+             }
+             preview.shell_monitor_name = display_manager.shell_monitor_name;
+             preview.queue_draw();
+diff --git a/src/components/sidebar/pages/input_methods_page.vala b/src/components/sidebar/pages/input_methods_page.vala
+index 4b0ff65..09f1ef0 100644
+--- a/src/components/sidebar/pages/input_methods_page.vala
++++ b/src/components/sidebar/pages/input_methods_page.vala
+@@ -58,7 +58,6 @@ namespace Singularity.SidebarPages {
+             welcome.compact = true;
+             welcome.app_icon_name = "singularity-input-methods";
+             welcome.title = _("Input Methods");
+-            welcome.subtitle = _("Type Chinese, Japanese, Korean and other languages that need more than a keyboard layout. Candidates appear next to the text cursor.");
+             welcome.add_action("singularity-input-methods", _("Add an Input Method"),
+                 _("Choose from the engines installed on this computer"), open_add);
+             add_widget(welcome);
+diff --git a/src/components/sidebar/pages/keyboard_page.vala b/src/components/sidebar/pages/keyboard_page.vala
+index a883176..096d5c0 100644
+--- a/src/components/sidebar/pages/keyboard_page.vala
++++ b/src/components/sidebar/pages/keyboard_page.vala
+@@ -567,6 +567,7 @@ namespace Singularity {
+ 
+             var icon = new Image.from_icon_name(icon_name);
+             icon.pixel_size = 48;
++            Singularity.Animation.IconMotion.play_when_shown(icon);
+             content.append(icon);
+ 
+             var title = new Label(name);
+diff --git a/src/components/sidebar/pages/nearby_device_page.vala b/src/components/sidebar/pages/nearby_device_page.vala
+index e085d58..a8d7e55 100644
+--- a/src/components/sidebar/pages/nearby_device_page.vala
++++ b/src/components/sidebar/pages/nearby_device_page.vala
+@@ -30,7 +30,8 @@ namespace Singularity.SidebarPages {
+             card.margin_top = 12;
+             card.halign = Align.CENTER;
+             icon = new Image.from_icon_name("phone");
+-            icon.pixel_size = 64;
++            icon.pixel_size = Singularity.Widgets.PageHero.ICON_SIZE;
++            Singularity.Animation.IconMotion.play_when_shown(icon);
+             card.append(icon);
+             status = new Label("");
+             status.wrap = true;
+diff --git a/src/components/sidebar/pages/parental_controls_page.vala b/src/components/sidebar/pages/parental_controls_page.vala
+index b1f56e5..e2e023e 100644
+--- a/src/components/sidebar/pages/parental_controls_page.vala
++++ b/src/components/sidebar/pages/parental_controls_page.vala
+@@ -100,7 +100,6 @@ namespace Singularity.SidebarPages {
+             welcome.compact = true;
+             welcome.app_icon_name = "singularity-parental-controls";
+             welcome.title = display;
+-            welcome.subtitle = _("Choose which apps %s can use, for how long, and which websites open.").printf(display);
+             welcome.add_action("applications-games-symbolic", _("Apps"), _("Hide apps and stop them from starting"), open_apps);
+             welcome.add_action("preferences-system-time-symbolic", _("Time Limits"), _("A daily limit and a bedtime"), open_time);
+             welcome.add_action("web-browser-symbolic", _("Websites"), _("Filter what opens in the browser"), open_web);
+diff --git a/src/components/sidebar/pages/plugin_details_page.vala b/src/components/sidebar/pages/plugin_details_page.vala
+index 84fe0bb..cebf943 100644
+--- a/src/components/sidebar/pages/plugin_details_page.vala
++++ b/src/components/sidebar/pages/plugin_details_page.vala
+@@ -34,7 +34,8 @@ namespace Singularity.SidebarPages {
+             // Or use "extension-symbolic" or similar
+             var icon_name = "application-x-addon";
+             var icon = new Image.from_icon_name(icon_name);
+-            icon.pixel_size = 64;
++            icon.pixel_size = Singularity.Widgets.PageHero.ICON_SIZE;
++            Singularity.Animation.IconMotion.play_when_shown(icon);
+             box.append(icon);
+ 
+             var vbox = new Box(Orientation.VERTICAL, 4);
+diff --git a/src/components/sidebar/pages/power_page.vala b/src/components/sidebar/pages/power_page.vala
+index 0c595d7..1946471 100644
+--- a/src/components/sidebar/pages/power_page.vala
++++ b/src/components/sidebar/pages/power_page.vala
+@@ -384,7 +384,7 @@ namespace Singularity.SidebarPages {
+             if (batteries.size == 0) {
+                 var empty = new StatusPage();
+                 empty.compact = true;
+-                empty.icon_name = "battery-missing-symbolic";
++                empty.icon_name = "battery-missing";
+                 empty.title = _("No Battery");
+                 empty.description = _("This computer runs on external power only.");
+                 groups_box.append(empty);
+diff --git a/src/components/sidebar/pages/printer_detail_page.vala b/src/components/sidebar/pages/printer_detail_page.vala
+index b71a68b..9faf638 100644
+--- a/src/components/sidebar/pages/printer_detail_page.vala
++++ b/src/components/sidebar/pages/printer_detail_page.vala
+@@ -143,7 +143,8 @@ namespace Singularity.SidebarPages {
+             box.margin_start = 12;
+             box.margin_end = 12;
+             hero_icon = new Image.from_icon_name("printer");
+-            hero_icon.pixel_size = 80;
++            hero_icon.pixel_size = Singularity.Widgets.PageHero.ICON_SIZE;
++            Singularity.Animation.IconMotion.play_when_shown(hero_icon);
+             hero_icon.valign = Align.CENTER;
+             box.append(hero_icon);
+             var text = new Box(Orientation.VERTICAL, 3);
+@@ -151,7 +152,7 @@ namespace Singularity.SidebarPages {
+             text.hexpand = true;
+             var name_line = new Box(Orientation.HORIZONTAL, 8);
+             hero_name = new Label(printer_name.replace("_", " "));
+-            hero_name.add_css_class("title-3");
++            hero_name.add_css_class("title-2");
+             hero_name.xalign = 0;
+             hero_name.ellipsize = Pango.EllipsizeMode.END;
+             name_line.append(hero_name);
+diff --git a/src/components/sidebar/pages/printers_page.vala b/src/components/sidebar/pages/printers_page.vala
+index 64bf490..42f6431 100644
+--- a/src/components/sidebar/pages/printers_page.vala
++++ b/src/components/sidebar/pages/printers_page.vala
+@@ -258,6 +258,7 @@ namespace Singularity.SidebarPages {
+             welcome.is_section = true;
+             welcome.embedded = true;
+             welcome.compact = true;
++            welcome.is_state = true;
+             welcome.app_icon_name = "dev.sinty.Printers";
+             welcome.title = _("No Printers Yet");
+             welcome.subtitle = _("Add a printer to print from every app. Modern printers work without installing drivers.");
+diff --git a/src/components/sidebar/pages/profiles_page.vala b/src/components/sidebar/pages/profiles_page.vala
+index 64334d6..3a21528 100644
+--- a/src/components/sidebar/pages/profiles_page.vala
++++ b/src/components/sidebar/pages/profiles_page.vala
+@@ -50,10 +50,12 @@ namespace Singularity.SidebarPages {
+     }
+ 
+     public class ProfilesPage : SettingsPage {
++        private const string DEFAULT_ICON = "focus-custom-symbolic";
+         private SettingsView view;
+         private PreferencesGroup status_group;
+         private PreferencesGroup list_group;
+         private ProfileSet? _set = null;
++        private uint _reload_serial = 0;
+         private Gee.ArrayList<ulong> _handlers = new Gee.ArrayList<ulong>();
+ 
+         public ProfilesPage(SettingsView view) {
+@@ -106,21 +108,28 @@ namespace Singularity.SidebarPages {
+ 
+         private async void reload() {
+             var client = Client.get_default();
++            uint serial = ++_reload_serial;
+             status_group.clear();
+             list_group.clear();
+             if (!client.available) {
++                show_profile_artwork(null);
+                 status_group.add_row(new ActionRow(_("Profiles Are Not Running"),
+                     _("The profiles service did not start. Log out and back in to try again."), "dialog-warning-symbolic"));
+                 return;
+             }
+             try {
+-                _set = yield client.load();
++                var loaded = yield client.load();
++                if (serial != _reload_serial) return;
++                _set = loaded;
+             } catch (Error e) {
++                if (serial != _reload_serial) return;
++                show_profile_artwork(null);
+                 status_group.add_row(new ActionRow(_("Profiles Are Not Running"), e.message, "dialog-warning-symbolic"));
+                 return;
+             }
+             string active = client.active_profile;
+             var current = active != "" ? _set.find(active) : null;
++            show_profile_artwork(current);
+             if (current != null) {
+                 var row = new ActionRow(display_name(current), client.detail != "" ? client.detail : _("On"), current.icon_name);
+                 var off = new Button.with_label(_("Turn Off"));
+@@ -154,6 +163,11 @@ namespace Singularity.SidebarPages {
+             list_group.add_row(add);
+         }
+ 
++        private void show_profile_artwork(Profile? profile) {
++            string symbolic = profile != null ? profile.icon_name : DEFAULT_ICON;
++            set_artwork(SettingsArtwork.find("", symbolic) ?? DEFAULT_ICON.replace("-symbolic", ""));
++        }
++
+         private async void create() {
+             var p = new Profile("", _("New Profile"), "focus-custom-symbolic");
+             var editor = new ProfileEditor(p);
+diff --git a/src/components/sidebar/pages/sharing_detail_pages.vala b/src/components/sidebar/pages/sharing_detail_pages.vala
+index 51204ca..f2e6acf 100644
+--- a/src/components/sidebar/pages/sharing_detail_pages.vala
++++ b/src/components/sidebar/pages/sharing_detail_pages.vala
+@@ -153,7 +153,6 @@ namespace Singularity.SidebarPages {
+ 
+             welcome.app_icon_name = "folder-remote";
+             welcome.title = _("Share Folders");
+-            welcome.subtitle = _("Let other computers on your network open the folders you choose. They sign in with your user name and a password you set here.");
+             welcome.add_action("folder-publicshare", _("Share a Folder"), _("Choose a folder to share"),
+                 () => add_folder(true));
+ 
+@@ -290,7 +289,6 @@ namespace Singularity.SidebarPages {
+ 
+             welcome.app_icon_name = "folder-music";
+             welcome.title = _("Share Your Media");
+-            welcome.subtitle = _("TVs, game consoles and media players on your network can play music, photos and videos from this computer.");
+             welcome.add_action("folder-music", _("Turn On Media Sharing"), _("Shares Music, Pictures and Videos"),
+                 () => set_enabled(true));
+ 
+@@ -372,7 +370,6 @@ namespace Singularity.SidebarPages {
+ 
+             welcome.app_icon_name = "preferences-desktop-remote-desktop";
+             welcome.title = _("Get Help or Connect From Anywhere");
+-            welcome.subtitle = _("Someone you trust can see this screen and use it from another computer with a VNC app, such as Connections. You confirm every connection here.");
+             welcome.add_action("preferences-desktop-remote-desktop", _("Turn On Remote Desktop"),
+                 _("Other computers can ask to connect"), () => set_enabled(true));
+ 
+diff --git a/src/components/sidebar/pages/spoken_voice_page.vala b/src/components/sidebar/pages/spoken_voice_page.vala
+index cd60379..99305e7 100644
+--- a/src/components/sidebar/pages/spoken_voice_page.vala
++++ b/src/components/sidebar/pages/spoken_voice_page.vala
+@@ -33,7 +33,7 @@ namespace Singularity.SidebarPages {
+             back_clicked.connect(() => view.navigate_to("accessibility"));
+ 
+             missing = new StatusPage();
+-            missing.icon_name = "audio-speakers-symbolic";
++            missing.icon_name = "audio-speakers";
+             missing.title = _("Speech Not Available");
+             missing.description = _("The speech service of the system is not running, so text cannot be read aloud.");
+             missing.compact = true;
+diff --git a/src/components/sidebar/pages/system_page.vala b/src/components/sidebar/pages/system_page.vala
+index 043ffc8..b0af374 100644
+--- a/src/components/sidebar/pages/system_page.vala
++++ b/src/components/sidebar/pages/system_page.vala
+@@ -37,12 +37,6 @@ namespace Singularity.SidebarPages {
+             copy_btn.clicked.connect(copy_info_markdown);
+             header.append(copy_btn);
+ 
+-            var logo_box = new Box(Orientation.VERTICAL, 12);
+-            logo_box.margin_top = 12;
+-            logo_box.margin_bottom = 4;
+-            logo_box.halign = Align.CENTER;
+-            logo_box.append(build_distro_logo(96));
+-            add_widget(logo_box);
+             var device_group = new PreferencesGroup();
+             hostname_row = new EntryRow(_("Device Name"));
+             hostname_row.text = GLib.Environment.get_host_name();
+@@ -285,34 +279,7 @@ namespace Singularity.SidebarPages {
+             }
+         }
+ 
+-        // A distro logo is artwork, not a symbolic glyph: an Image with a
+-        // pixel size forces it into a square and squeezes a wide mark. Show
+-        // it through a Picture that keeps its aspect ratio inside a size x
+-        // size box. The generic symbolic fallback stays an accent-coloured
+-        // Image, as before.
+-        private Widget build_distro_logo(int size) {
+-            var icon_name = get_distro_icon_name();
+-            var display = Gdk.Display.get_default();
+-            if (icon_name == "computer-symbolic" || display == null) {
+-                var image = new Image.from_icon_name(icon_name);
+-                image.pixel_size = size;
+-                image.add_css_class("accent-color");
+-                return image;
+-            }
+-            // Scale 2 so the paintable has enough pixels on HiDPI outputs;
+-            // its intrinsic size stays size x size logical pixels.
+-            var paintable = Gtk.IconTheme.get_for_display(display).lookup_icon(
+-                icon_name, null, size, 2, TextDirection.NONE, 0);
+-            var picture = new Picture.for_paintable(paintable);
+-            picture.content_fit = ContentFit.CONTAIN;
+-            picture.can_shrink = true;
+-            picture.set_size_request(size, size);
+-            picture.halign = Align.CENTER;
+-            picture.valign = Align.CENTER;
+-            return picture;
+-        }
+-
+-        private string get_distro_icon_name() {
++        internal string get_distro_icon_name() {
+             string? logo_icon = HardwareInfo.os_release("LOGO");
+             string? distro_id = HardwareInfo.os_release("ID");
+             var icon_theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default());
+diff --git a/src/components/sidebar/pages/updates_page.vala b/src/components/sidebar/pages/updates_page.vala
+index 9c7d5cd..9d09c67 100644
+--- a/src/components/sidebar/pages/updates_page.vala
++++ b/src/components/sidebar/pages/updates_page.vala
+@@ -178,6 +178,7 @@ namespace Singularity.SidebarPages {
+             welcome.is_section = true;
+             welcome.embedded = true;
+             welcome.compact = true;
++            welcome.is_state = true;
+             welcome.app_icon_name = "singularity-updates";
+             welcome.add_action("dev.sinty.store", _("App Updates"), _("Apps are updated in Store"), open_store);
+             welcome.add_action("document-open-recent", _("Update History"), _("See which updates were installed and when"), open_history);
+diff --git a/src/components/sidebar/views/settings_view.vala b/src/components/sidebar/views/settings_view.vala
+index 077eaaa..eac5e84 100644
+--- a/src/components/sidebar/views/settings_view.vala
++++ b/src/components/sidebar/views/settings_view.vala
+@@ -246,6 +246,16 @@ namespace Singularity {
+             return false;
+         }
+ 
++        private string page_artwork(string page_name, SettingsPage page) {
++            var system = page as Singularity.SidebarPages.SystemPage;
++            if (system != null) return system.get_distro_icon_name();
++            if (page_name.has_prefix("privacy-")) {
++                var category = Singularity.SidebarPages.PrivacyCategory.find(page_name.substring(8));
++                if (category != null) return category.large_icon;
++            }
++            return SettingsArtwork.find(page_name, get_page_icon(page_name)) ?? SettingsArtwork.GENERIC;
++        }
++
+         private string get_page_icon(string page_name) {
+             switch (page_name) {
+                 case "network": return "network-wireless-symbolic";
+@@ -664,6 +674,10 @@ namespace Singularity {
+                 });
+             }
+ 
++            var settings_page = page as SettingsPage;
++            if (settings_page != null) {
++                settings_page.show_artwork(page_artwork(page_name, settings_page));
++            }
+             settings_stack.add_named(page, page_name);
+             _page_cache[page_name] = page;
+             return page;
+diff --git a/src/components/sidebar/widgets/developer_page.vala b/src/components/sidebar/widgets/developer_page.vala
+index f6a1e81..fbf959d 100644
+--- a/src/components/sidebar/widgets/developer_page.vala
++++ b/src/components/sidebar/widgets/developer_page.vala
+@@ -103,7 +103,6 @@ namespace Singularity {
+             tools.compact = true;
+             tools.app_icon_name = "applications-engineering";
+             tools.title = _("Developer Tools");
+-            tools.subtitle = _("Inspect and debug the system while it runs.");
+             tools.add_action ("application-x-executable", _("Settings Editor"), _("Browse and change every setting on the system"),
+                 () => _view.open_subpage (new Singularity.SidebarPages.DevSettingsEditorPage (_view), "dev-settings-editor"));
+             tools.add_action ("network-workgroup", _("D-Bus Inspector"), _("Explore services, objects, properties and methods"),
+diff --git a/src/components/sidebar/widgets/settings_widgets.vala b/src/components/sidebar/widgets/settings_widgets.vala
+index f47f1d8..bc98b67 100644
+--- a/src/components/sidebar/widgets/settings_widgets.vala
++++ b/src/components/sidebar/widgets/settings_widgets.vala
+@@ -18,6 +18,115 @@ namespace Singularity {
+         }
+     }
+ 
++    public class SettingsTitles : Object {
++        public static string heading(string title) {
++            string[] pairs = {
++                _("Accessibility"), _("Ease of Use"),
++                _("Hands-free Control"), _("Hands-free"),
++                _("Pointing and Clicking"), _("Pointer"),
++                _("Screen Reader"), _("Read Aloud"),
++                _("Text Recognition"), _("Text Scan"),
++                _("Online Accounts"), _("Accounts"),
++                _("Other Permissions"), _("Other Access"),
++                _("Files and Folders"), _("Files"),
++                _("Display, Sound and Services"), _("Connections"),
++                _("Session Services"), _("Session"),
++                _("System Services"), _("System"),
++                _("Automatic Updates"), _("Auto Updates"),
++                _("Update History"), _("History"),
++                _("Clipboard History"), _("Clipboard"),
++                _("Collaboration"), _("Teamwork"),
++                _("Connected Devices"), _("Devices"),
++                _("Add by Address"), _("By Address"),
++                _("Saved Networks"), _("Saved"),
++                _("Mobile Network"), _("Mobile"),
++                _("Hotspot & Sharing"), _("Hotspot"),
++                _("Dynamic Internet"), _("Dynamic"),
++                _("Edit Shortcut"), _("Shortcut"),
++                _("Global Shortcuts"), _("Shortcuts"),
++                _("Colors and Effects"), _("Appearance"),
++                _("Panel and Launcher"), _("Panel"),
++                _("Windows and Snap"), _("Windows"),
++                _("Wallpaper Sources"), _("Sources"),
++                _("D-Bus Inspector"), _("D-Bus"),
++                _("OAuth Clients"), _("OAuth"),
++                _("Settings Editor"), _("Raw Settings"),
++                _("Debug Options"), _("Debugging"),
++                _("Test Triggers"), _("Triggers"),
++                _("Allow bootloader unlock"), _("Bootloader"),
++                _("Speech Models"), _("Models"),
++                _("Learned Phrases"), _("Phrases"),
++                _("Import a Table"), _("Import Table"),
++                _("Input Methods"), _("Input"),
++                _("Add Input Method"), _("Add Input"),
++                _("Add Input Source"), _("Add Source"),
++                _("Notifications"), _("Alerts"),
++                _("Parental Controls"), _("Family"),
++                _("Security Keys"), _("Hardware Key"),
++                _("Change Password"), _("Password"),
++                _("Search Providers"), _("Search"),
++                _("Background Activity"), _("Background"),
++                _("Screen Sharing"), _("Screencast"),
++                _("Who Can Disturb"), _("Allowed"),
++                _("Region & Language"), _("Language"),
++                _("Media Sharing"), _("Media"),
++                _("Remote Desktop"), _("Remote"),
++                _("Make a Sinty Key"), _("New Key"),
++                _("Open the Sinty Key"), _("Open Key"),
++                _("Key for Your Files"), _("File Key"),
++                _("Restore a Sinty Key"), _("Restore Key"),
++                _("System Components"), _("Components"),
++                _("Graphics Tablet"), _("Tablet"),
++                _("Tablet Buttons"), _("Buttons"),
++            };
++            for (int i = 0; i + 1 < pairs.length; i += 2) {
++                if (pairs[i] == title) return pairs[i + 1];
++            }
++            return title;
++        }
++    }
++
++    public class SettingsArtwork : Object {
++        public const string GENERIC = "singularity-settings";
++
++        public static string? find(string page_name, string symbolic_name) {
++            string name = named(page_name) ?? symbolic_name.replace("-symbolic", "");
++            var theme = IconTheme.get_for_display(Gdk.Display.get_default());
++            if (!theme.has_icon(name)) return null;
++            var icon = theme.lookup_icon(name, null, Singularity.Widgets.PageHero.ICON_SIZE, 1, TextDirection.NONE, 0);
++            string? file = icon.get_file() != null ? icon.get_file().get_path() : null;
++            if (file == null || !file.has_suffix(".svg") || file.has_suffix("-symbolic.svg")) return null;
++            return name;
++        }
++
++        private static string? named(string page_name) {
++            if (page_name == NetworkPage.WIRED) return "network-workgroup";
++            if (page_name == NetworkPage.VPN) return "singularity-vpn";
++            switch (page_name) {
++                case "network-mobile": case "dev-modem": return "phone";
++                case "accounts": return "singularity-account-generic";
++                case "datetime": return "document-open-recent";
++                case "desktop": return "singularity-dynamic-wallpaper";
++                case "sound": return "audio-speakers";
++                case "wellbeing": return "singularity-screen-time";
++                case "bluetooth": return "singularity-bluetooth";
++                case "autostart": return "singularity-autostart";
++                case "plugins": return "application-x-addon";
++                case "updates": return "singularity-updates";
++                case "sinty-key": return "sinty-key";
++                case "sinty-core": return "sinty";
++                case "sharing-media": return "folder-music";
++                case "sharing-remote": return "preferences-desktop-remote-desktop";
++                case "sharing-collab": return "system-users";
++                case "sharing-files": return "folder-remote";
++                case "firewall": return "aegis-security";
++                case "quick-unlock": return "preferences-system-privacy";
++                case "wallpaper-browser": return "singularity-dynamic-wallpaper";
++            }
++            return null;
++        }
++    }
++
+     public class SettingsPage : Box {
+         public Box content_box;
+         public ScrolledWindow scroller;
+@@ -26,6 +135,10 @@ namespace Singularity {
+         public Button adaptive_back_btn;
+         public Widget? top_spacer = null;
+         public string page_title { get; private set; }
++        private Label _title_label;
++        private Singularity.Widgets.PageHero? _hero = null;
++        private string? _artwork = null;
++        private const int HEADER_SIDE = 72;
+         private ArrayList<Widget> _groups = new ArrayList<Widget>();
+         public signal void back_clicked();
+ 
+@@ -50,13 +163,14 @@ namespace Singularity {
+             adaptive_back_btn.visible = false;
+             header.append(adaptive_back_btn);
+ 
+-            var title_lbl = new Label(title);
++            var title_lbl = new Label(SettingsTitles.heading(title));
+             title_lbl.add_css_class("page-title");
+             title_lbl.halign = Align.START;
+             title_lbl.hexpand = true;
+             title_lbl.ellipsize = Pango.EllipsizeMode.END;
+             title_lbl.xalign = 0;
+             header.append(title_lbl);
++            _title_label = title_lbl;
+ 
+             // Header is outside the scroller so it's always visible
+             append(header);
+@@ -75,6 +189,52 @@ namespace Singularity {
+             append(scroller);
+         }
+ 
++        public void show_artwork(string icon_name) {
++            var hero = new Singularity.Widgets.PageHero(_artwork ?? icon_name, _title_label.label);
++            hero.watch(content_box);
++            _title_label.bind_property("label", hero, "title", BindingFlags.SYNC_CREATE);
++            _title_label.opacity = 0;
++            hero.can_target = false;
++            _hero = hero;
++            for (var child = _title_label.get_next_sibling(); child != null; child = child.get_next_sibling()) {
++                child.notify["visible"].connect(center_hero);
++            }
++            map.connect(center_hero);
++            center_hero();
++
++            var bar = new Overlay();
++            bar.margin_bottom = 8;
++            remove(header);
++            header.valign = Align.CENTER;
++            bar.set_child(header);
++            bar.add_overlay(hero);
++            bar.set_measure_overlay(hero, true);
++            prepend(bar);
++        }
++
++        protected void set_artwork(string icon_name) {
++            _artwork = icon_name;
++            if (_hero != null) _hero.icon_name = icon_name;
++        }
++
++        private void center_hero() {
++            if (_hero == null) return;
++            int side = header_side();
++            _hero.margin_start = side;
++            _hero.margin_end = side;
++        }
++
++        private int header_side() {
++            int trailing = 0;
++            for (var child = _title_label.get_next_sibling(); child != null; child = child.get_next_sibling()) {
++                if (!child.visible) continue;
++                int natural;
++                child.measure(Orientation.HORIZONTAL, -1, null, out natural, null, null);
++                if (natural > 0) trailing += natural + header.spacing;
++            }
++            return int.max(HEADER_SIDE, trailing + header.spacing);
++        }
++
+         public void show_top_spacer(bool show) {
+             if (show) {
+                 if (top_spacer == null) {
+diff --git a/src/core/search/providers/settings_provider.vala b/src/core/search/providers/settings_provider.vala
+index 03505b6..85c24d8 100644
+--- a/src/core/search/providers/settings_provider.vala
++++ b/src/core/search/providers/settings_provider.vala
+@@ -6,8 +6,6 @@ namespace Singularity {
+         public string id { get { return "settings"; } }
+         public string name { get { return "Settings"; } }
+ 
+-        private bool warm_started = false;
+-
+         public SettingsSearchProvider() {
+             Object();
+         }
+@@ -20,17 +18,15 @@ namespace Singularity {
+             if (app == null) return results;
+ 
+             if (_("Settings").down().has_prefix(q) || "settings".has_prefix(q)) {
+-                var home = new SearchResult(this, _("Settings"), _("System settings"), "preferences-system-symbolic");
++                var home = new SearchResult(this, _("Settings"), _("System settings"), SettingsArtwork.GENERIC);
+                 home.score = q == "settings" || q == _("Settings").down() ? 100.0 : 90.0;
+                 home.activated.connect(() => app.open_settings_page("home"));
+                 results.append(home);
+             }
+ 
++            yield app.warm_settings_index();
++            if (cancellable != null && cancellable.is_cancelled()) return results;
+             int count = 0;
+-            if (!warm_started) {
+-                warm_started = true;
+-                app.warm_settings_index.begin();
+-            }
+             foreach (var entry in app.cached_settings_entries()) {
+                 double score = 0.0;
+                 string title = entry.title.down();
+@@ -39,7 +35,8 @@ namespace Singularity {
+                 else if ("%s %s %s".printf(entry.subtitle, entry.group, entry.page_title).down().contains(q)) score = 30.0;
+                 if (score == 0.0) continue;
+                 string path = entry.group != "" ? "%s / %s".printf(entry.page_title, entry.group) : entry.page_title;
+-                var res = new SearchResult(this, entry.title, path, entry.icon_name);
++                string icon = SettingsArtwork.find(entry.page_name, entry.icon_name) ?? SettingsArtwork.GENERIC;
++                var res = new SearchResult(this, entry.title, path, icon);
+                 res.score = score;
+                 var target = entry;
+                 res.activated.connect(() => app.reveal_setting(target, target.kind == SettingsEntryKind.LAUNCH));

@@ -239,6 +239,20 @@ def build_live():
 
 def cmd_gen():
     live = build_live()
+    # build/kernel-debs/ only exists on the kernel build host. Regenerating the manifest
+    # anywhere else must not wipe the committed package pins (an empty kernel_debs list
+    # fails check-kernel-deb-pin.sh and the arm64 preflight): carry over the committed
+    # pins and their note when no deb is present locally.
+    if not live["kernel_debs"] and os.path.isfile(MANIFEST):
+        try:
+            old = json.load(open(MANIFEST))
+        except (OSError, ValueError):
+            old = {}
+        if old.get("kernel_debs"):
+            live["kernel_debs"] = old["kernel_debs"]
+            if old.get("kernel_debs_note"):
+                live["kernel_debs_note"] = old["kernel_debs_note"]
+            print("kept the committed kernel_debs pins (no build/kernel-debs/*.deb here)")
     os.makedirs(os.path.dirname(MANIFEST), exist_ok=True)
     with open(MANIFEST, "w") as f:
         json.dump(live, f, indent=2, sort_keys=True)

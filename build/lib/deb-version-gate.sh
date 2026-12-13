@@ -28,7 +28,8 @@
 #   Unreachable index/pool, or an unreadable .deb, FAILS CLOSED (r201: a rebuilt package must not ship
 #   unchecked because the network was down). Set NCZ_VERSION_GATE_STRICT=0 explicitly for a deliberately
 #   offline build; that downgrades it to a WARNING. TESTS MUST SET NCZ_PUBLISHED_INDEX to a fixture so
-#   they never reach the live index.
+#   they never reach the live index. Set NCZ_VERSION_GATE_EXACT_BYTES=1 for
+#   reproducible packages that require byte identity.
 #
 # ncz_policy_deb_lib_check DEB LIB
 #   For ncz-apt-policy: the apt-separation.sh packaged in DEB must be byte-identical to LIB
@@ -100,6 +101,10 @@ ncz_deb_version_gate() {
         return 0
     fi
     if [ -n "$found_sha" ] && [ "$found_sha" != "$sha" ]; then
+        if [ "${NCZ_VERSION_GATE_EXACT_BYTES:-0}" = 1 ]; then
+            echo "version-gate: FAIL $name $ver ($arch) is already published with DIFFERENT bytes. Bump its version." >&2
+            return 1
+        fi
         # Different bytes at the same version. Only a different CONTENT is a violation.
         local pub pubdir base idd ids
         pubdir="$(mktemp -d)"; pub="$pubdir/published.deb"

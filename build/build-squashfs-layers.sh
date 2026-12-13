@@ -45,6 +45,8 @@ set -euo pipefail
 # "BASE: extract resolute base" on a Forky tree and died on a missing
 # rootfs-resolute-arm64.tar.zst.
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# shellcheck source=lib/stage-hook-libs.sh
+. "$ROOT/build/lib/stage-hook-libs.sh"
 
 # --- Preflight freshness gate (2026-09-21, design rule) -------------
 # Refuse to start a build against a stale checkout, a stale kernel-staging
@@ -58,7 +60,7 @@ if [ "${NCZ_SKIP_FRESHNESS_GATE:-0}" != "1" ]; then
     # Canonical safe-directory escape (same idiom as build-installer-image.sh).
     # This stage runs under ncz_sudo_bash (root), while the checkout and the
     # singularity pin cache under build/ are owned by the invoking user and the
-    # the artifact store NFS export squashes root writes.  Git's dubious-ownership guard
+    # the build store NFS export squashes root writes.  Git's dubious-ownership guard
     # then refuses every repo under root and materialise() misreports the pins
     # as "does not exist" (measured 2026-11-09: three gated aborts vs a green
     # standalone gate as the user).  Marking the trees safe lets the gate do
@@ -577,8 +579,19 @@ build_layer(){ local role="$1" manifest="$2"
   # Overlay presents the upper/mount root as the chroot root. None of the
   # backing directories may retain invoking-user ownership or systemd's
   # maintainer scripts reject `/` as an unsafe path.
+  # The mkosi copy-out (a cross-device rename falls back to a copy) hands the delta back with
+  # the set-user-ID/set-group-ID bits dropped, and a chown would clear any that survive, so
+  # uidmap shipped newuidmap and newgidmap as 0755 and rootless containers failed on the
+  # installed system. Reset ownership first, then re-apply the bits each installed package
+  # declares in its own .deb.
   sudo chown -R root:root "$U"
   sudo chown root:root "$WK" "$MG"
+  _pools=(); for _m in $MIRROR_DIRS; do _pools+=("$ROOT/build/$_m"); done
+  sudo python3 "$ROOT/build/restore-deb-setid.py" "$U" "${_pools[@]}" | tail -3 | while IFS= read -r _l; do log "$role: $_l"; done
+  for _f in usr/bin/newuidmap usr/bin/newgidmap; do
+    [ -e "$U/$_f" ] || continue
+    [ -u "$U/$_f" ] || { log "ERROR: $role layer: /$_f lost its set-user-ID bit"; return 1; }
+  done
   # SECOND overlay mount, deliberately separate from mkosi's own internal one:
   # the brand-hook loop below chroots into a MERGED base+delta view to install
   # further packages (vivaldi, chrome, Artist Pack debs) and run installer
@@ -768,18 +781,6 @@ $_found"
     else
       log "  WARN: no ncz-singularity-desktop_*.deb in the active offline mirrors — 20-desktop's apt install will fail"
     fi
-    # 26.7 NATIVE STACK: the greeter (singularity-greeter) ships INSIDE the
-    # /opt/singularity payload — no separate greeter binary to stage (regreet is
-    # gone). Stage the native singularity-boot-splash as a FALLBACK asset so
-    # 60-boot-splash can install it even if the payload predates the boot-splash
-    # build (build-singularity.sh also folds it into singularity-opt.tgz).
-    if [ -f "$ROOT/assets/singularity-boot-splash/singularity-boot-splash" ]; then
-      sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/singularity-boot-splash"
-      sudo cp -a "$ROOT/assets/singularity-boot-splash/singularity-boot-splash" "$MG/usr/local/lib/cix-installer/assets/singularity-boot-splash/" 2>/dev/null || true
-      log "  staged singularity-boot-splash ($(du -h "$ROOT/assets/singularity-boot-splash/singularity-boot-splash" | cut -f1))"
-    else
-      log "  note: assets/singularity-boot-splash absent — relying on the /opt/singularity payload for it"
-    fi
     # r189.5: stage assets/cix-py/ so 46-ncz-cli.sh's /opt/cix/npu_embed_v2.py
     # install actually lands -- it was only ever looking at /cdrom, which
     # doesn't exist in this chroot (install-media-only mount), so this was
@@ -789,22 +790,7 @@ $_found"
       sudo cp -a "$ROOT/assets/cix-py/." "$MG/usr/local/lib/cix-installer/assets/cix-py/" 2>/dev/null || true
       log "  staged cix-py assets ($(find "$ROOT/assets/cix-py" -type f | wc -l | tr -d ' ') files)"
     fi
-    # r189.6: stage assets/mgmt/ncz-mgmt-rootfs.tar.zst so 38-recovery-container.sh
-    # can extract the ncz-recovery nspawn container. Per its own r138 comment
-    # this hook runs on ALL variants (not just Server) since the
-    # 2026-06-25 desktop-host lockout showed the failure mode is variant-
-    # agnostic; the asset was never staged so the hook always hard-failed.
-    if [ -f "$ROOT/assets/mgmt/ncz-mgmt-rootfs.tar.zst" ]; then
-      sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/mgmt"
-      sudo cp -a "$ROOT/assets/mgmt/ncz-mgmt-rootfs.tar.zst" "$MG/usr/local/lib/cix-installer/assets/mgmt/" \
-        || { echo "FATAL: could not stage the mgmt rootfs into the layer" >&2; exit 1; }
-      log "  staged mgmt rootfs ($(du -h "$ROOT/assets/mgmt/ncz-mgmt-rootfs.tar.zst" | cut -f1))"
-    else
-      # r201: this used to pass silently and 38-recovery-container.sh then failed on every
-      # installed image. The rootfs is a pinned build input, not optional.
-      echo "FATAL: assets/mgmt/ncz-mgmt-rootfs.tar.zst missing: run build/stage-build-inputs.sh --arch <arch>" >&2
-      exit 1
-    fi
+
     if [ -f "$ROOT/assets/ncz-cli.sh" ]; then
       sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets"
       sudo cp -a "$ROOT/assets/ncz-cli.sh" "$MG/usr/local/lib/cix-installer/assets/" 2>/dev/null || true
@@ -821,7 +807,7 @@ $_found"
     # package). 59-desktop-curate
     # LAST of the app hooks (after 20/52-vivaldi/46-ncz-cli) so it sees
     # every app-creating hook's output when it curates the launcher.
-    for bh in 20-desktop 22-display-fix 23-locale-env 50-brand 52-vivaldi 53-chrome 56-icon-theme 45-wallpaper-rotator 55-greeter 84-vpu-mpv 84-vpu-vaapi 57-qotd 46-ncz-cli 59-desktop-curate 60-boot-splash; do
+    for bh in 20-desktop 23-locale-env 50-brand 52-vivaldi 53-chrome 56-icon-theme 45-wallpaper-rotator 55-greeter 84-vpu-mpv 84-vpu-vaapi 57-qotd 46-ncz-cli 59-desktop-curate; do
       [ -f "$MG/usr/local/lib/cix-installer/post-install/$bh.sh" ] || { log "  skip $bh (absent)"; continue; }
       log "  desktop brand hook -> $bh"
       set +e
@@ -830,7 +816,7 @@ $_found"
       set -e
       if [ "$hook_rc" -ne 0 ]; then
         case "$bh" in
-          20-desktop|55-greeter|60-boot-splash)
+          20-desktop|55-greeter)
             log "ERROR: ship-critical desktop hook $bh failed rc=$hook_rc; refusing to publish the layer"
             apt_unmount "$MG"; umount_chroot "$MG"; sudo umount -lf "$MG" 2>/dev/null || true
             return 1
@@ -839,6 +825,36 @@ $_found"
         esac
       fi
     done
+    # 26.7 NATIVE STACK: the greeter (singularity-greeter) ships INSIDE the
+    # /opt/singularity payload — no separate greeter binary to stage (regreet is
+    # gone). Older desktop payloads can use the staged native binary.
+    if ! sudo test -x "$MG/opt/singularity/bin/singularity-boot-splash" &&
+       [ -f "$ROOT/assets/singularity-boot-splash/singularity-boot-splash" ]; then
+      sudo install -D -m 0755 "$ROOT/assets/singularity-boot-splash/singularity-boot-splash" \
+          "$MG/opt/singularity/bin/singularity-boot-splash"
+    fi
+    if ! sudo chroot "$MG" /bin/bash -ec '
+      splash=/opt/singularity/bin/singularity-boot-splash
+      test -x "$splash"
+      libs=$(ldd "$splash")
+      if grep -q "not found" <<<"$libs"; then
+        printf "%s\n" "$libs" >&2
+        exit 1
+      fi
+      # desktop.pkgs ships no plymouth, so the glob can match nothing and apt
+      # then fails with "Unable to locate package"; purge only what dpkg holds.
+      # dpkg-query and grep both exit 1 on the empty/no-match case, so guard the
+      # pipeline so pipefail does not treat "no plymouth" as a failure.
+      pkgs=$(dpkg-query -W -f="\${Package} \${Status}\n" "plymouth*" 2>/dev/null | grep -v "not-installed" | cut -d" " -f1 || true)
+      if [ -n "$pkgs" ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y $pkgs
+      fi
+    '; then
+      log "ERROR: native splash or Plymouth cleanup failed"
+      apt_unmount "$MG"; umount_chroot "$MG"; sudo umount -lf "$MG" 2>/dev/null || true
+      return 1
+    fi
+
     # Belt-and-braces: whiteout any X11-session .desktop remnants so the MERGED
     # /target has NO X11 desktop session. FILE-only removal (no apt purge in the
     # overlay — the r166-r170 saga: a broad purge --auto-remove here ran ~80
@@ -1155,11 +1171,20 @@ build_base(){
   fi
   [ -f "$ROOT/$BASE_MANIFEST" ] || { echo "manifest $BASE_MANIFEST missing"; exit 1; }
   _base_pkgs=$(manifest_pkgs "$ROOT/$BASE_MANIFEST")
+  local boot_refresh_version boot_fixes_version
+  read -r boot_refresh_version < "$ROOT/packaging/ncz-boot-refresh/version"
+  read -r boot_fixes_version < "$ROOT/packaging/ncz-boot-fixes/version"
+  _base_pkgs="${_base_pkgs//ncz-boot-refresh /} ncz-boot-refresh=$boot_refresh_version ncz-boot-fixes=$boot_fixes_version"
   log "BASE: apt-install $(echo $_base_pkgs|wc -w) always-on packages from $BASE_MANIFEST"
   if ! sudo chroot "$WORK/base" env DEBIAN_FRONTEND=noninteractive \
-      apt-get install -y --no-install-recommends $_base_pkgs 2>&1 | tail -8; then
+      apt-get install -y --no-install-recommends $_base_pkgs 2>&1 | tee "${NCZ_LAYERS_APT_LOG:-/dev/null}" | tail -8; then
     log "ERROR: base package installation failed; refusing to publish a console image without its required runtime"
     apt_unmount "$WORK/base"; umount_chroot "$WORK/base"; sudo umount -lf "$WORK/base" 2>/dev/null || true
+    return 1
+  fi
+  if ! sudo chroot "$WORK/base" env SYSTEMD_OFFLINE=1 /usr/lib/ncz-boot-fixes/activate; then
+    log "ERROR: base fix configuration failed"
+    apt_unmount "$WORK/base"; umount_chroot "$WORK/base"
     return 1
   fi
   # stage the installer hook tree + assets the base hooks read
@@ -1189,7 +1214,7 @@ build_base(){
   # this allowlist, breaking the NCZ agent stack, EmbedKit LLM stack, the
   # regreet login theme, NPU assets, and Singularity Desktop's own asset
   # tree on every amd64 build since this loop was last updated.
-  for a in cix-debs kernel mesa gpu sky1-firmware firmware refind grub rescue branding wallpaper wallpaper-debs sinty-nm agent-images agent-stack audio display cix-c-shims cix-mm dev diag docs dracut initramfs embedkit amd intel keys npu regreet singularity; do
+  for a in cix-debs kernel mesa gpu sky1-firmware firmware refind grub rescue branding wallpaper wallpaper-debs sinty-nm sinty-scheduler agent-images agent-stack audio display cix-c-shims cix-mm dev diag docs dracut initramfs embedkit amd intel keys npu regreet singularity; do
     # assets/dracut is Sky1-only (docs/platform-inventory.tsv): 10-ncz-sky1.conf
     # is the linlon-dp/trilin-dpsub Sky1 display + USB-ethernet module set.
     # 94-dracut-config refuses to apply it on amd64, but staging the file still
@@ -1205,6 +1230,22 @@ build_base(){
     esac
     [ -d "$ROOT/assets/$a" ] && sudo cp -a "$ROOT/assets/$a" "$WORK/base/usr/local/lib/cix-installer/assets/" 2>/dev/null || true
   done
+    # r189.6: stage assets/mgmt/ncz-mgmt-rootfs.tar.zst so the packaged recovery service
+    # can extract the ncz-recovery nspawn container. Per its own r138 comment
+    # this hook runs on ALL variants (not just Server) since the
+    # 2026-06-25 desktop-host lockout showed the failure mode is variant-
+    # agnostic; the asset was never staged so the hook always hard-failed.
+    if [ -f "$ROOT/assets/mgmt/ncz-mgmt-rootfs.tar.zst" ]; then
+      sudo mkdir -p "$WORK/base/usr/local/lib/cix-installer/assets/mgmt"
+      sudo cp -a "$ROOT/assets/mgmt/ncz-mgmt-rootfs.tar.zst" "$WORK/base/usr/local/lib/cix-installer/assets/mgmt/" \
+        || { echo "FATAL: could not stage the mgmt rootfs into the layer" >&2; exit 1; }
+      log "  staged mgmt rootfs ($(du -h "$ROOT/assets/mgmt/ncz-mgmt-rootfs.tar.zst" | cut -f1))"
+    else
+      # r201: this passed silently and the packaged recovery service then failed on every
+      # installed image. The rootfs is a pinned build input, not optional.
+      echo "FATAL: assets/mgmt/ncz-mgmt-rootfs.tar.zst missing: run build/stage-build-inputs.sh --arch <arch>" >&2
+      exit 1
+    fi
   # Only the pinned kernel's accelerator overlays belong in the image. The copy
   # above takes whatever the build tree holds, and a long-lived build tree holds
   # every overlay ever staged: the d395bb2d images shipped ~40 retired
@@ -1214,12 +1255,11 @@ build_base(){
   _pin_kver="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["variants"]["mainline"]["kver"])' "$ROOT/assets/kernel-manifest.json" 2>/dev/null || true)"
   _ka="$WORK/base/usr/local/lib/cix-installer/assets/kernel"
   if [ -n "$_pin_kver" ] && [ -d "$_ka" ]; then
-    for _drv in mali npu vpu panthor modules-overlay; do
-      for _kd in "$_ka/$_drv"/[0-9]*.*-*; do
-        [ -d "$_kd" ] || continue
-        [ "$(basename "$_kd")" = "$_pin_kver" ] || sudo rm -rf "$_kd"
-      done
-    done
+    # Keep the pinned kver AND both KERNEL-LINES kernels of this arch: the two-line image ships
+    # accelerator overlays for the stable and the next kernel (the single-pin prune removed the
+    # stable line's, so 81-vpu found no amvx overlay for it).
+    _keep_kvers="$_pin_kver $(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_all_kvers "$NCZ_TARGET_ARCH" 2>/dev/null | tr '\n' ' ')"
+    SUDO=sudo ncz_prune_kernel_overlays "$_ka" $_keep_kvers
     sudo rm -rf "$_ka"/r[0-9]*-* "$_ka"/test-*
     # The staged Sky1 release also carries o6n-sidebyside/ (the O6N hardware
     # test-kit debs: linux-image-7.3.3-sky1-ncz, linux-headers-7.3.3-sky1-ncz,
@@ -1229,12 +1269,13 @@ build_base(){
     # three debs. Keep them in the staging pool for the O6N kit, never in an
     # image.
     sudo rm -rf "$_ka/mainline/o6n-sidebyside" 2>/dev/null || true
-    # assets/kernel/mainline is the build tree's link into this host's
-    # kernel-staging pool (build/link-kernel-mainline.sh); on an installed
-    # system it dangles. The installer takes the Sky1 kernel from the medium
-    # (ncz-payload/assets/kernel/mainline, a real directory).
+    # assets/kernel/mainline and assets/kernel/stable are the build tree's links
+    # into this host's kernel-staging pool (build/link-kernel-mainline.sh); on an
+    # installed system they dangle. The installer takes the Sky1 kernels from the
+    # medium (ncz-payload/assets/kernel/..., real directories).
     if [ -L "$_ka/mainline" ]; then sudo rm -f "$_ka/mainline"; fi
-    log "  kernel assets: accelerator overlays pruned to the pinned $_pin_kver; build-local mainline link left out"
+    if [ -L "$_ka/stable" ]; then sudo rm -f "$_ka/stable"; fi
+    log "  kernel assets: accelerator overlays pruned to the pinned $_pin_kver; build-local mainline/stable links left out"
   else
     log "ERROR: no pinned kernel version in assets/kernel-manifest.json; cannot prune staged overlays"
     exit 1
@@ -1304,6 +1345,8 @@ build_base(){
   [ -f "$WORK/base/usr/local/lib/cix-installer/assets/refind/refind_aa64.efi" ] || log "  WARN: no refind_aa64.efi staged — 70-bootloader will fail at install"
   # policy-rc.d: block daemon starts in chroot
   echo -e '#!/bin/sh\nexit 101' | sudo tee "$WORK/base/usr/sbin/policy-rc.d" >/dev/null; sudo chmod +x "$WORK/base/usr/sbin/policy-rc.d"
+  # hooks source build/lib/kernel-lines.sh from the chroot; build/ is not staged there
+  SUDO=sudo ncz_stage_hook_libs "$ROOT" "$WORK/base" || { log "ERROR: cannot stage the kernel-lines helper into the base layer"; return 1; }
   log "BASE: run machine-agnostic hooks: $BASE_HOOKS"
   for h in $BASE_HOOKS; do
     [ -f "$WORK/base/usr/local/lib/cix-installer/post-install/$h.sh" ] || { log "  skip $h (absent)"; continue; }

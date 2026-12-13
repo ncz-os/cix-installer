@@ -1,0 +1,67 @@
+#!/bin/sh
+# Render the console banner in /run before getty, then follow address changes.
+set -eu
+ISSUE="${NCZ_ISSUE_FILE:-/run/ncz/issue}"
+HW_BRAND="${NCZ_HW_BRAND:-/usr/lib/ncz/ncz-hw-brand}"
+OS_RELEASE="${NCZ_OS_RELEASE:-/etc/os-release}"
+
+reload_gettys() {
+    agetty --reload >/dev/null 2>&1 || :
+}
+
+render() {
+    (
+        VARIANT_ID=
+        . "$OS_RELEASE"
+        label=${PRETTY_NAME%%, based on *}
+        soc=$("$HW_BRAND" | sed -n 's/^SOC=//p')
+        mkdir -p "${ISSUE%/*}"
+        staging=$(mktemp "${ISSUE}.XXXXXX")
+        trap 'rm -f -- "$staging"' EXIT
+        {
+            printf '\033[H\033[2J'
+            case "${VARIANT_ID:-}" in
+                magnetar-server) printf '%s - %s - kernel \\r\n' "$label" "${soc:-unknown}" ;;
+                *) printf '%s  ·  %s  (Kernel: \\r)\n' "$label" "${soc:-unknown}" ;;
+            esac
+            printf 'Build: %s\nIP:    %s\n\n' "${BUILD_ID:-unknown}" "${1:--}"
+        } > "$staging"
+        if cmp -s "$staging" "$ISSUE"; then exit 0; fi
+        chmod 0644 "$staging"
+        mv -f -- "$staging" "$ISSUE"
+        [ "${2:-}" = initial ] || reload_gettys
+    )
+}
+
+ip_now() {
+    # Route-based lookup, not the first line of `ip addr` -- a box with more
+    # than one live interface (e.g. wired + wireless both up) lists them in
+    # whatever order the kernel enumerated them, not by which one actually
+    # carries the default route. `ip route get` asks the kernel which source
+    # address it would actually use.
+    _ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if ($i=="src") print $(i+1)}')
+    if [ -z "$_ip" ]; then _ip=$(ip -4 -o addr show scope global up 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1); fi
+    printf '%s' "$_ip"
+}
+
+case "${1:-}" in
+    --soc) render "$(ip_now)" initial; exit 0 ;;
+    --ip-once) render "$(ip_now)"; exit 0 ;;
+esac
+
+# Poll for the first address rather than trusting a single network-online
+# trigger to have fired after a real address landed.
+TRIES=30
+IP=""
+while [ "$TRIES" -gt 0 ]; do
+    IP=$(ip_now)
+    [ -n "$IP" ] && break
+    TRIES=$((TRIES - 1))
+    sleep 2
+done
+render "$IP"
+# Recheck when either an address or the preferred route changes.
+command -v ip >/dev/null 2>&1 || exit 0
+ip -4 monitor address route 2>/dev/null | while read -r _ev; do
+    render "$(ip_now)"
+done

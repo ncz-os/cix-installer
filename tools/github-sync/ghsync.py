@@ -358,6 +358,7 @@ class Ctx:
         if self.gh_api.startswith("file://"):
             return fixture_get(self.gh_api[len("file://") :], path)
         out, url = [], self.gh_api + path
+        api_origin = urllib.parse.urlsplit(self.gh_api)
         while url:
             req = urllib.request.Request(
                 url, headers={"Accept": "application/vnd.github+json"}
@@ -386,7 +387,11 @@ class Ctx:
             url = None
             for part in link.split(","):
                 if 'rel="next"' in part:
-                    url = part.split(";")[0].strip().strip("<>")
+                    next_url = part.split(";")[0].strip().strip("<>")
+                    parsed = urllib.parse.urlsplit(next_url)
+                    if (parsed.scheme, parsed.netloc) != (api_origin.scheme, api_origin.netloc):
+                        raise Fatal("GitHub API pagination target is outside the configured API origin")
+                    url = next_url
         return out
 
 

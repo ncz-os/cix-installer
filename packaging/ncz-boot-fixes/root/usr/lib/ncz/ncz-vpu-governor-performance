@@ -1,0 +1,9 @@
+#!/bin/sh
+# Pin the Sky1 VPU (amvx/mvx) devfreq governor to performance. Started by
+# ncz-vpu-governor.service at boot; no polling loop here (review
+# 2026-10-11 -- systemd/udev handle the wait). No-ops and exits 0 if the node is
+# absent (e.g. non-Sky1 hardware).
+set -u
+G=/sys/class/devfreq/CIXH3010:00/governor
+[ -w "$G" ] && echo performance > "$G" 2>/dev/null || true
+exit 0

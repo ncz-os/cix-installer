@@ -49,7 +49,7 @@ list_files() {
         git -C "$ROOT" ls-files --cached --others --exclude-standard
     else
         (cd "$ROOT" && find . -type f -not -path './.git/*' | sed 's#^\./##')
-    fi | LC_ALL=C sort
+    fi | LC_ALL=C sort | grep -vE '^(build/)?\.scratch/'
 }
 
 # ---------------------------------------------------------------- FORMAT

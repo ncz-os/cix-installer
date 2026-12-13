@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+machine=/var/lib/machines/ncz-recovery
+archive=/usr/local/lib/cix-installer/assets/mgmt/ncz-mgmt-rootfs.tar.zst
+if [ ! -d "$machine" ] && [ -f "$archive" ]; then
+    mkdir -p "${machine%/*}"
+    staging=$(mktemp -d "${machine}.XXXXXX")
+    trap 'rm -rf -- "$staging"' EXIT
+    zstd -dc "$archive" | tar --numeric-owner -xpf - -C "$staging"
+    rm -f "$staging"/etc/ssh/ssh_host_* "$staging/var/lib/dbus/machine-id"
+    : > "$staging/etc/machine-id"
+    install -d -m 0700 "$staging/root/.ssh"
+    mv -T "$staging" "$machine"
+fi

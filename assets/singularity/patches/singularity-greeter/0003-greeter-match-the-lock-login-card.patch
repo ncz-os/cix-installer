@@ -6,10 +6,25 @@ Subject: [PATCH] greeter: match the lock login card (shared field label + output
 Route the greetd prompt through the shared loginui_field_label() into the
 credential field and remove the extra status row, while preserving prompt
 gating of password submission and output-scale rendering.
+
+A greetd prompt is either the credential label itself ("Password", "PIN") or
+an informational message ("Fingerprint failed, try again"). Only the former
+belongs in the card's field label; the latter stays in the status row, where
+it has room to be read in full. Classify the prompt and route it to the one
+of the two that fits, instead of dropping every prompt into the label.
+
+Strip the same whitespace loginui_field_label strips when classifying, so a
+PAM prompt ending in a tab or newline ("Password:\t") is recognised as the
+label it renders as rather than routed to the status row.
 ---
+ src/greeter_main.c | 26 ++++++++++++++++++++------
+ 1 file changed, 20 insertions(+), 6 deletions(-)
+
+diff --git a/src/greeter_main.c b/src/greeter_main.c
+index 77db905..a41ffca 100644
 --- a/src/greeter_main.c
 +++ b/src/greeter_main.c
-@@ -67,6 +67,8 @@
+@@ -68,6 +68,8 @@ static char recovery_code[256] = "";
  static bool status_error = false;
  static bool awaiting_auth = false;
  static bool auth_prompt_waiting = false;
@@ -18,7 +33,7 @@ gating of password submission and output-scale rendering.
  static bool auth_restart_pending = false;
  static int requests_in_flight = 0;
  static int replies_until_cancel_ack = 0;
-@@ -301,7 +303,8 @@
+@@ -321,7 +323,8 @@ static void render_surface(struct wl_surface *surface, struct loginui_buffer **p
      if (recovery_mode)
          st.auth_label = recovery_step == 0 ? "Recovery code" : (auth_has_tpm ? "New PIN" : "New passphrase");
      else
@@ -26,9 +41,35 @@ gating of password submission and output-scale rendering.
 +        st.auth_label = loginui_field_label(label_buf, sizeof label_buf, auth_prompt,
 +                                            auth_is_pin, auth_has_tpm);
  
-     double cx, cy, cw, ch;
-     loginui_render(cr, &st, &cx, &cy, &cw, &ch);
-@@ -642,6 +645,7 @@
+     bool compact = loginui_compact(w, h);
+     surface_h = h;
+@@ -622,15 +625,23 @@ static void greetd_create_session(const char *user) {
+     greetd_send_object(b);
+ }
+ 
+-static bool is_plain_credential_prompt(const char *m) {
++/* Is this greetd prompt the credential label itself ("Password", "PIN") or an
++ * informational message ("Fingerprint failed, try again")?  Only the former
++ * belongs in the login card's field label; the latter stays in the status row,
++ * where it has room to be read in full. */
++static bool is_credential_prompt(const char *m) {
+     char buf[64];
+     size_t n = 0;
+     for (const char *c = m; *c && n < sizeof buf - 1; c++) {
+         if (*c == ':' || *c == ' ') continue;
++        /* loginui_field_label also strips tab/CR/LF; classify a PAM
++         * "Password:\t" as the label it renders as, not a status message. */
++        if (*c == '\t' || *c == '\n' || *c == '\r') continue;
+         buf[n++] = (char) g_ascii_tolower(*c);
+     }
+     buf[n] = '\0';
+-    return n == 0 || g_strcmp0(buf, "pin") == 0 || g_strcmp0(buf, "password") == 0;
++    return n == 0 || g_strcmp0(buf, "pin") == 0 || g_strcmp0(buf, "password") == 0
++        || g_strcmp0(buf, "passphrase") == 0;
+ }
+ 
+ static void greetd_post_response(const char *response) {
+@@ -686,6 +697,7 @@ static void begin_authentication(void) {
      if (preview || recovery_mode || (n_users == 0 && !badge) || greetd_fd < 0 || awaiting_auth) return;
      awaiting_auth = true;
      auth_prompt_waiting = false;
@@ -36,18 +77,18 @@ gating of password submission and output-scale rendering.
      auth_restart_pending = false;
      pending_password[0] = '\0';
      status_error = false;
-@@ -833,10 +837,8 @@
+@@ -877,9 +889,11 @@ static void greetd_handle(void) {
                          status_error = false;
                      } else {
                          auth_prompt_waiting = true;
 -                        if (!status_error) {
 -                            if (is_plain_credential_prompt(m)) status_text[0] = '\0';
 -                            else snprintf(status_text, sizeof status_text, "%s", m);
--                        }
-+                        snprintf(auth_prompt, sizeof auth_prompt, "%s", m);
-+                        if (!status_error) status_text[0] = '\0';
++                        if (is_credential_prompt(m)) {
++                            snprintf(auth_prompt, sizeof auth_prompt, "%s", m);
++                            if (!status_error) status_text[0] = '\0';
++                        } else if (!status_error) {
++                            snprintf(status_text, sizeof status_text, "%s", m);
+                         }
                      }
                      render_all();
-                 }
--- 
-2.53.0

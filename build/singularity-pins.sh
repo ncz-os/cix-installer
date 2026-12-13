@@ -14,8 +14,8 @@
 #
 # Usage: build/singularity-pins.sh <command> [args]
 #   validate              offline: the pin file is well formed, names the
-#                         superproject, vetro and the boot splash, and every
-#                         patch directory has a pinned repository
+#                         superproject, vetro, the boot splash and iride, and
+#                         every patch directory has a pinned repository
 #   sha <path>            print the pinned commit for <path> (or fail)
 #   url <path>            print the pinned clone URL for <path> (or fail)
 #   clone <path> <dest>   clone <path>'s repository at its pinned commit
@@ -24,7 +24,7 @@
 #                         pin, require a pin for every .gitmodules path (and
 #                         no pin for a path .gitmodules lacks), check every
 #                         submodule out at its pin, then print the provenance
-#   provenance <dir> [vetro-dir] [boot-splash-dir]
+#   provenance <dir> [vetro-dir] [boot-splash-dir] [iride-dir]
 #                         print "<path> <commit>" for every checked-out repo
 #   check-patches         apply each assets/singularity/patches/<sub>/ queue,
 #                         in order, to <sub>'s pinned commit (singularity-
@@ -56,7 +56,7 @@ PINS="${NCZ_SINGULARITY_PINS:-$REPO_ROOT/assets/singularity/upstream-pins.tsv}"
 PATCH_ROOT="${NCZ_SINGULARITY_PATCHES:-$REPO_ROOT/assets/singularity/patches}"
 CACHE="${NCZ_SINGULARITY_PIN_CACHE:-$REPO_ROOT/build/.singularity-pin-cache}"
 GIT_TIMEOUT="${NCZ_SINGULARITY_GIT_TIMEOUT:-120}"
-REQUIRED_PATHS=". vetro singularity-boot-splash"
+REQUIRED_PATHS=". vetro singularity-boot-splash iride"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -103,7 +103,7 @@ patch_dir_path() {
     # everything else is a singularity-desktop submodule.
     case "$1" in
         singularity-desktop) echo "." ;;
-        vetro|singularity-boot-splash) echo "$1" ;;
+        vetro|singularity-boot-splash|iride) echo "$1" ;;
         *) echo "subprojects/$1" ;;
     esac
 }
@@ -308,6 +308,7 @@ cmd_provenance() {
     done
     [ -n "${2:-}" ] && [ -e "$2/.git" ] && echo "vetro $(git -C "$2" rev-parse HEAD)"
     [ -n "${3:-}" ] && [ -e "$3/.git" ] && echo "singularity-boot-splash $(git -C "$3" rev-parse HEAD)"
+    [ -n "${4:-}" ] && [ -e "$4/.git" ] && echo "iride $(git -C "$4" rev-parse HEAD)"
     return 0
 }
 
@@ -490,7 +491,7 @@ cmd_propose() {
         [ -n "$sha" ] || unresolved=1
         printf '%s\t%s\t%s\t%s\n' "$path" "$url" "$branch" "${sha:-UNRESOLVED}"
     done < <(git -C "$work/sd" config -f .gitmodules --get-regexp '^submodule\..*\.path$')
-    for path in vetro singularity-boot-splash; do
+    for path in vetro singularity-boot-splash iride; do
         url="$(pin_url "$path")"; branch="$(field "$path" 3)"
         sha="$(tgit ls-remote "$url" "refs/heads/$branch" | awk '{print $1}')"
         [ -n "$sha" ] || unresolved=1

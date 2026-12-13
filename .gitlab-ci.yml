@@ -53,3 +53,46 @@ substrate-ci:preflight:
     - bash build/substrate-ci.sh --stage preflight --json
   artifacts:
     when: always
+
+fix-packages:
+  stage: test
+  image: debian:trixie
+  script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends lintian
+    - mkdir -p build/ci-fix-debs
+    - export TMPDIR="$CI_PROJECT_DIR/build/ci-fix-debs" NCZ_PUBLISHED_INDEX="$CI_PROJECT_DIR/build/ci-fix-debs/Packages"
+    - touch "$NCZ_PUBLISHED_INDEX"
+    - NCZ_FIXES_OUT="$TMPDIR" bash build/build-ncz-fixes-debs.sh
+    - NCZ_USB_RECOVERY_OUT="$TMPDIR" bash build/build-usb-recovery-deb.sh
+    - lintian --allow-root --fail-on error build/ci-fix-debs/*.deb
+
+image-allowlist:
+  stage: test
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      before=${CI_COMMIT_BEFORE_SHA:-}
+      default=${CI_DEFAULT_BRANCH:-}
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        range="$CI_MERGE_REQUEST_DIFF_BASE_SHA..HEAD"
+      elif [ -n "$default" ] && [ "${CI_COMMIT_BRANCH:-}" = "$default" ] &&
+           [ -n "$before" ] && [ "$before" != 0000000000000000000000000000000000000000 ]; then
+        range="$before..${CI_COMMIT_SHA:?CI_COMMIT_SHA is required}"
+      else
+        if [ -z "$default" ]; then
+          echo 'Image allowlist check: CI_DEFAULT_BRANCH is required to compute a merge base.' >&2
+          exit 1
+        fi
+        if ! git fetch origin "+refs/heads/$default:refs/remotes/origin/$default"; then
+          echo "Image allowlist check: cannot fetch origin/$default." >&2
+          exit 1
+        fi
+        if ! base=$(git merge-base HEAD "origin/$default") || [ -z "$base" ]; then
+          echo "Image allowlist check: cannot compute merge base with origin/$default." >&2
+          exit 1
+        fi
+        range="$base..HEAD"
+      fi
+      make lint-image-allowlist ALLOWLIST_RANGE="$range"

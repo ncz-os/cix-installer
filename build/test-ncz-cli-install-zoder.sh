@@ -76,12 +76,12 @@ grep -q 'manifest.json' "$HOOK" && ok "install verifies inner zoder sha256 from 
 grep -q 'expected_zoder_sha' "$HOOK" && ok "install surfaces the inner sha256 mismatch" \
     || bad "install does NOT surface inner sha256 mismatch"
 
-# Config template at /etc/nclawzero/zoder.conf must be PUBLIC-SAFE: no
+# Config template at /etc/ncz/zoder.conf must be PUBLIC-SAFE: no
 # secrets, no internal endpoints, no fleet model routes, no Anthropic.
 # We assert the wording explicitly so a regression to a populated token /
 # a fleet host / an Anthropic reference fails the docs gate.
-grep -q '/etc/nclawzero/zoder.conf' "$HOOK" && ok "install stages /etc/nclawzero/zoder.conf" \
-    || bad "install does NOT stage /etc/nclawzero/zoder.conf"
+grep -q '/etc/ncz/zoder.conf' "$HOOK" && ok "install stages /etc/ncz/zoder.conf" \
+    || bad "install does NOT stage /etc/ncz/zoder.conf"
 grep -q 'NO fleet model routes, NO internal endpoints, NO Anthropic' "$HOOK" \
     && ok "zoder.conf template is public-safe (no fleet routes, no Anthropic)" \
     || bad "zoder.conf template is NOT public-safe wording"

@@ -40,8 +40,9 @@ The stages run in this fixed order (`build/build-image.sh:441`):
 | 55 | `static-gates` | mandatory static gate suites |
 | 60 | `layers` | build the squashfs layers |
 | 70 | `image` | assemble the raw GPT image + receipt |
-| 75 | `secret-scan` | scan every shipped byte for credentials (mandatory) |
-| 80 | `provenance-gate` | forky provenance + one-kernel over the finished image |
+| 75 | `provenance-gate` | provenance + one-kernel check over the finished image |
+| 80 | `secret-scan` | scan every shipped byte for credentials (mandatory) |
+| 85 | `sbom-gate` | generate SPDX JSON per filesystem layer and review fixable package findings |
 | 90 | `kvm-gate` | install + boot the image in KVM + installer UI check |
 | 95 | `receipt` | run metadata + gate summary |
 | 99 | `archive` | copy to the image archive **only** if every gate passed |
@@ -54,6 +55,20 @@ Two flags decide whether a run may publish:
 - `--gates kvm,provenance` -- run only these gates.  It **requires**
   `--no-publish`; the combination is refused otherwise
   (`build/build-image.sh:311`).
+
+The SBOM gate extracts the image layers in the build run directory, creates
+one SPDX JSON inventory for each layer, and reviews fixed-version findings.
+Fixable Critical and High findings stop the build unless a current entry in
+`build/sbom-accepted-risk.tsv` matches the package, installed version glob,
+and finding identifier. Review dates are mandatory; an expired entry stops
+the build. Medium and Low findings are recorded in the gate receipt.
+
+For Debian packages, advance the substrate snapshot pin to the newest
+snapshot and rebuild. For vendored or pinned binaries, bump the pinned version
+and SHA-256. When `NCZ_SBOM_STORE` is set, passing SPDX files are copied to
+the variant's dated directory and `latest.spdx.json`; the default the build store
+store is used when mounted. Without a store mount, the files remain beside the
+build run receipts. The archive requires this gate to PASS.
 
 ### The override rule
 

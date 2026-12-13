@@ -49,6 +49,7 @@ for shl in "${SHELLS[@]}"; do
     runnoauth() { NCZ_UI_CMDLINE="$T/cmdline" NCZ_UI_PAYLOAD="$1" NCZ_UI_SKY1=1 $shl -c ". '$UI'; $2"; }
     CORRECT="$NCZ_PRODUCT_NAME $NCZ_RELEASE_VERSION $NCZ_RELEASE_CODENAME"
     eq "$shl: brand"        "$(run "$T/p" ncz_ui_brand)" "$CORRECT"
+    eq "$shl: unified brand" "$(run "$T/p" ncz_ui_unified_brand)" "$CORRECT"
     # S1-1: the baked authoritative identity wins over a stale/tampered medium
     # RELEASE, so the retired product name can never reach the dialog titles.
     cp "$T/p/RELEASE" "$T/p/RELEASE.keep"; cp "$T/p/RELEASE.stale" "$T/p/RELEASE"
@@ -70,6 +71,11 @@ for shl in "${SHELLS[@]}"; do
     # output of this branch, so assert it under every shell we have.
     eq "$shl: step 1 of 8"  "$(run "$T/p" 'ncz_ui_step 1')" "[1/8] "
     eq "$shl: step 8 of 8"  "$(run "$T/p" 'ncz_ui_step 8')" "[8/8] "
+    printf 'converged\n' > "$T/p/MEDIUM_VARIANT"
+    eq "$shl: converged brand" "$(run "$T/p" ncz_ui_brand)" "$CORRECT"
+    eq "$shl: converged single disk total" "$(NCZ_MEDIA_DIR="$T/p" NCZ_UI_CMDLINE="$T/cmdline" NCZ_UI_PAYLOAD="$T/p" NCZ_UI_RELEASE="$BAKED" $shl -c ". '$UI'; ncz_ui_step 7")" "[8/8] "
+    eq "$shl: converged multiple disk total" "$(NCZ_MEDIA_DIR="$T/p" NCZ_UI_DISK_COUNT=2 NCZ_UI_CMDLINE="$T/cmdline" NCZ_UI_PAYLOAD="$T/p" NCZ_UI_RELEASE="$BAKED" $shl -c ". '$UI'; ncz_ui_step 8")" "[9/9] "
+    rm -f "$T/p/MEDIUM_VARIANT"
     eq "$shl: id arm64"     "$(run "$T/p" ncz_ui_id)"    "arm64 (Sky1) | build 7e1d9c2 | diagnostics login: root / rescue"
     echo amd64 > "$T/p/BUILD_ARCH"
     eq "$shl: id amd64"     "$(run "$T/p" ncz_ui_id)"    "amd64 | build 7e1d9c2 | diagnostics login: root / rescue"

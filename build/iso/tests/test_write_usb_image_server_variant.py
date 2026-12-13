@@ -35,11 +35,16 @@ so the real gate PASSES; the identity-gate tests below prove the gate is
 invoked and that it FAILS the build on a stale codename.
 """
 
+import hashlib
+import json
+import struct
+import sys
 import importlib.util
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
@@ -48,6 +53,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "build" / "iso" / "write-usb-image.py"
+sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location("write_usb_image", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
@@ -71,13 +77,17 @@ def build_fixture_repo(root: Path) -> Path:
     refind.mkdir(parents=True)
     (refind / "refind_x64.efi").write_bytes(b"efi")
     (refind / "refind_aa64.efi").write_bytes(b"efi")
-    (refind / "ncz-refind-refresh-amd64.sh").write_bytes(b"#!/bin/sh\n")
-    (refind / "zz1-ncz-refind-refresh-amd64").write_bytes(b"x")
-    (refind / "zz2-ncz-refind-promote-guard").write_bytes(b"x")
-    (refind / "ncz-refind-refresh.sh").write_bytes(b"#!/bin/sh\n")
     npu = root / "assets" / "npu"
     npu.mkdir(parents=True, exist_ok=True)
-    shutil.copy(REPO / "assets" / "npu" / "ssdt-npucre.asl", npu / "ssdt-npucre.asl")
+    asl = npu / "ssdt-npucre.asl"
+    shutil.copy(REPO / "assets" / "npu" / asl.name, asl)
+    # Cache a fixture table so staging can run without iasl.
+    aml = bytearray(36) + b"CIXH4010\0" * 3
+    aml[:4] = b"SSDT"
+    struct.pack_into("<I", aml, 4, len(aml))
+    aml[9] = -sum(aml) % 256
+    asl.with_suffix(".aml").write_bytes(aml)
+    asl.with_suffix(".aml.asl-sha256").write_text(hashlib.sha256(asl.read_bytes()).hexdigest() + "\n")
     rescue = root / "assets" / "rescue"
     (rescue / "rescue-rootfs-amd64.tar.zst").write_bytes(b"zst" * 2048)
     (rescue / "rescue-rootfs-arm64.tar.zst").write_bytes(b"zst" * 2048)
@@ -101,6 +111,20 @@ def build_fixture_repo(root: Path) -> Path:
         "NCZ_RELEASE_CODENAME=\"Cygnus\"\n")
     (root / "manifests").mkdir()
     (root / "manifests" / "ncz-timestamped.tsv").write_text("")
+    # The converged medium carries the pinned static aria2c beside the fetch
+    # helper (write-usb-image.py stage_fetch_aria2c): pin rows, binaries and
+    # the licence texts that travel with them.
+    fetch = root / "assets" / "fetch"
+    (fetch / "licenses").mkdir(parents=True)
+    rows = ["source\t0.0.0\thttps://example.invalid/aria2-0.0.0.tar.xz\t" + "0" * 64 + "\t1"]
+    for a in ("amd64", "arm64"):
+        binary = fetch / f"aria2c-{a}"
+        binary.write_bytes(b"\x7fELF aria2c fixture " + a.encode())
+        rows.append(f"{a}\tassets/fetch/aria2c-{a}\t"
+                    f"{hashlib.sha256(binary.read_bytes()).hexdigest()}\t{binary.stat().st_size}")
+    (root / "manifests" / "fetch-aria2c.tsv").write_text("# fixture\n" + "\n".join(rows) + "\n")
+    for name in MODULE.FETCH_ARIA2C_LICENSES:
+        (fetch / "licenses" / name).write_text(name + "\n")
     # The build's offline apt closure (build/<suite>-mirror): desktop copies it
     # onto the medium, a server medium ships it as ncz-pool-<arch>.tar.gz.
     mirror = root / "build" / "forky-mirror"
@@ -175,6 +199,221 @@ def stage(variant, tmp, with_base=None, arch="amd64", extra_env=None):
             post_install_dir=tmp / "repo" / "post-install",
             build_version="test", online_work_dir=tmp / "online")
     return stage_dir, receipt
+
+
+class ConvergedWriterTest(unittest.TestCase):
+    arch = "amd64"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ncz-converged-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = build_fixture_repo(self.tmp / "repo")
+        self.payload = fake_payload_dir(self.tmp, self.arch)
+        self.stage = self.tmp / "stage"
+        self.medium = self.stage / "ncz-payload"
+        self.export = self.tmp / "export"
+        self.prefix = f"https://payload.example.org/release/{self.arch}"
+        for name in ("desktop.squashfs", "desktop.overlay-manifest"):
+            (self.payload / name).write_bytes(name.encode())
+        self.server = [f"ncz-assets-{self.arch}.tar.gz", f"ncz-pool-{self.arch}.tar.gz"]
+
+    def write(self, mode="online", server_dir=None):
+        env = {"NCZ_VARIANT": "converged", "NCZ_DESKTOP_PAYLOAD": mode,
+               "NCZ_DESKTOP_PAYLOAD_BASE_URL": self.prefix + "/",
+               "NCZ_ASSETS_EXPORT_DIR": str(self.export)}
+        with mock.patch.dict(os.environ, env), mock.patch.object(MODULE, "REPO_ROOT", self.repo), \
+             mock.patch.object(MODULE, "stage_ssplugin_deb", return_value=None), \
+             mock.patch.object(MODULE, "stage_console_saver", return_value=None):
+            return MODULE.build_ncz_payload_tree(
+                self.stage, self.payload, self.arch, None, self.repo / "preseed",
+                allow_missing_stub=True, online_work_dir=self.tmp / "archives",
+                server_payload_dir=server_dir)
+
+    def assert_pins(self, receipt, online, hotfix):
+        manifests = receipt["converged_manifests"]
+        self.assertEqual((self.medium / "MEDIUM_VARIANT").read_text(), "converged\n")
+        self.assertTrue((self.medium / "ncz-fetch-payload.sh").is_file())
+        self.assertFalse((self.medium / "ncz-fetch-payload.manifest").exists())
+        staged = self.medium / f"aria2c-{self.arch}"
+        self.assertEqual(staged.read_bytes(),
+                         (self.repo / "assets" / "fetch" / staged.name).read_bytes())
+        self.assertTrue(os.access(staged, os.X_OK))
+        self.assertEqual(sorted(p.name for p in (self.medium / "licenses" / "aria2c").iterdir()),
+                         sorted(MODULE.FETCH_ARIA2C_LICENSES))
+        self.assertTrue((self.medium / "sqtools/unsquashfs").is_file())
+        for key, document in manifests.items():
+            self.assertEqual(document, json.loads((self.medium / f"{key}.manifest.json").read_bytes()))
+        desktop = ["desktop.squashfs", "desktop.overlay-manifest"]
+        if hotfix:
+            desktop.extend(["desktop-hotfix.squashfs", "desktop-hotfix.overlay-manifest"])
+        for profile, layers in (("desktop", desktop), ("server", self.server)):
+            doc = manifests[profile]
+            self.assertEqual(doc["base"], manifests["medium"]["base"])
+            self.assertEqual([p["path"] for p in doc["layers"]], layers)
+            rows = []
+            for pin in [doc["base"], *doc["layers"]]:
+                name = pin["path"]
+                source = (self.export if online else self.medium) / name
+                digest = MODULE.sha256_file(source)
+                self.assertEqual(pin["sha256"], digest)
+                self.assertEqual(pin["size"], source.stat().st_size)
+                fields = [name, digest, str(source.stat().st_size)]
+                if online:
+                    self.assertFalse((self.medium / name).exists())
+                    self.assertEqual(pin["url"], f"{self.prefix}/{name}")
+                    self.assertEqual((self.export / (name + ".sha256")).read_text().split(), [digest, name])
+                    fields.append(pin["url"])
+                else:
+                    self.assertNotIn("url", pin)
+                rows.append("\t".join(fields))
+            self.assertEqual((self.medium / f"profile-{profile}.tsv").read_text().splitlines(), rows)
+
+    def test_online_builds_both_magnetar_archives_and_exports_pinned_bytes(self):
+        for name in ("desktop-hotfix.squashfs", "desktop-hotfix.overlay-manifest"):
+            (self.payload / name).write_bytes(name.encode())
+        receipt = self.write()
+        self.assert_pins(receipt, online=True, hotfix=True)
+        for name, member in zip(self.server, ["assets/rescue/rescue-rootfs.tar.zst", "repo/dists/forky/Release"]):
+            with tarfile.open(self.export / name) as archive:
+                self.assertIn(member, archive.getnames())
+
+    def test_online_without_optional_hotfix(self):
+        self.assert_pins(self.write(), online=True, hotfix=False)
+
+    def test_missing_pinned_aria2c_stops_the_build(self):
+        (self.repo / "assets" / "fetch" / f"aria2c-{self.arch}").unlink()
+        with self.assertRaisesRegex(RuntimeError, "pinned aria2c .* is missing"):
+            self.write()
+
+    def test_aria2c_that_differs_from_its_pin_stops_the_build(self):
+        with (self.repo / "assets" / "fetch" / f"aria2c-{self.arch}").open("ab") as f:
+            f.write(b"x")
+        with self.assertRaisesRegex(RuntimeError, "does not match its pin"):
+            self.write()
+        self.assertFalse((self.medium / f"aria2c-{self.arch}").exists())
+
+    def test_aria2c_without_a_pin_row_stops_the_build(self):
+        pin = self.repo / "manifests" / "fetch-aria2c.tsv"
+        pin.write_text("".join(row + "\n" for row in pin.read_text().splitlines()
+                               if not row.startswith(self.arch)))
+        with self.assertRaisesRegex(RuntimeError, "no usable source and"):
+            self.write()
+
+    def test_aria2c_without_its_licence_text_stops_the_build(self):
+        (self.repo / "assets" / "fetch" / "licenses" / "COPYING.aria2").unlink()
+        with self.assertRaisesRegex(RuntimeError, "licence text .* is missing"):
+            self.write()
+
+    def test_aria2c_without_the_zlib_licence_text_stops_the_build(self):
+        (self.repo / "assets" / "fetch" / "licenses" / "ZLIB.txt").unlink()
+        with self.assertRaisesRegex(RuntimeError, r"licence text .* is missing: .*ZLIB\.txt"):
+            self.write()
+
+    def test_aria2c_without_the_gcc_runtime_exception_stops_the_build(self):
+        (self.repo / "assets" / "fetch" / "licenses" / "GCC-RUNTIME-LIBRARY-EXCEPTION.txt").unlink()
+        with self.assertRaisesRegex(RuntimeError, r"licence text .* is missing: .*GCC-RUNTIME-LIBRARY-EXCEPTION\.txt"):
+            self.write()
+
+    def test_every_staged_aria2c_licence_is_required_on_the_image(self):
+        required = MODULE.aria2c_required_data_files(self.arch)
+        self.write()
+        for name in MODULE.FETCH_ARIA2C_LICENSES:
+            self.assertTrue(
+                (self.medium / "licenses" / "aria2c" / name).is_file(),
+                f"{name} was staged onto the medium",
+            )
+            self.assertIn(
+                f"ncz-payload/licenses/aria2c/{name}", required,
+                "the image verification demands the licence it staged",
+            )
+        self.assertIn(f"ncz-payload/aria2c-{self.arch}", required)
+        self.assertEqual(len(required), len(MODULE.FETCH_ARIA2C_LICENSES) + 1)
+
+    def test_compare_images_reports_all_exported_profile_bytes(self):
+        for name in ("desktop-hotfix.squashfs", "desktop-hotfix.overlay-manifest"):
+            (self.payload / name).write_bytes(name.encode())
+        self.write()
+        second = self.tmp / "second-export"
+        shutil.copytree(self.export, second)
+        image = self.tmp / "medium.img"
+        image.write_bytes(b"same image")
+        report = self.tmp / "compare.json"
+        command = ["bash", str(REPO / "build/compare-images.sh"), "--payload", str(self.export),
+                   str(second), "--report", str(report), str(image), str(image)]
+        same = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
+        rows = {r["asset"]: r["result"] for r in json.loads(report.read_text())["assets"]}
+        self.assertEqual(rows, {**{"payload/" + p.name: "identical" for p in self.export.iterdir()},
+                                "final.img": "identical"})
+
+        (second / "desktop.overlay-manifest").write_bytes(b"changed projection")
+        (second / "desktop-hotfix.squashfs").unlink()
+        different = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(different.returncode, 1, different.stdout + different.stderr)
+        rows = {r["asset"]: r["result"] for r in json.loads(report.read_text())["assets"]}
+        self.assertEqual(rows["payload/desktop.overlay-manifest"], "diff")
+        self.assertEqual(rows["payload/desktop-hotfix.squashfs"], "missing")
+
+    def test_stub_fetches_selected_pins_into_target_and_checks_bytes(self):
+        shutil.copy2(FETCH_SCRIPT, self.repo / "preseed" / FETCH_SCRIPT.name)
+        self.write()
+        wget = self.tmp / "wget"
+        wget.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 'GNU Wget'; exit 0; fi
+while [ "$1" != -O ]; do shift; done
+printf '%s\\n' "$3" >> "$REQUESTS"
+cp "$EXPORT/${3##*/}" "$2"
+""")
+        wget.chmod(0o755)
+        stub = (REPO / "build/iso/patch-debootstrap-stub.py").read_text()
+        begin = stub.index("# A converged marker")
+        fetch = stub[begin:stub.index("# MAGNETAR (", begin)]
+        media_roots = "/cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload"
+        fetch = fetch.replace(media_roots, '"$TEST_MEDIUM"').replace("/tmp/ncz-profile", "$PROFILE_FILE")
+        requests = self.tmp / "requests"
+        profile_file = self.tmp / "profile"
+        env = {**os.environ, "PATH": f"{self.tmp}:{os.environ['PATH']}", "TEST_MEDIUM": str(self.medium),
+               "PROFILE_FILE": str(profile_file), "EXPORT": str(self.export), "REQUESTS": str(requests),
+               "NCZ_FETCH_CONSOLES": str(self.tmp / "no-console")}
+        for profile, layers in (("server", self.server), ("desktop", ["desktop.squashfs", "desktop.overlay-manifest"])):
+            profile_file.write_text(profile + "\n")
+            requests.write_text("")
+            target = self.tmp / profile
+            staging = target / "ncz-online/ncz-payload"
+            if profile == "desktop":
+                (staging / "repo/dists").mkdir(parents=True)
+                (staging / "desktop-hotfix.squashfs").write_bytes(b"stale hotfix")
+            result = subprocess.run(["sh", "-c", fetch], env={**env, "TARGET": str(target)}, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(requests.read_text().splitlines(),
+                             [f"{self.prefix}/{name}" for name in ["base.squashfs", *layers]])
+            self.assertTrue((staging / "sqtools/unsquashfs").is_file())
+            self.assertFalse((staging / "desktop-hotfix.squashfs").exists())
+            self.assertFalse((staging / "repo").exists())
+        (self.export / "desktop.squashfs").write_bytes(b"X" * len(b"desktop.squashfs"))
+        result = subprocess.run(["sh", "-c", fetch], env={**env, "TARGET": str(self.tmp / "bad")},
+                                capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"sha256 mismatch", result.stderr)
+
+    def test_self_contained_uses_supplied_archives_and_local_pins(self):
+        supplied = self.tmp / "prebuilt"
+        supplied.mkdir()
+        for name in self.server:
+            (supplied / name).write_bytes(name.encode())
+        self.assert_pins(self.write("medium", supplied), online=False, hotfix=False)
+        self.assertFalse(self.export.exists())
+        for name in self.server:
+            self.assertEqual((self.medium / name).read_bytes(), (supplied / name).read_bytes())
+
+    def test_incomplete_hotfix_is_rejected(self):
+        (self.payload / "desktop-hotfix.squashfs").write_bytes(b"unpaired")
+        with self.assertRaisesRegex(RuntimeError, "requires both"):
+            self.write()
+
+
+class ConvergedArm64WriterTest(ConvergedWriterTest):
+    arch = "arm64"
 
 
 class ServerVariantStagingBase(unittest.TestCase):

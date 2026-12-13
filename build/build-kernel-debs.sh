@@ -1,45 +1,48 @@
 #!/bin/bash
 # build-kernel-debs.sh — debianize the staged cixmini kernel for APT/OTA.
 #
-# Produces two .debs under build/kernel-debs/:
-#   cixmini-boot_<ver>_arm64.deb           — OTA-safe systemd-boot entry hook
-#   linux-image-cixmini_<KVER>_arm64.deb    — mainline kernel (assets/kernel/mainline),
-#                                             the only PACKAGED Sky1 channel
-#   linux-headers-cixmini_<KVER>_arm64.deb  — matching headers for DKMS rebuilds
-#
-# These are the OTA-upgradable form of post-install/10-our-kernel.sh +
-# build/70-bootloader.sh. The bootloader hook is initrd-less and never wipes
-# the ESP — it only adds/updates entries for currently-installed kernels,
-# matching the validated r97/r98 boot exactly.
+# Builds the cixmini boot transition, Linux image and matching headers.
+# ncz-boot-refresh publishes the installed ESP menu.
 #
 # 2026-08-21: legacy 7.0.12-cix-sky1-next channel retired.
 # The shipping channel is named "mainline" (assets/kernel/mainline): the single
 # unified 7.3 Sky1 kernel; the DEFAULT kernel of every ncz image is named in
 # assets/kernel/default-kernel.json (one source of truth, operator 2026-11-12
 # 01:35Z). There is no edge channel
-# (retired 2026-10-05). Only mainline is packaged. linux-image-cixmini-legacy and linux-image-cixmini-lts are gone
-# from the build; the empty-transitional-package trick that used to depend on
-# the legacy channel is also gone.
+# (retired 2026-10-05). Both policy lines are packaged under their own
+# linux-image-<KVER>/linux-headers-<KVER> names so they remain co-installable.
 set -euo pipefail
 umask 022   # reproducible file modes: the version gate compares content, modes included
 
-# --print-build-rev: print the revision this tree would build and exit, before
-# anything is written.  Recognised in any argument position (it was $1 only, and
-# anywhere else the full packaging path ran, starting with rm -rf $OUT).
+# --print-build-rev: print the rNNN packaging revision this tree would build
+# for the next (mainline) line and exit, before anything is written.
+# Recognised in any argument position (it was $1 only, and anywhere else the
+# full packaging path ran, starting with rm -rf $OUT). The rNNN shape is the
+# historical CLI contract (docs/BUILD-RUNBOOK.md, test-kernel-revision-pin.sh).
+# --print-pkg-version: print the FULL per-line Debian package version
+# (<kver>+rNNN) instead: next line by default, stable with
+# BUILD_REV_OVERRIDE=stable.
 # --print-deb-epoch: print the SOURCE_DATE_EPOCH (member mtime) the debs of that
 # revision would carry and exit, also before anything is written.
 _PRINT_BUILD_REV=0
+_PRINT_PKG_VERSION=0
 _PRINT_DEB_EPOCH=0
 for _arg in "$@"; do
     case "$_arg" in
         --print-build-rev) _PRINT_BUILD_REV=1 ;;
+        --print-pkg-version) _PRINT_PKG_VERSION=1 ;;
         --print-deb-epoch) _PRINT_DEB_EPOCH=1 ;;
     esac
 done
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"   # cix-installer/
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+REPO="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"   # cix-installer/
 ASSETS="$REPO/assets/kernel"
-NPU="$REPO/assets/npu"
+# shellcheck source=lib/kernel-lines.sh
+. "$REPO/build/lib/kernel-lines.sh"
+NCZ_KL_STRICT=1
+export NCZ_KL_STRICT
+ncz_kl_validate --strict
 OUT="$REPO/build/kernel-debs"
 
 # ---------------------------------------------------------------------------
@@ -150,10 +153,18 @@ repro_finalize_root() {
 # installed on boards from the previous image and silently loses to it in apt.
 # Derive it from the staging directory name (rNNN-<kver>-...) and refuse a
 # BUILD_REV override that is older than the staged directory.
-# Read the symlink TARGET STRING (no -f): resolving it needs the NFS staging tree mounted, and
-# an unreachable mount must not silently fall back to the stale constant.
-# The staged release name is tracked in assets/kernel/mainline.release; the
-# link (build/link-kernel-mainline.sh) is read only when that file is absent.
+# The revision is PER LINE (docs/KERNEL-TWO-LINE-PLAN.md): each Sky1 line is
+# packaged at its PKG_<line>_arm64 pin from assets/kernel/KERNEL-LINES (the
+# versioned linux-image-<kver> / linux-headers-<kver> pairs are named
+# <pkg-ver>_<pkg-ver>_arm64.deb and carry exactly that version). The two lines
+# sort independently, so there is no single BUILD_REV any more.
+#
+# The mainline.deb-revision file (assets/kernel/mainline.deb-revision) still
+# guards the NEXT line only: it is the packaging revision for the release that
+# assets/kernel/mainline.release points at. It is checked against the staged
+# release directory (never older) before anything is packaged, and -- when
+# that release is the current next line -- against PKG_next_arm64 (the two
+# must agree, so a repackaging bump can never be silently ignored).
 _MAINLINE_DIR_NAME="$(sed 's/#.*//' "$REPO/assets/kernel/mainline.release" 2>/dev/null | tr -d '[:space:]')"
 if [ -z "$_MAINLINE_DIR_NAME" ]; then
     _MAINLINE_LINK="$(readlink "$REPO/assets/kernel/mainline" 2>/dev/null || true)"
@@ -184,90 +195,199 @@ if [ -e "$_DEB_REV_FILE" ]; then
         exit 1
     fi
 fi
-BUILD_REV="${BUILD_REV:-${_DEB_REV:-${_MAINLINE_REV:-r258}}}"
-if [ -n "$_MAINLINE_REV" ] && [ "${BUILD_REV#r}" -lt "${_MAINLINE_REV#r}" ] 2>/dev/null; then
-    echo "ERROR: BUILD_REV=$BUILD_REV is older than the staged kernel directory ($_MAINLINE_DIR_NAME); refusing to build a downgrade-labelled kernel deb" >&2
+# Resolve the per-line package revisions from KERNEL-LINES.
+_PKG_STABLE="$(ncz_kl_pkg stable arm64)" || { echo "ERROR: cannot resolve Sky1 stable package version" >&2; exit 1; }
+_PKG_NEXT="$(ncz_kl_pkg next arm64)" || { echo "ERROR: cannot resolve Sky1 next package version" >&2; exit 1; }
+# Extract the +rNNN packaging revision from the next-line package version
+# (<kver>+rNNN): the trailing run after the last '+'.
+_NEXT_REV=""
+case "$_PKG_NEXT" in
+    *+r[0-9]*) _NEXT_REV="${_PKG_NEXT##*+r}" ;;
+    *) _NEXT_REV="" ;;
+esac
+case "${_NEXT_REV}" in *[!0-9]*) _NEXT_REV="" ;; esac
+# A next-line pin without a usable +rNNN revision must fail CLOSED: an empty
+# _NEXT_REV used to skip the downgrade guard below and leave CIXMINI_BOOT_VER
+# falling back to the staged-directory revision (or an invalid "1.9+r").
+if [ -z "$_NEXT_REV" ]; then
+    echo "ERROR: PKG_next_arm64 ($_PKG_NEXT) carries no +rNNN packaging revision; refusing to build (cixmini-boot and the epoch freeze key on it)" >&2
     exit 1
 fi
+# The stable line sorts independently: extract its revision the same way and
+# refuse a pin without one (it can never be packaged or epoch-frozen).
+_STABLE_REV=""
+case "$_PKG_STABLE" in
+    *+r[0-9]*) _STABLE_REV="${_PKG_STABLE##*+r}" ;;
+    *) _STABLE_REV="" ;;
+esac
+case "${_STABLE_REV}" in *[!0-9]*) _STABLE_REV="" ;; esac
+if [ -z "$_STABLE_REV" ]; then
+    echo "ERROR: PKG_stable_arm64 ($_PKG_STABLE) carries no +rNNN packaging revision; refusing to build" >&2
+    exit 1
+fi
+if [ -n "$_MAINLINE_REV" ] && [ "$_NEXT_REV" -lt "${_MAINLINE_REV#r}" ] 2>/dev/null; then
+    echo "ERROR: PKG_next_arm64 ($_PKG_NEXT, revision r$_NEXT_REV) is older than the staged kernel directory ($_MAINLINE_DIR_NAME)" >&2
+    exit 1
+fi
+# Same downgrade guard for the stable line: PKG_stable_arm64 must never be
+# older than the release assets/kernel/stable.release points at.
+_STABLE_DIR_NAME="$(sed 's/#.*//' "$REPO/assets/kernel/stable.release" 2>/dev/null | tr -d '[:space:]' || true)"
+_STABLE_RELEASE_REV=""
+case "$_STABLE_DIR_NAME" in r[0-9]*-*) _STABLE_RELEASE_REV="${_STABLE_DIR_NAME%%-*}" ;; esac
+case "${_STABLE_RELEASE_REV#r}" in *[!0-9]*) _STABLE_RELEASE_REV="" ;; esac
+if [ -n "$_STABLE_RELEASE_REV" ] && [ "$_STABLE_REV" -lt "${_STABLE_RELEASE_REV#r}" ] 2>/dev/null; then
+    echo "ERROR: PKG_stable_arm64 ($_PKG_STABLE, revision r$_STABLE_REV) is older than the staged stable kernel directory ($_STABLE_DIR_NAME)" >&2
+    exit 1
+fi
+# mainline.deb-revision guards the release mainline.release points at. When
+# that release IS the current next line, a repackaging bump must not be
+# silently ignored: the versioned deb carries PKG_next_arm64, so the pin and
+# the deb-revision must agree (bump KERNEL-LINES and the ledger together with
+# the repackaging revision). A deb-revision for an older staged kver is out of
+# scope here -- it only feeds the rNNN query below.
+_NEXT_KVER="$(ncz_kl_kver next arm64)" || { echo "ERROR: cannot resolve Sky1 next KVER" >&2; exit 1; }
+_QUERY_FALLBACK_REV="${_MAINLINE_REV:-r258}"
+case "$_MAINLINE_DIR_NAME" in
+    r[0-9]*-"$_NEXT_KVER"-[0-9]*)
+        # The staged directory IS the next line: with no mainline.deb-revision the
+        # next-line packaging revision is PKG_next_arm64's, not the directory's.
+        _QUERY_FALLBACK_REV="r$_NEXT_REV"
+        if [ -n "$_DEB_REV" ] && [ "$_DEB_REV" != "r$_NEXT_REV" ]; then
+            echo "ERROR: assets/kernel/mainline.deb-revision ($_DEB_REV) disagrees with PKG_next_arm64 ($_PKG_NEXT); bump KERNEL-LINES and the ledger together with the repackaging revision" >&2
+            exit 1
+        fi ;;
+esac
 # Everything above only READS the tree.  The rNNN checks stay ahead of the
 # query on purpose: a revision this script would refuse to build is not "the
 # revision this tree would build", so the query fails exactly as the build does.
 if [ "$_PRINT_BUILD_REV" = 1 ]; then
-    printf '%s\n' "$BUILD_REV"
+    # Historical rNNN contract (docs/BUILD-RUNBOOK.md: must equal
+    # assets/kernel/mainline.deb-revision when present): the next-line
+    # packaging revision. BUILD_REV env override wins, then the repackaging
+    # file, then the staged directory. Query only -- the build itself is
+    # per-line (PKG_<line>_arm64) and never reads this value.
+    _query_rev="${BUILD_REV:-${_DEB_REV:-$_QUERY_FALLBACK_REV}}"
+    # The rNNN contract binds the OUTPUT too: _DEB_REV and _MAINLINE_REV are
+    # validated above, but a caller-supplied BUILD_REV override was not -- a
+    # full Debian version (or any non-rNNN string) used to be printed verbatim
+    # and its numeric downgrade check silently skipped. Refuse it instead.
+    case "$_query_rev" in
+        r[0-9]*) case "${_query_rev#r}" in *[!0-9]*) _query_rev="" ;; esac ;;
+        *) _query_rev="" ;;
+    esac
+    if [ -z "$_query_rev" ]; then
+        echo "ERROR: BUILD_REV=${BUILD_REV:-} is not an rNNN packaging revision; --print-build-rev reports rNNN (use --print-pkg-version for the full Debian version)" >&2
+        exit 1
+    fi
+    if [ -n "$_MAINLINE_REV" ] && [ "${_query_rev#r}" -lt "${_MAINLINE_REV#r}" ] 2>/dev/null; then
+        echo "ERROR: BUILD_REV=$_query_rev is older than the staged kernel directory ($_MAINLINE_DIR_NAME); refusing to build a downgrade-labelled kernel deb" >&2
+        exit 1
+    fi
+    printf '%s\n' "$_query_rev"
+    exit 0
+fi
+if [ "$_PRINT_PKG_VERSION" = 1 ]; then
+    # Full per-line Debian version: next line by default, stable with
+    # BUILD_REV_OVERRIDE=stable (the two-line replacement for the old
+    # full-version --print-build-rev behaviour).
+    case "${BUILD_REV_OVERRIDE:-}" in
+        stable) printf '%s\n' "$_PKG_STABLE" ;;
+        *) printf '%s\n' "$_PKG_NEXT" ;;
+    esac
     exit 0
 fi
 
-# cixmini-boot package version. BUMP THIS whenever the bootloader helper or the
-# shipped rEFInd generator (assets/refind/ncz-refind-refresh.sh) changes: apt only
-# unpacks cixmini-boot if its version is newer, and the kernel packages can upgrade
-# independently. Without a bump an installed board keeps running the STALE
-# /usr/local/sbin/ncz-refind-refresh, which rewrites refind.conf with the old
-# hard-coded efi=noruntime and re-breaks the O6/O6N RTC on every kernel refresh.
-# 1.1: board-gated efi=noruntime + generator shipped through the OTA path.
-# 1.2: generator preserves /boot/efi/vmlinuz-*-rescue through the ESP wipe and
-#      emits a menuentry for it. Without this bump an installed board keeps the
-#      1.1 generator, which deletes the rescue kernel on the next apt run.
-# 1.3: not needed for the OTA-DKMS-HEADER-FIX-2026-08-21 fix (the helper itself
-#      is unchanged). CIXMINI_BOOT_VER is bumped in lockstep with BUILD_REV
-#      only so the kernel's Depends: cixmini-boot (>= $CIXMINI_BOOT_MIN_VER) forces
-#      a re-configure of cixmini-boot, and the helper runs in the same apt
-#      transaction; the bootloader entries are correct end-of-transaction
-#      without a follow-up invocation. Behaviourally identical to 1.2+r246.
-# 1.3: comment and log-text refresh of the helper and the generator; behaviour unchanged.
-# 1.4: generator requires the rescue partition only when it was selected at
-#      install time, checks it before the ESP wipe, leaves the ESP alone while
-#      the install is still running, and reads the root PARTUUID from the GPT
-#      when blkid has none (never writes an empty root=PARTUUID=).
-# 1.5: GPT fallback requires a successful root filesystem probe.
-# 1.6: generator now prunes NVRAM rows labelled either "NCZ-OS" or the old
-#      "nclawzero (rEFInd)" and creates one entry labelled "NCZ-OS". Without
-#      this bump upgraded boards keep the 1.5 generator from /usr/local/sbin
-#      and never gain the NVRAM-entry fix.
-# 1.7: the shipped generator no longer has a Panthor boot entry or a sky1.gpu=mesa option
-#      (Mali only, operator order 2026-11-16) and keeps the rescue-partition PARTUUID
-#      fallback as separate checks. Without this bump an installed board keeps the 1.6
-#      generator from /usr/local/sbin and still writes the Panthor (Experimental) entry.
-# 1.8: the shipped generator takes the kernel series in the boot menu titles and default tokens
-#      from the kernel it boots (7.4.0-rc3-sky1-ncz -> "7.4 Mali (Default)") instead of a hard-coded
-#      "7.3". Without this bump an installed board keeps the 1.7 generator and its "7.3 Mali" titles.
-CIXMINI_BOOT_VER="1.8+$BUILD_REV"
-# What the kernel packages require. Kept at 1.2 while the helper behaviour is unchanged, so
-# the r289 kernel debs keep their published bytes (their Depends field is part of them).
-CIXMINI_BOOT_MIN_VER="1.2+$BUILD_REV"
+# cixmini-boot retires the Preview 4 writer and pulls in the shared tool. Its
+# revision follows the NEXT-line packaging revision (the default line is
+# packaged with the mainline pointer's rNNN; the stable line sorts
+# independently at its own PKG_stable_arm64 revision). _NEXT_REV is guaranteed
+# non-empty above -- no silent fallback to the staged-directory revision.
+CIXMINI_BOOT_VER="1.9+r${_NEXT_REV}"
+# The image/headers Depends floor is a constant, NOT the next-line revision: the
+# cixmini-boot payload is the same transition package at every 1.9+rNNN, so any
+# 1.9 build at or above the first two-line revision (r310) satisfies it. Tying
+# the floor to _NEXT_REV changed the bytes of the STABLE line debs on every
+# next-line bump while their version stayed the same (r315 stable vs the r316
+# next bump, 2026-12-11), so a pinned stable pair could never rebuild
+# byte-identically to its ledger row.
+CIXMINI_BOOT_MIN_VER="1.9+r310"
 
 # mtime epoch of every deb this script writes, fixed per kernel revision once its debs are
 # recorded in manifests/ncz-packages.tsv. The snapshot-derived value above moves with every
 # base.pin refresh: the r289 debs were built at the 20261005 snapshot, and after the 20261012
 # refresh the same inputs produced other bytes. NCZ_KERNEL_DEB_EPOCH overrides (one-off).
+#
+# The freeze is PER LINE: it keys on the package version of the line being
+# packaged (<kver>+rNNN), never on a single global revision. Resolving it once
+# from $_PKG_NEXT made the stable-line arms (*+r305) unreachable -- stable
+# silently inherited next's epoch, which breaks byte-reproducibility the
+# moment the two lines' frozen epochs differ. Each line resolves its own
+# epoch below and again inside the build loop.
+_SNAPSHOT_EPOCH="$SOURCE_DATE_EPOCH"
+kernel_deb_epoch() {
+    # $1 = package version (<kver>+rNNN) of the line being packaged.
+    case "$1" in
+        *+r289) printf '%s\n' 1791201600 ;;   # 2026-10-05T12:00:00Z (ledger rows for r289)
+        *+r290) printf '%s\n' 1791772496 ;;   # 2026-10-12T02:34:56Z, base.pin arm64 snapshot (ledger rows for r290)
+        # r293 was pinned (100bd157) from debs built at the 20261018T082309Z snapshot; the
+        # 20261102T082611Z re-pin (c9b4ef0d) moved every member mtime and the vendor-mirror
+        # kernel pin refused the repack (2026-11-07).  Freeze each revision when it is pinned
+        # (build/test-kernel-revision-pin.sh 3c fails otherwise).
+        *+r293) printf '%s\n' 1792311789 ;;   # 2026-10-18T08:23:09Z, base.pin arm64 snapshot (kernel-manifest.json r293)
+        *+r298) printf '%s\n' 1793607971 ;;   # 2026-11-02T08:26:11Z, base.pin arm64 snapshot (kernel-manifest.json r298)
+        *+r299) printf '%s\n' 1793607971 ;;   # 2026-11-02T08:26:11Z, base.pin arm64 snapshot (kernel-manifest.json r299)
+        # r304 was pinned but never frozen here (the 3c rule): the 2026-11-14 rebuild
+        # re-derived member mtimes and both arm64 variants died at pin-coherence /
+        # provenance-inputs.  Freeze r304 at its base.pin arm64 snapshot epoch like
+        # r298/r299 -- 1794191120 = 20261109T022520Z, the epoch the r304 pin set was
+        # built at (headers/image reproduce their pins byte-exact there; cixmini-boot
+        # re-pinned for generator drift, see its ledger row).
+        # r303 (7.4.0-rc3-sky1-ncz, the 26.10 Cygnus PR4 arm64 kernel) was staged with the
+        # r298/r299 epoch (PROVENANCE: NCZ_KERNEL_DEB_EPOCH=1793607971) but never frozen here,
+        # so a rebuild re-derived the member mtimes and produced other bytes than the ledger pins.
+        *+r303) printf '%s\n' 1793607971 ;;   # 2026-11-02T08:26:11Z, as staged (kernel-manifest.json r303)
+        *+r304) printf '%s\n' 1794191120 ;;   # 2026-11-09T02:25:20Z, base.pin arm64 snapshot (kernel-manifest.json r304)
+        # r305 is the stable-line package revision (KERNEL-LINES PKG_stable_arm64 =
+        # 7.3.5-sky1-ncz+r305).  It was pinned on 2026-11-23 (see docs/kernel/sky1-two-
+        # line-packaging-20261123.md).  Freeze it at the base.pin arm64 snapshot epoch
+        # used for the r304/r305 pair build (20261123 staging pool).
+        *+r305) printf '%s\n' 1794191120 ;;   # 2026-11-09T02:25:20Z (base.pin arm64 snapshot; stable pair)
+        # r306 (7.3.6-sky1-ncz, stable) and r307 (7.4.0-rc5-sky1-ncz, next) are the
+        # 2026-11-30 respin pair.  Frozen at the base.pin arm64 snapshot epoch they
+        # were first packaged at (2026-12-01T12:00:00Z) so a rebuild reproduces the
+        # ledger-pinned bytes (build/test-kernel-revision-pin.sh 3c).
+        *+r306) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (stable pair, ledger rows for r306)
+        *+r307) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next pair, ledger rows for r307)
+        # r308 (7.3.7-sky1-ncz) replaces r306 as the stable line (2026-11-30).  Same frozen base.pin
+        # arm64 snapshot epoch as the r306/r307 pair so the stable and next debs share one epoch.
+        *+r308) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (stable line, ledger rows for r308)
+        # r309 (7.3.8-sky1-ncz) replaces r308 as the stable line and r310 (7.4.0-rc6-sky1-ncz) replaces r307 as
+        # the next line (2026-12-07).  Same frozen base.pin arm64 snapshot epoch as the r306-r308 debs.
+        *+r309) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (stable line, ledger rows for r309)
+        *+r310) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next line, ledger rows for r310)
+        # r315 (7.3.8-sky1-ncz: dptx audio-enable fix, arm-dma350 command-link window fix, CMA 256 MB,
+        # SBSA watchdog) replaces r309 as the stable line (2026-12-11).  Same frozen base.pin arm64 epoch.
+        *+r315) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (stable line, ledger rows for r315)
+        # r316 (7.4.0-rc6-sky1-ncz: r313 source = arm-dma350 command-link window fix, plus the dptx
+        # audio-enable fix, CMA 256 MB, SBSA watchdog) replaces r310 as the next line (2026-12-11).  Same frozen epoch.
+        *+r316) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next line, ledger rows for r316)
+        *) printf '%s\n' "$_SNAPSHOT_EPOCH" ;;
+    esac
+}
 case "${NCZ_KERNEL_DEB_EPOCH:-}" in
-    '') case "$BUILD_REV" in
-            r289) SOURCE_DATE_EPOCH=1791201600 ;;   # 2026-10-05T12:00:00Z (ledger rows for r289)
-            r290) SOURCE_DATE_EPOCH=1791772496 ;;   # 2026-10-12T02:34:56Z, base.pin arm64 snapshot (ledger rows for r290)
-            # r293 was pinned (100bd157) from debs built at the 20261018T082309Z snapshot; the
-            # 20261102T082611Z re-pin (c9b4ef0d) moved every member mtime and the vendor-mirror
-            # kernel pin refused the repack (2026-11-07).  Freeze each revision when it is pinned
-            # (build/test-kernel-revision-pin.sh 3c fails otherwise).
-            r293) SOURCE_DATE_EPOCH=1792311789 ;;   # 2026-10-18T08:23:09Z, base.pin arm64 snapshot (kernel-manifest.json r293)
-            r298) SOURCE_DATE_EPOCH=1793607971 ;;   # 2026-11-02T08:26:11Z, base.pin arm64 snapshot (kernel-manifest.json r298)
-            r299) SOURCE_DATE_EPOCH=1793607971 ;;   # 2026-11-02T08:26:11Z, base.pin arm64 snapshot (kernel-manifest.json r299)
-            # r304 was pinned but never frozen here (the 3c rule): the 2026-11-14 rebuild
-            # re-derived member mtimes and both arm64 variants died at pin-coherence /
-            # provenance-inputs.  Freeze r304 at its base.pin arm64 snapshot epoch like
-            # r298/r299 -- 1794191120 = 20261109T022520Z, the epoch the r304 pin set was
-            # built at (headers/image reproduce their pins byte-exact there; cixmini-boot
-            # re-pinned for generator drift, see its ledger row).
-            # r303 (7.4.0-rc3-sky1-ncz, the 26.10 Cygnus PR4 arm64 kernel) was staged with the
-            # r298/r299 epoch (PROVENANCE: NCZ_KERNEL_DEB_EPOCH=1793607971) but never frozen here,
-            # so a rebuild re-derived the member mtimes and produced other bytes than the ledger pins.
-            r303) SOURCE_DATE_EPOCH=1793607971 ;;   # 2026-11-02T08:26:11Z, as staged (kernel-manifest.json r303)
-            r304) SOURCE_DATE_EPOCH=1794191120 ;;   # 2026-11-09T02:25:20Z, base.pin arm64 snapshot (kernel-manifest.json r304)
-        esac ;;
+    '') _EPOCH_NEXT="$(kernel_deb_epoch "$_PKG_NEXT")"
+        _EPOCH_STABLE="$(kernel_deb_epoch "$_PKG_STABLE")" ;;
     *[!0-9]*) echo "ERROR: NCZ_KERNEL_DEB_EPOCH must be an integer" >&2; exit 1 ;;
-    *) SOURCE_DATE_EPOCH="$NCZ_KERNEL_DEB_EPOCH" ;;
+    *) _EPOCH_NEXT="$NCZ_KERNEL_DEB_EPOCH"; _EPOCH_STABLE="$NCZ_KERNEL_DEB_EPOCH" ;;
 esac
+# cixmini-boot follows the next line, so the startup epoch is next's.
+SOURCE_DATE_EPOCH="$_EPOCH_NEXT"
 export SOURCE_DATE_EPOCH
 if [ "$_PRINT_DEB_EPOCH" = 1 ]; then
-    printf '%s\n' "$SOURCE_DATE_EPOCH"
+    case "${BUILD_REV_OVERRIDE:-}" in
+        stable) printf '%s\n' "$_EPOCH_STABLE" ;;
+        *) printf '%s\n' "$_EPOCH_NEXT" ;;
+    esac
     exit 0
 fi
 MAINT="NCZ <nczero@nclawzero.dev>"
@@ -285,48 +405,8 @@ MAINT="NCZ <nczero@nclawzero.dev>"
 # from a tree with no built kernel assets), but it must never be SILENT --
 # a silent fallback re-creates exactly the stale-KVER mismatch this block
 # exists to prevent. Say which source won.
-resolve_kver() {   # <channel-dir> <sidecar-name> <default>
-    local asset="$REPO/assets/kernel/$1/KVER"
-    local sidecar="$REPO/build/iso-staging-di/ncz-payload/$2"
-    local v
-    if [ -s "$asset" ]; then
-        v=$(tr -d " \t\r\n" < "$asset")
-        [ -n "$v" ] && { printf %s "$v"; return 0; }
-    fi
-    if [ -s "$sidecar" ]; then
-        v=$(tr -d " \t\r\n" < "$sidecar")
-        # HARD FAIL if the sidecar disagrees with the manifest. This fallback
-        # exists for the case where the asset KVER file is missing, but the
-        # staging directory is a build OUTPUT and routinely holds the PREVIOUS
-        # kernel: on 2026-09-04 it still read 7.2.0-sky1-ncz while the shipped
-        # kernel was 7.2.3-sky1-ncz. Warning and continuing means an ISO can be
-        # built against a kernel nobody intended, which is indistinguishable
-        # from success until the board boots the wrong thing.
-        mkver=$(sed -n 's/.*"kver": "\([^"]*\)".*/\1/p' "$ROOT/assets/kernel-manifest.json" 2>/dev/null | head -1)
-        if [ -n "$v" ] && [ -n "$mkver" ] && [ "$v" != "$mkver" ]; then
-            echo "ERROR: ISO-staging sidecar KVER ($v) disagrees with the kernel manifest ($mkver)." >&2
-            echo "       $sidecar is stale build output. Rebuild the kernel assets," >&2
-            echo "       delete build/iso-staging-di, or pass KVER_$3 explicitly." >&2
-            return 1
-        fi
-        if [ -n "$v" ]; then
-            echo "WARN: $asset absent/empty -- falling back to the ISO-staging sidecar" >&2
-            echo "      $sidecar = $v" >&2
-            echo "      That directory is a build OUTPUT and can hold a PREVIOUS KVER." >&2
-            echo "      Build the kernel assets, or pass KVER_$3 explicitly, to be sure." >&2
-            printf %s "$v"; return 0
-        fi
-    fi
-    echo "ERROR: no KVER for channel '$1' (neither $asset nor $sidecar)" >&2
-    return 1
-}
-# KVER_NEXT keeps its historical name: it is the sidecar installed systems
-# already carry. It now means "the mainline (shipping) channel KVER".
-KVER_NEXT="${KVER_NEXT:-$(resolve_kver mainline KVER_NEXT NEXT 7.2.0-sky1-ncz)}"
-KVER_NEXT=$(printf %s "$KVER_NEXT" | tr -d " \t\r\n")
-
 echo "== build-kernel-debs =="
-echo "   mainline=$KVER_NEXT  rev=$BUILD_REV"
+echo "   Sky1 lines=$(ncz_kl_all_kvers arm64 | tr '\n' ' ' )  stable=$_PKG_STABLE next=$_PKG_NEXT"
 echo "   out=$OUT"
 
 # Drift guard: verify the kernel/NPU manifest invariants before packaging the
@@ -346,279 +426,30 @@ fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d "$OUT/work.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # ----------------------------------------------------------------------
-# Shared: the OTA-safe bootloader helper (ported from 70-bootloader.sh).
-# ----------------------------------------------------------------------
-write_bootloader_helper() {
-    local dst="$1"
-    install -d "$(dirname "$dst")"
-    cat > "$dst" <<'HELPER'
-#!/bin/bash
-# cixmini-update-bootloader — OTA-safe systemd-boot entry generator.
-# Faithful to the installer's build/70-bootloader.sh, but:
-#   1. NEVER wipes the ESP (no destructive clear of loader/entries).
-#   2. Only adds/updates entries for currently-installed cixmini kernels.
-#   3. initrd-less, exactly like the validated r97/r98 boot (Sky1 kernel
-#      has ext4/nvme/smmu built-in and roots directly via root=PARTUUID).
-set -uo pipefail
-
-ESP=/boot/efi
-[ -d "$ESP" ] || { echo "cixmini-boot: no ESP at $ESP; skipping"; exit 0; }
-command -v bootctl >/dev/null 2>&1 || { echo "cixmini-boot: bootctl missing; skipping"; exit 0; }
-if ! findmnt -no FSTYPE "$ESP" 2>/dev/null | grep -qi vfat; then
-    echo "cixmini-boot: $ESP not a vfat ESP; skipping"; exit 0
-fi
-
-# Idempotent: install systemd-boot only if not already present on the ESP.
-bootctl is-installed >/dev/null 2>&1 || \
-    bootctl install --esp-path="$ESP" --no-variables >/dev/null 2>&1 || true
-mkdir -p "$ESP/loader/entries"
-
-ROOT_SRC=$(findmnt -no SOURCE / 2>/dev/null)
-ROOT_PARTUUID=$(blkid -s PARTUUID -o value "$ROOT_SRC" 2>/dev/null)
-[ -n "$ROOT_PARTUUID" ] || { echo "cixmini-boot: cannot determine root PARTUUID; aborting"; exit 0; }
-
-# MartJohnson 2026-04-30 working set for MS-R1, kept in
-# lockstep with build/70-bootloader.sh.
-# ----------------------------------------------------------------------
-# efi=noruntime is an MS-R1 firmware workaround, NOT a Sky1-wide one.
-#
-# Gate it on the actual board. MS-R1's EFI runtime services are buggy, but
-# every other Sky1 target (Radxa Orion O6/O6N, Orange Pi 6 / 6 Plus) needs
-# EFI runtime ENABLED or it boots with no RTC at all: those boards' RTCs are
-# firmware-owned and reachable only through UEFI GetTime/SetTime. On O6N the
-# clock sits behind ACPI Device (ERTC), _HID "ERTC0000", _STA = Zero (so Linux
-# never enumerates it), bit-banging a Cadence I2C at 0x04040000 that is not
-# among the buses exposed to Linux. CONFIG_RTC_DRV_EFI=y is built in, but
-# drivers/firmware/efi/efi.c registers the "rtc-efi" platform device only when
-# efi_rt_services_supported(EFI_RT_SUPPORTED_TIME_SERVICES) is true -- which
-# efi=noruntime makes false. Metal-verified on O6N (7.2.0-rc6 and 7.0.12 at
-# the time): /dev/rtc0 appears, driver rtc-efi, hctosys=1, clean boot.
-#
-# Gate on the board, not the kernel version: the board firmware, not the
-# kernel, decides whether EFI runtime is safe.
-#
-# Fail-safe: if DMI is unreadable we cannot prove we are NOT on an MS-R1, so
-# emit the workaround and favour a bootable system over a working clock.
-# ----------------------------------------------------------------------
-# NOTE: duplicated verbatim in assets/refind/ncz-refind-refresh.sh,
-# build/70-bootloader.sh and build/build-kernel-debs.sh. KEEP ALL THREE IN SYNC.
-#
-# Why not a sourced library: all three copies execute ON THE TARGET, detached from
-# this repo -- ncz-refind-refresh is installed standalone to /usr/local/sbin, and the
-# build-kernel-debs.sh copy is emitted inside a quoted heredoc into the standalone
-# /usr/lib/cixmini/cixmini-update-bootloader. A shared library would therefore need
-# its own packaging and delivery path, and a stale-or-missing copy of THAT is exactly
-# the failure mode that already bit us once with the rEFInd generator. Self-contained
-# duplication trades DRY for a delivery path that cannot silently go stale.
-ncz_efi_rt_workaround() {
-    local pn vendor
-    pn=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
-    vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)
-    if [ -z "$pn" ] && [ -z "$vendor" ]; then
-        # No DMI: a chroot or build context with /sys unmounted. We cannot prove
-        # we are not on an MS-R1, so fail safe -- but say so, because on an O6/O6N
-        # this costs the RTC until the on-target run corrects it.
-        echo "ncz_efi_rt_workaround: DMI unreadable (/sys not mounted?); assuming MS-R1" >&2
-        echo "efi=noruntime"; return
-    fi
-    # Known-good boards first: these need EFI runtime for their RTC, and the
-    # allow-list must win over the vendor fallback below so an odd/shared
-    # vendor string can never take the RTC away from them.
-    case "$pn" in
-        *"Orion O6"*|*"Orange Pi 6"*|*"OrangePi 6"*) echo ""; return ;;
-    esac
-    case "$vendor" in
-        *Radxa*|*Xunlong*|*"Shenzhen Xunlong"*) echo ""; return ;;
-    esac
-    case "$pn" in
-        MS-R1*) echo "efi=noruntime"; return ;;
-    esac
-    case "$vendor" in
-        *"Micro Computer (HK)"*) echo "efi=noruntime"; return ;;
-    esac
-    echo ""
-}
-EFI_RT_WORKAROUND="$(ncz_efi_rt_workaround)"
-
-CMDLINE="loglevel=4 console=tty0 console=ttyAMA2,115200 $EFI_RT_WORKAROUND acpi=force arm-smmu-v3.disable_bypass=0 audit_backlog_limit=8192 clk_ignore_unused keep_bootcon panic=30 module_blacklist=typec_rts5453,rts5453 video=DP-4:1920x1080@60e"
-ROOT_OPTS="root=PARTUUID=$ROOT_PARTUUID rootwait rootfstype=ext4 rw"
-SPLASH=""; [ -f /etc/kernel/cmdline.d/10-splash.conf ] && SPLASH=$(cat /etc/kernel/cmdline.d/10-splash.conf)
-VER="ncz-ota"; [ -f /usr/local/lib/cix-installer/BUILD_VERSION ] && VER=$(cat /usr/local/lib/cix-installer/BUILD_VERSION)
-
-# Discover installed cixmini kernel (must have BOTH a module tree and a vmlinuz).
-NEXT=""
-for k in $(ls /usr/lib/modules 2>/dev/null); do
-    [ -f "/boot/vmlinuz-$k" ] || continue
-    case "$k" in
-        *-sky1-ncz|*-cix-sky1-next) NEXT="$k" ;;
-    esac
-done
-
-write_entry() {
-    local name="$1" sk="$2" title="$3" k="$4" extra="$5"
-    local opts="$ROOT_OPTS $CMDLINE"
-    [ -n "$SPLASH" ] && opts="$opts $SPLASH"
-    [ -n "$extra" ] && opts="$opts $extra"
-    cat > "$ESP/loader/entries/$name.conf" <<EOF
-title   $title
-sort-key $sk
-version $k
-linux   /vmlinuz-$k
-options $opts
-EOF
-}
-
-# The single shipping kernel
-if [ -n "$NEXT" ]; then
-    rm -f "$ESP"/vmlinuz-*-cix-sky1-next 2>/dev/null || true
-    install -m 0644 "/boot/vmlinuz-$NEXT" "$ESP/vmlinuz-$NEXT"
-    write_entry cixmini-next 1-next "nclawzero (cixmini) — kernel $NEXT [edge, default] — $VER" "$NEXT" ""
-    echo "cixmini-boot: staged kernel $NEXT"
-else
-    rm -f "$ESP/loader/entries/cixmini-next.conf" "$ESP"/vmlinuz-*-cix-sky1-next 2>/dev/null || true
-fi
-
-# Rescue entry reuses the same kernel (single-kernel release).
-RESCUE="${NEXT}"
-if [ -n "$RESCUE" ]; then
-    write_entry cixmini-rescue 2-rescue "SAFE rescue (cixmini) — kernel $RESCUE rescue.target — $VER" "$RESCUE" "systemd.unit=rescue.target"
-else
-    rm -f "$ESP/loader/entries/cixmini-rescue.conf"
-fi
-
-# Safety: never leave the ESP with a default pointing at nothing.
-if [ -z "$NEXT" ]; then
-    echo "cixmini-boot: no cixmini kernels installed; leaving loader.conf untouched"
-    exit 0
-fi
-DEFAULT_ENTRY="cixmini-next"
-cat > "$ESP/loader/loader.conf" <<EOF
-default $DEFAULT_ENTRY
-timeout 5
-console-mode auto
-editor yes
-EOF
-echo "cixmini-update-bootloader: NEXT=${NEXT:-none} default=$DEFAULT_ENTRY"
-HELPER
-    chmod 0755 "$dst"
-}
-
-# ----------------------------------------------------------------------
-# Package 1: cixmini-boot
+# Package cixmini-boot as the arm64 handoff to the shared refresh.
 # ----------------------------------------------------------------------
 build_cixmini_boot() {
     local root="$WORK/cixmini-boot"
     local ver="$CIXMINI_BOOT_VER"
-    rm -rf "$root"
-    install -d "$root/DEBIAN" "$root/usr/lib/cixmini" \
-        "$root/etc/kernel/postinst.d" "$root/etc/kernel/postrm.d"
-
-    write_bootloader_helper "$root/usr/lib/cixmini/cixmini-update-bootloader"
-
-    # Ship the rEFInd generator through the OTA path too.
-    # post-install/70-bootloader.sh installs assets/refind/ncz-refind-refresh.sh
-    # to /usr/local/sbin/ncz-refind-refresh, but post-install only runs at
-    # INSTALL time. On an already-installed system the wrapper that apt invokes
-    # calls that persistent path, so without shipping it here an apt kernel
-    # upgrade would rerun the STALE generator and rewrite refind.conf with the
-    # old hard-coded efi=noruntime -- silently re-breaking the O6/O6N RTC that
-    # this package's own cmdline gating just fixed.
-    # Staged under /usr/lib (dpkg must not own /usr/local); postinst syncs it
-    # into place.
-    if [ -f "$REPO/assets/refind/ncz-refind-refresh.sh" ]; then
-        install -m 0755 "$REPO/assets/refind/ncz-refind-refresh.sh" \
-            "$root/usr/lib/cixmini/ncz-refind-refresh"
-    else
-        echo "build-kernel-debs: WARNING: assets/refind/ncz-refind-refresh.sh missing;" \
-             "cixmini-boot will not refresh the installed rEFInd generator" >&2
-    fi
-
-    # Standard kernel hooks so any future linux-image-* install triggers us too.
-    cat > "$root/etc/kernel/postinst.d/zz-cixmini-bootloader" <<'EOF'
+    install -d "$root/DEBIAN"
+    cat > "$root/DEBIAN/preinst" <<'EOF'
 #!/bin/sh
 set -e
-[ -x /usr/lib/cixmini/cixmini-update-bootloader ] && /usr/lib/cixmini/cixmini-update-bootloader || true
+if [ "$1" = upgrade ]; then /usr/lib/ncz/boot-refresh-adopt save; fi
 EOF
-    cat > "$root/etc/kernel/postrm.d/zz-cixmini-bootloader" <<'EOF'
-#!/bin/sh
-set -e
-[ -x /usr/lib/cixmini/cixmini-update-bootloader ] && /usr/lib/cixmini/cixmini-update-bootloader || true
-EOF
-    chmod 0755 "$root/etc/kernel/postinst.d/zz-cixmini-bootloader" \
-               "$root/etc/kernel/postrm.d/zz-cixmini-bootloader"
-
     cat > "$root/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
-    # Refresh the installed rEFInd generator before regenerating entries, so an
-    # OTA upgrade picks up cmdline changes (e.g. the board-gated efi=noruntime)
-    # instead of rerunning a stale copy from the original install.
-    if [ -f /usr/lib/cixmini/ncz-refind-refresh ]; then
-        mkdir -p /usr/local/sbin
-        if install -m 0755 /usr/lib/cixmini/ncz-refind-refresh \
-                /usr/local/sbin/.ncz-refind-refresh.new; then
-            mv -f /usr/local/sbin/.ncz-refind-refresh.new \
-                /usr/local/sbin/ncz-refind-refresh \
-                || echo "cixmini-boot: WARNING: could not install ncz-refind-refresh" >&2
-        else
-            rm -f /usr/local/sbin/.ncz-refind-refresh.new
-            echo "cixmini-boot: WARNING: staging ncz-refind-refresh failed" >&2
-        fi
-    fi
-    # This distro boots rEFInd, not systemd-boot. post-install/11-fix-cixmini-boot.sh
-    # keeps a stable copy of the rEFInd wrapper at
-    # /usr/local/sbin/.ncz-cixmini-update-bootloader and redirects
-    # /usr/lib/cixmini/cixmini-update-bootloader at it -- but dpkg has just
-    # overwritten that path with OUR packaged systemd-boot helper. An apt
-    # Post-Invoke hook does restore and rerun the wrapper at end of transaction,
-    # so refind.conf is eventually correct; prefer the wrapper directly here
-    # anyway rather than depend on hook ordering, and so refind.conf is refreshed
-    # even if that hook is ever absent.
-    # Restore the redirect over /usr/lib BEFORE invoking it. dpkg has just
-    # overwritten that path with our packaged systemd-boot helper, and when
-    # cixmini-boot and a linux-image-cixmini-* upgrade in the same transaction
-    # cixmini-boot is configured FIRST (the kernel depends on it) -- so every
-    # later kernel postinst would call the /usr/lib path and refresh only inert
-    # systemd-boot entries, leaving the real refind.conf stale. Putting the
-    # wrapper back here fixes it for the whole rest of the transaction and does
-    # not rely on the installer's DPkg::Post-Invoke hook being present.
-    if [ -s /usr/local/sbin/.ncz-cixmini-update-bootloader ]; then
-        # temp + atomic rename: never leave a half-written wrapper visible to a
-        # concurrently-configuring kernel postinst
-        if install -m 0755 /usr/local/sbin/.ncz-cixmini-update-bootloader \
-                /usr/lib/cixmini/.cixmini-update-bootloader.new; then
-            mv -f /usr/lib/cixmini/.cixmini-update-bootloader.new \
-                /usr/lib/cixmini/cixmini-update-bootloader \
-                || echo "cixmini-boot: WARNING: could not restore the rEFInd wrapper" >&2
-        else
-            rm -f /usr/lib/cixmini/.cixmini-update-bootloader.new
-            echo "cixmini-boot: WARNING: staging the rEFInd wrapper failed" >&2
-        fi
-    fi
-    [ -x /usr/lib/cixmini/cixmini-update-bootloader ] && /usr/lib/cixmini/cixmini-update-bootloader || true
+    /usr/lib/ncz/boot-refresh-adopt restore
+    /usr/lib/ncz/boot-refresh-queue
 fi
-exit 0
 EOF
-    chmod 0755 "$root/DEBIAN/postinst"
-
-    local isize
-    isize=$(installed_size_kb "$root")
-    # NOTE (initramfs alternation): dracut is listed FIRST, matching the form
-    # Debian adopts in bug #1114857. dracut is the primary builder as of 26.7
-    # (metal-validated on O6N 2026-08-16) and initramfs-tools is no longer
-    # shipped in the main image, surviving only in the rescue toolkit.
-    #
-    # This comment lives OUT here on purpose. It previously sat INSIDE the
-    # heredoc below, which writes DEBIAN/control verbatim -- so every '#' line
-    # was emitted as a control field and dpkg-deb refused the package with
-    # "field name '#' must be followed by colon". That bug was latent: the
-    # comment block was added with the alternation change and nothing rebuilt
-    # the kernel deb until the dracut migration forced it.
+    chmod 0755 "$root/DEBIAN/preinst" "$root/DEBIAN/postinst"
     cat > "$root/DEBIAN/control" <<EOF
 Package: cixmini-boot
 Version: $ver
@@ -626,39 +457,37 @@ Architecture: arm64
 Maintainer: $MAINT
 Section: admin
 Priority: optional
-Installed-Size: $isize
-Depends: systemd, efibootmgr, util-linux, kmod, ncz-usb-recovery
-Description: NCZ cixmini systemd-boot entry generator (OTA-safe)
- Idempotent bootloader hook that stages installed cixmini kernels to the ESP
- and writes systemd-boot loader entries (lts/next/rescue) without ever wiping
- the ESP. Invoked automatically on kernel install/upgrade/removal.
+Pre-Depends: ncz-boot-refresh (>= 1.0.0)
+Depends: ncz-usb-recovery
+Description: NCZ Sky1 boot refresh transition package
 EOF
     repro_finalize_root "$root"
-    dpkg-deb --root-owner-group --build "$root" \
-        "$OUT/cixmini-boot_${ver}_arm64.deb"
+    dpkg-deb --root-owner-group --build "$root" "$OUT/cixmini-boot_${ver}_arm64.deb"
 }
 
 # ----------------------------------------------------------------------
-# linux-image-cixmini-<channel>
+# linux-image-<KVER>
 # ----------------------------------------------------------------------
 build_kernel_deb() {
-    local channel="$1"   # mainline (only packaged channel)
+    local channel="$1"
     local kver="$2"
-    local label="$3"     # asset subdir (mainline)
-    local with_npu="$4"  # path to OOT npu .ko, or ""
-
-    # ONE KERNEL, ONE NAME (2026-08-11: no LTS or edge channel; one kernel
-    # line, now the unified 7.3). The channel suffix is gone: the package is simply
-    # linux-image-cixmini. The channel argument survives only to pick the asset
-    # subdirectory and label the build log.
-    local pkg="linux-image-cixmini"
-    local ver="$kver+$BUILD_REV"
+    local label="$3"
+    local with_npu="$4"
+    local ver="$5"
+    local pkg="linux-image-$kver"
+    local headers_pkg="linux-headers-$kver"
     local root="$WORK/$pkg"
     rm -rf "$root"
     install -d "$root/DEBIAN" "$root/boot" "$root/usr"
 
     echo "  [$channel] $kver -> $pkg ($ver)"
     install -D -m 0644 "$ASSETS/$label/Image-cixmini.bin" "$root/boot/vmlinuz-$kver"
+    # No shared /usr/lib/ncz/kernel-sha256 here: the versioned image packages are
+    # co-installable, so a fixed path would be owned by every one of them and dpkg
+    # refuses the second ("trying to overwrite").  ncz-boot-refresh reads that file
+    # only for the legacy linux-image-cixmini package; the versioned ones are
+    # verified from dpkg's own checksum records.
+
     install -D -m 0644 "$ASSETS/$label/config-$kver"       "$root/boot/config-$kver"
 
     # Modules: tgz has top-level lib/modules/... -> extract into /usr so it
@@ -687,8 +516,11 @@ build_kernel_deb() {
     # DKMS-built module lands in the same place and overrides cleanly.
     if [ -d "$ASSETS/mali/$kver" ]; then
         gm=0
-        for _ko in "$ASSETS/mali/$kver"/*.ko; do
-            [ -e "$_ko" ] || continue
+        for _mod in mali_kbase memory_group_manager protected_memory_allocator; do
+            _ko="$ASSETS/mali/$kver/$_mod.ko"
+            [ -s "$_ko" ] || { echo "ERROR: required per-KVER Mali overlay missing: $_ko" >&2; exit 1; }
+            _vm="$(modinfo -F vermagic "$_ko" 2>/dev/null | awk '{print $1}')"
+            [ "$_vm" = "$kver" ] || { echo "ERROR: Mali overlay $_ko vermagic '${_vm:-missing}' != $kver" >&2; exit 1; }
             install -D -m 0644 "$_ko" "$root/usr/lib/modules/$kver/updates/$(basename "$_ko")"
             gm=$((gm + 1))
         done
@@ -725,6 +557,11 @@ build_kernel_deb() {
         install -D -m 0644 "$with_npu" "$root/usr/lib/modules/$kver/extra/armchina_npu.ko"
         echo "    baked OOT armchina_npu.ko (vermagic $vm)"
     fi
+    local vpu_ko="$ASSETS/vpu/$kver/amvx.ko" vpu_vm
+    [ -s "$vpu_ko" ] || { echo "ERROR: required per-KVER VPU overlay missing: $vpu_ko" >&2; exit 1; }
+    vpu_vm="$(modinfo -F vermagic "$vpu_ko" 2>/dev/null | awk '{print $1}')"
+    [ "$vpu_vm" = "$kver" ] || { echo "ERROR: VPU overlay $vpu_ko vermagic '${vpu_vm:-missing}' != $kver" >&2; exit 1; }
+    install -D -m 0644 "$vpu_ko" "$root/usr/lib/modules/$kver/updates/amvx.ko"
 
     # Every out-of-tree module this package ships (updates/, extra/) must have
     # the kernel's struct module layout and vermagic. 2026-10-26 (r292): the
@@ -766,7 +603,7 @@ if [ "\$1" = configure ]; then
     if [ -d /usr/lib/modules/\$KVER ]; then
         depmod -a "\$KVER" || true
     fi
-    [ -x /usr/lib/cixmini/cixmini-update-bootloader ] && /usr/lib/cixmini/cixmini-update-bootloader || true
+    /usr/lib/ncz/boot-refresh-queue
 fi
 exit 0
 EOF
@@ -779,9 +616,9 @@ KVER="$kver"
 [ -n "\$KVER" ] || exit 0
 case "\$1" in
   remove|purge)
-    rm -f "/boot/initrd.img-\$KVER" "/boot/efi/vmlinuz-\$KVER" "/boot/efi/initrd.img-\$KVER" 2>/dev/null || true
+    rm -f "/boot/initrd.img-\$KVER" 2>/dev/null || true
     rm -rf "/usr/lib/modules/\$KVER" 2>/dev/null || true
-    [ -x /usr/lib/cixmini/cixmini-update-bootloader ] && /usr/lib/cixmini/cixmini-update-bootloader || true
+    /usr/lib/ncz/boot-refresh-queue
     ;;
 esac
 exit 0
@@ -798,12 +635,12 @@ Maintainer: $MAINT
 Section: kernel
 Priority: optional
 Installed-Size: $isize
-Depends: cixmini-boot (>= $CIXMINI_BOOT_MIN_VER), linux-headers-cixmini (= $ver), kmod, dracut | initramfs-tools | linux-initramfs-tool, systemd
+Depends: cixmini-boot (>= $CIXMINI_BOOT_MIN_VER), $headers_pkg (= $ver), kmod, dracut | initramfs-tools | linux-initramfs-tool, systemd
 Description: NCZ cixmini Linux kernel ($kver)
  Prebuilt linux-cix-sky1 kernel image + modules for the NCZ cixmini (MS-R1).
  Installs vmlinuz, the module tree$( [ -n "$with_npu" ] && echo " (incl. armchina_npu)") and config,
- then refreshes the systemd-boot entry via cixmini-boot. Depends on a
- matching linux-headers-cixmini (= $ver); that package's postinst rebuilds
+ then queues the rEFInd ESP refresh. Depends on a
+ matching $headers_pkg (= $ver); that package's postinst rebuilds
  every DKMS module against the new kernel and regenerates the initrd BEFORE
  this package's postinst runs (OTA-DKMS-HEADER-FIX-2026-08-21).
 EOF
@@ -835,16 +672,21 @@ EOF
     # which is also in package linux-image-<kver>". Declaring it beats the
     # --force-overwrite that post-install/10-our-kernel.sh has been using to
     # push past exactly this collision.
-    _OLD_NAMES="linux-image-cixmini-edge, linux-image-cixmini-lts, linux-image-cixmini-legacy, linux-image-$kver"
-    printf 'Replaces: %s\n' "$_OLD_NAMES" >> "$root/DEBIAN/control"
-    printf 'Conflicts: %s\n' "$_OLD_NAMES" >> "$root/DEBIAN/control"
-    printf 'Provides: %s\n' "$_OLD_NAMES" >> "$root/DEBIAN/control"
+    _OLD_NAMES="linux-image-cixmini, linux-image-cixmini-edge, linux-image-cixmini-lts, linux-image-cixmini-legacy"
+    {
+        printf 'Replaces: %s\n' "$_OLD_NAMES"
+        printf 'Conflicts: %s\n' "$_OLD_NAMES"
+        # NO Provides of the retired names: two versioned lines coexist, and a package that both
+        # Provides and Conflicts a name conflicts with every OTHER package providing it, so the
+        # stable and next images could never be installed together (held broken packages, arm64
+        # run 75a). Replaces + Conflicts alone still move an old board off the retired package.
+    } >> "$root/DEBIAN/control"
     repro_finalize_root "$root"
     dpkg-deb --root-owner-group --build "$root" "$OUT/${pkg}_${ver}_arm64.deb"
 }
 
 # ----------------------------------------------------------------------
-# Package 3: linux-headers-cixmini
+# Versioned linux-headers-<KVER>
 #
 # WHY THIS PACKAGE EXISTS (r246/r247, both reproduced on O6N):
 #
@@ -891,7 +733,7 @@ EOF
 #   4. Regenerate the initramfs (dracut primary, update-initramfs fallback)
 #      so the freshly-rebuilt modules get baked into the new initrd.
 #
-# linux-image-cixmini declares Depends: linux-headers-cixmini (= $ver), so
+# Each versioned linux-image-<KVER> declares its matching headers package, so
 # apt always installs the headers package FIRST in the same transaction.
 # By the time the image's own postinst runs, the build/ tree is in place
 # and DKMS modules are correct -- the image's own (now-suppressed) initrd
@@ -900,11 +742,11 @@ EOF
 # Full root cause + reproduction: docs/OTA-DKMS-HEADER-FIX-2026-08-21.md.
 # ----------------------------------------------------------------------
 build_headers_deb() {
-    local channel="$1"   # mainline (only packaged channel)
+    local channel="$1"
     local kver="$2"
-    local label="$3"     # asset subdir (mainline)
-    local pkg=linux-headers-cixmini
-    local ver="$kver+$BUILD_REV"
+    local label="$3"
+    local ver="$4"
+    local pkg="linux-headers-$kver"
     local src_tar="$ASSETS/$label/headers-cixmini.tar.zst"
     local root="$WORK/$pkg"
     rm -rf "$root"
@@ -1156,7 +998,7 @@ if [ "$need_rebuild" = "1" ]; then
     # kernel/bounds.s, and arch/$(SRCARCH)/kernel/asm-offsets.s depends on that
     # header; the header extraction did not ship kernel/bounds.c, so without
     # it make stops at prepare0 on "No rule to make target 'kernel/bounds.s'"
-    # (reproduced 2026-10-21 on a build host, logs/bounds-repro-before.txt). -k lets
+    # (reproduced 2026-10-21 on an arm64 build host, logs/bounds-repro-before.txt). -k lets
     # make carry on past that stop so the host tools this block exists to
     # produce are still built and the verdict below is taken from re-running
     # tool_usable on each tool rather than from make's exit status. Shipping
@@ -1418,6 +1260,7 @@ else
     warn "neither dracut nor update-initramfs present; initrd not regenerated"
 fi
 
+/usr/lib/ncz/boot-refresh-queue
 log "OTA-DKMS-HEADER-FIX sequence complete"
 exit 0
 POSTINST_EOF
@@ -1473,6 +1316,11 @@ Description: NCZ cixmini kernel headers ($kver) with OTA-DKMS rebuild
   vermagic on every DKMS-built accelerator module -- confirmed on O6N
   against r246 and r247. See docs/OTA-DKMS-HEADER-FIX-2026-08-21.md.
 EOF
+    {
+        printf 'Replaces: linux-headers-cixmini\n'
+        printf 'Conflicts: linux-headers-cixmini\n'
+        # no Provides: see the versioned image control (the two lines must stay co-installable)
+    } >> "$root/DEBIAN/control"
     repro_finalize_root "$root"
     dpkg-deb --root-owner-group --build "$root" "$OUT/${pkg}_${ver}_arm64.deb"
 }
@@ -1488,48 +1336,73 @@ EOF
 # The gate boots the staged Image under qemu/KVM and additionally refuses any
 # builtin driver whose PCI match table collides with an ID Sky1 itself
 # presents. See build/kvm-kernel-gate.sh for why both halves are needed.
+#
+# It runs PER LINE inside the loop below (each line boots its own staged
+# Image); there is no single mainline gate any more.
 # ---------------------------------------------------------------------------
-if [ -s "$ASSETS/mainline/Image-cixmini.bin" ]; then
-    echo ""
-    echo "== kernel boot gate =="
-    "$REPO/build/kvm-kernel-gate.sh" "$ASSETS/mainline/Image-cixmini.bin" \
-        || { echo "ERROR: kernel boot gate failed -- refusing to package this kernel." >&2; exit 1; }
-    echo ""
-fi
 
 build_cixmini_boot
 
-# ONE KERNEL TREE (2026-08-10): one Sky1 kernel tree only (26.7 shipped
-# 7.2.0-rc7-sky1-ncz; 26.10 ships 7.3.0-rc7-sky1-ncz); 7.0.12-cix-sky1-next
-# ("legacy") is superseded and its assets are gone.
-#
-# Guard on the ASSETS, not on KVER: resolve_kver falls back to the ISO-staging
-# sidecar when assets/kernel/legacy/KVER is missing, so KVER_LEGACY still
-# resolved to a stale 7.0.12 and the build died trying to package a kernel that
-# is no longer on disk. A retired channel must be skipped, not resurrected from
-# a leftover sidecar.
-#
-# Headers .deb is built in lockstep with the image. If a kernel .deb builds,
-# its matching headers-cixmini.tar.zst MUST also build -- a kernel without a
-# matching build/ tree was the entire r246/r247 defect, and silently skipping
-# the headers .deb would reproduce it on the very next OTA. Set -e in this
-# script means a failed build_headers_deb aborts the build, which is correct.
-build_kernel_deb mainline "$KVER_NEXT" mainline ""
-build_headers_deb mainline "$KVER_NEXT" mainline
+# The contract's stable and next lines are both built, each from its own
+# per-line asset directory (stable -> assets/kernel/stable, next ->
+# assets/kernel/mainline) and at its own package revision taken from the
+# PKG_<line>_arm64 pin in assets/kernel/KERNEL-LINES (never derived from a
+# single BUILD_REV). Each headers .deb is built in lockstep with its image. A
+# kernel without a matching build/ tree was the entire r246/r247 defect, and
+# silently skipping the headers .deb would reproduce it on the very next OTA.
+# Set -e in this script means a failed build_headers_deb aborts the build,
+# which is correct.
+for _line in stable next; do
+    _kver="$(ncz_kl_kver "$_line" arm64)" || { echo "ERROR: cannot resolve Sky1 $_line KVER" >&2; exit 1; }
+    _pkgver="$(ncz_kl_pkg "$_line" arm64)" || { echo "ERROR: cannot resolve Sky1 $_line package version" >&2; exit 1; }
+    # Per-line epoch freeze: each line's debs carry the mtime epoch their OWN
+    # revision was pinned at (resolved from $_pkgver, never inherited from the
+    # other line). NCZ_KERNEL_DEB_EPOCH overrides both lines (one-off).
+    case "$_line" in
+        stable) SOURCE_DATE_EPOCH="$_EPOCH_STABLE" ;;
+        *)      SOURCE_DATE_EPOCH="$_EPOCH_NEXT" ;;
+    esac
+    export SOURCE_DATE_EPOCH
+    # Per-line asset directory name: each line is packaged from its own pinned
+    # link (stable -> assets/kernel/stable, next -> assets/kernel/mainline).
+    # SKY1_KERNEL_ASSET_<line> overrides the default.
+    case "$_line" in
+        stable) _asset_default="stable" ;;
+        *)      _asset_default="mainline" ;;
+    esac
+    _asset_var="SKY1_KERNEL_ASSET_$_line"
+    _asset="${!_asset_var:-$_asset_default}"
+    [ -d "$ASSETS/$_asset" ] || { echo "ERROR: Sky1 $_line asset directory missing: $ASSETS/$_asset (P2b must stage this input; for the stable line run build/link-kernel-mainline.sh --name stable)" >&2; exit 1; }
+    [ -s "$ASSETS/$_asset/Image-cixmini.bin" ] || { echo "ERROR: Sky1 $_line image missing: $ASSETS/$_asset/Image-cixmini.bin" >&2; exit 1; }
+    "$REPO/build/kvm-kernel-gate.sh" "$ASSETS/$_asset/Image-cixmini.bin" || { echo "ERROR: Sky1 $_line KVM kernel gate failed" >&2; exit 1; }
+    echo "== Sky1 $_line: $_kver ($_pkgver) =="
+    _npu="$ASSETS/npu/$_kver/aipu.ko"
+    _vpu="$ASSETS/vpu/$_kver/amvx.ko"
+    [ -s "$_npu" ] || { echo "ERROR: required per-KVER NPU overlay missing: $_npu" >&2; exit 1; }
+    [ -s "$_vpu" ] || { echo "ERROR: required per-KVER VPU overlay missing: $_vpu" >&2; exit 1; }
+    build_kernel_deb "$_line" "$_kver" "$_asset" "$_npu" "$_pkgver"
+    build_headers_deb "$_line" "$_kver" "$_asset" "$_pkgver"
+    unset _npu _vpu _asset_var
+done
+unset _line _kver _pkgver _asset
 
 # ----------------------------------------------------------------------
-# Transitional packages: linux-image-cixmini-{edge,lts,legacy}
-#
-# 2026-08-21: the legacy channel is gone, so a board holding one of
-# the old kernel package names (edge, lts, legacy) needs to upgrade to
-# the new unified name `linux-image-cixmini`. That replacement is handled
-# by the linux-image-cixmini control's Provides+Replaces+Conflicts list
-# (see build_kernel_deb), not by an empty transitional package -- the
-# kernel deb itself owns the rename.
-#
-# No separate linux-image-cixmini-{edge,lts,legacy} package is built
-# any more.
+# The versioned image control declares the old cixmini names in its
+# Replaces/Conflicts/Provides handoff, so upgraded devices can move to both
+# co-installable package names without an overwrite failure.
 # ----------------------------------------------------------------------
+
+# Co-installable versioned packages must not own the same path.  Fail closed on any
+# shared non-directory path between the versioned image/headers debs.
+_dup="$(for _d in "$OUT"/linux-image-*_*.deb "$OUT"/linux-headers-*_*.deb; do
+            [ -f "$_d" ] && dpkg-deb -c "$_d" | awk '$1 !~ /^d/ {print $6}'
+        done | sort | uniq -d)"
+if [ -n "$_dup" ]; then
+    echo "ERROR: versioned kernel packages share file paths (not co-installable):" >&2
+    printf '  %s\n' $_dup >&2
+    exit 1
+fi
+unset _dup _d
 
 echo ""
 echo "== built debs =="

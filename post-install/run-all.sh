@@ -27,6 +27,13 @@ HOOK_DIR=${NCZ_HOOK_DIR:-/usr/local/lib/cix-installer/post-install}
 mkdir -p "$LOGDIR"
 cd "$HOOK_DIR" || exit 1
 
+record_hook_timing() {
+    local end
+    end=$(date +%s 2>/dev/null) || return 0
+    { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$end" "$((end - $2))" "$3" \
+        >> "$LOGDIR/timing.tsv"; } 2>/dev/null || true
+}
+
 # Every hook that shells out to apt inherits this. Without it debconf tries
 # Dialog, then Readline, then Teletype, fails all three inside the d-i chroot,
 # and emits three "debconf: unable to initialize frontend" lines per package —
@@ -50,7 +57,7 @@ CRITICAL_HOOK_FAILURES=""
 # and is never dispatched through lib/bounded-run.sh. Do not move it back
 # into MACHINE_HOOKS_RE (build/check-hook-registration.sh enforces single
 # registration).
-CRITICAL_OPTIONAL_HOOKS_RE='^(20-desktop|19-sinty-nm|55-greeter|60-boot-splash|72-rescue-partition|61-ncz-console-saver)\.sh$'
+CRITICAL_OPTIONAL_HOOKS_RE='^(20-desktop|19-sinty-nm|55-greeter|72-rescue-partition|61-ncz-console-saver)\.sh$'
 # 2026-09-28 arm64 ship-critical expansion: on arm64, a failure of
 # 12-sky1-firmware (no VPU codecs / DSP fw / Mali CSF) or 25-cix-proprietary
 # (no GPU userland, no NPU DKMS) is just as un-shippable as a missing greeter.
@@ -75,7 +82,7 @@ fi
 _NCZ_SYSTEM_ARCH="${_NCZ_SYSTEM_ARCH:-$(dpkg --print-architecture 2>/dev/null || true)}"
 case "$_NCZ_SYSTEM_ARCH" in
     arm64)
-        CRITICAL_OPTIONAL_HOOKS_RE='^(20-desktop|19-sinty-nm|55-greeter|60-boot-splash|72-rescue-partition|12-sky1-firmware|25-cix-proprietary|80-npu)\.sh$'
+        CRITICAL_OPTIONAL_HOOKS_RE='^(20-desktop|19-sinty-nm|55-greeter|72-rescue-partition|12-sky1-firmware|25-cix-proprietary|80-npu)\.sh$'
         ;;
     amd64|"")
         # amd64: leave CRITICAL_OPTIONAL_HOOKS_RE untouched. Empty detection
@@ -196,7 +203,18 @@ fi
 # no 61-chromium-icon.log exists. build/test-run-all-baked-allowlist.sh now runs
 # this file in baked mode against every hook on both hooks.list files and fails
 # on any ORPHAN, so the next omission fails `make` instead of shipping.
-MACHINE_HOOKS_RE="^(10-amd64-kernel|11-fix-cixmini-boot|12-sky1-firmware|13-firmware-bom|15-mesa-sky1-pin|16-mesa-gpu-2613|19-sinty-nm|20-desktop|21-flatpak-arch-filter|22-display-fix|22-locale-gen|23-base-apt-sources|23-locale-env|24-apt-sources|25-cix-proprietary|26-gpu-default-mali|27-net-caps|31-remote-access|32-quadlet-shim|33-network|34-firewall|34-fstab|35-fstrim-fix|35-ssh|36-telemetry|37-failsafe-access|37-ntp-hostname|38-recovery-container|39-usb-gpt-autofix|40-claude-code|41-usb2-rescan|43-hw-quirks|44-apple-vbt-spoof|44-rtc-sync|45-wallpaper-rotator|46-ncz-cli|46-python311|47-embedkit|47-llm-stack|48-server-variant|49-artist-pack-browser|50-brand|50-update-manager|51-ncz-tour-slides|52-vivaldi|53-chrome|54-gpu-accel|55-greeter|55-t2-firmware|56-icon-theme|56-t2-dkms|57-qotd|58-screensaver-shader|58-boot-hygiene|59-desktop-curate|59-ncz-screensavers-pkg|60-boot-splash|61-chromium-icon|62-cygnus-screensaver-default|63-ncz-idle-lock-order|64-ncz-lock-saver-plan|64-t2-power-cap|65-ncz-titlebar-buttons|66-ncz-lite-profile|67-ncz-resume-modeset|72-rescue-partition|79-dkms-prep|80-npu|81-vpu|82-mali-gpu|83-panthor-gpu|83-vpu-ffmpeg|84-vpu-mpv|84-vpu-vaapi|85-power-perf-mode|86-cix-dkms-register|87-mpam-cache-partition|88-noe-umd-venv|89-npu-embed-server|91-dbus-broker|92-apparmor-enable|93-zram-swap|94-dracut-config|95-console-font-autosize|96-setuid-audit|97-firstboot-report|98-gpu-health)\.sh$"
+# 2026-11-30: same omission again. 91-ncz-sinty-scheduler was added to
+# hooks.list.amd64 and docs/platform-inventory.tsv but NOT here, so every baked
+# amd64 install dropped it: /etc/ncz/performance.conf was never written and the
+# scheduler preference stayed unset. build/check-hook-registration.sh reported
+# "ORPHAN 91-ncz-sinty-scheduler" and build/test-run-all-baked-allowlist.sh
+# reported "baked mode orphans: 91-ncz-sinty-scheduler.sh". The hook is
+# self-gating (desktop variant only, 7.4 kernel only, and it installs nothing
+# where the kernel carries no sinty_scheduler module), so listing it here is the
+# whole fix: it exits 0 without touching anything elsewhere. The hook is mixed
+# (amd64+arm64), so the same entry now carries it on BOTH platform lists; it
+# decides the rest itself.
+MACHINE_HOOKS_RE="^(10-amd64-kernel|11-fix-cixmini-boot|12-sky1-firmware|13-firmware-bom|15-mesa-sky1-pin|16-mesa-gpu-2613|19-sinty-nm|20-desktop|21-flatpak-arch-filter|22-locale-gen|23-base-apt-sources|23-locale-env|24-apt-sources|25-cix-proprietary|26-gpu-default-mali|27-net-caps|31-remote-access|32-quadlet-shim|33-network|34-firewall|34-fstab|35-fstrim-fix|35-ssh|36-telemetry|37-failsafe-access|37-ntp-hostname|40-claude-code|44-apple-vbt-spoof|44-rtc-sync|45-wallpaper-rotator|46-ncz-cli|46-python311|47-embedkit|47-llm-stack|48-server-variant|49-artist-pack-browser|49-flavour-marker|50-brand|50-update-manager|51-ncz-tour-slides|52-vivaldi|53-chrome|54-gpu-accel|55-greeter|55-t2-firmware|56-icon-theme|56-t2-dkms|57-qotd|58-screensaver-shader|58-boot-hygiene|59-desktop-curate|59-ncz-screensavers-pkg|61-chromium-icon|62-cygnus-screensaver-default|63-ncz-idle-lock-order|64-ncz-lock-saver-plan|64-t2-power-cap|65-ncz-titlebar-buttons|66-ncz-lite-profile|67-ncz-resume-modeset|72-rescue-partition|79-dkms-prep|80-npu|81-vpu|82-mali-gpu|83-panthor-gpu|83-vpu-ffmpeg|84-vpu-mpv|84-vpu-vaapi|86-cix-dkms-register|87-mpam-cache-partition|88-noe-umd-venv|89-npu-embed-server|90-ncz-cpu-performance|91-dbus-broker|91-ncz-sinty-scheduler|92-apparmor-enable|93-zram-swap|94-dracut-config|96-setuid-audit|98-gpu-health)\.sh$"
 # 61-ncz-console-saver (Magnetar server console saver, B3 04:40Z order) is
 # deliberately NOT in the optional MACHINE_HOOKS_RE list above: its contract
 # is server-variant MANDATORY (docs/platform-inventory.tsv; the hook's own
@@ -394,14 +412,29 @@ else
     [ -r "$COMP_FILE" ] || COMP_FILE=/etc/cix-installer/COMPONENTS
     [ -r "$COMP_FILE" ] || COMP_FILE=/var/lib/cix-components/COMPONENTS
 fi
+# profile detection for desktop gating
+_PROFILE=""
+for _pf in "${NCZ_TMP:-/tmp}/ncz-profile" /etc/cix-installer/PROFILE /target/etc/cix-installer/PROFILE; do
+    [ -r "$_pf" ] && _PROFILE=$(tr -d ' \t\r\n' < "$_pf" 2>/dev/null) && break
+done
+if [ -z "$_PROFILE" ]; then
+    _PROFILE="${NCZ_VARIANT:-}"
+fi
+if [ "$_PROFILE" != "desktop" ] && [ "$_PROFILE" != "server" ]; then
+    _PROFILE="desktop"
+fi
 _CDESKTO=1; _CBRW=1; _CMGMT=1; _CRESC=1; _CWP=1
+if [ "$_PROFILE" != "desktop" ]; then
+    _CDESKTO=0
+    _CBRW=0
+    _CWP=0
+fi
 if [ -r "$COMP_FILE" ]; then
     _ck=$(tr -d ' \t\r\n' < "$COMP_FILE" 2>/dev/null || true)
-    case ",$_ck," in *",desktop,"*)            :;; *) _CDESKTO=0;; esac
-    case ",$_ck," in *",browsers,"*)           :;; *) _CBRW=0;; esac
+    # desktop token is legacy; profile is authoritative, so do not override _CDESKTO here
+    # browsers and wallpaper are desktop-only, profile is authoritative
     case ",$_ck," in *",mgmt-container,"*)     :;; *) _CMGMT=0;; esac
     case ",$_ck," in *",rescue-partition,"*)   :;; *) _CRESC=0;; esac
-    case ",$_ck," in *",wallpaper-rotator,"*)  :;; *) _CWP=0;; esac
 else
     # NOT a benign default. Until r309 the component-selector wrote its record
     # to /target during preseed/early_command, before partman had mounted the
@@ -429,7 +462,7 @@ fi
 # 85-power-perf-mode: tunes the desktop power/perf profile (it is the one
 # hook in this list with a hardware-flavoured name — the tuning it applies
 # only makes sense with a desktop session).
-_SKIP_DESKTOP_RE='^(20-desktop|22-display-fix|45-wallpaper-rotator|49-artist-pack-browser|52-vivaldi|53-chrome|55-greeter|56-icon-theme|57-qotd|59-desktop-curate|60-boot-splash|84-vpu-mpv|84-vpu-vaapi|85-power-perf-mode)\.sh$'
+_SKIP_DESKTOP_RE='^(20-desktop|45-wallpaper-rotator|49-artist-pack-browser|52-vivaldi|53-chrome|55-greeter|56-icon-theme|57-qotd|59-desktop-curate|84-vpu-mpv|84-vpu-vaapi)\.sh$'
 # 54-gpu-accel and 55-t2-firmware are deliberately NOT in this list: GPU
 # compute (ROCm/CUDA/OpenVINO) and WiFi/BT firmware are not desktop-specific
 # concerns (a headless/console install with a discrete GPU still wants
@@ -455,7 +488,7 @@ _SKIP_BROWSERS_RE='^(52-vivaldi|53-chrome)\.sh$'
 # tiers: the nspawn container (38) and the static busybox console on :2323 (37).
 # Neither is installed when the option is unticked (operator decision
 # 2026-10-14: the failsafe console is part of that install option).
-_SKIP_MGMT_RE='^(37-failsafe-access|38-recovery-container)\.sh$'
+_SKIP_MGMT_RE='^(37-failsafe-access)\.sh$'
 _SKIP_RESCUE_RE='^(72-rescue-partition)\.sh$'
 _SKIP_WALLPAPER_RE='^(45-wallpaper-rotator)\.sh$'
 # Audit every per-component skip so the install log records what was dropped
@@ -630,9 +663,14 @@ finalize_bootloader() {
         echo "============================================================"
         echo "[cix-installer] EXIT trap → finalizing bootloader"
         echo "============================================================"
+        # Flush package writes before creating the boot entry.
+        rm -f /etc/dpkg/dpkg.cfg.d/ncz-install-unsafe-io
+        sync
+        HOOK_START=$(date +%s 2>/dev/null || echo 0)
         bash "$HOOK_DIR/70-bootloader.sh" \
             2>&1 | tee "$LOGDIR/70-bootloader.log"
         BOOTLOADER_RC=${PIPESTATUS[0]}
+        record_hook_timing 70-bootloader.sh "$HOOK_START" "$BOOTLOADER_RC"
         if [ "$BOOTLOADER_RC" -ne 0 ]; then
             progress_finish FAIL "Bootloader installation failed" "$BOOTLOADER_RC"
             tty_msg "  ✗ 70-bootloader.sh FAILED rc=$BOOTLOADER_RC — log: /var/log/cix-install/70-bootloader.log"
@@ -650,9 +688,11 @@ finalize_bootloader() {
         echo "============================================================"
         echo "[cix-installer] EXIT trap → final diagnostics dump"
         echo "============================================================"
+        HOOK_START=$(date +%s 2>/dev/null || echo 0)
         bash "$HOOK_DIR/99-diagnostics.sh" \
             2>&1 | tee "$LOGDIR/99-diagnostics.log"
         DIAGNOSTICS_RC=${PIPESTATUS[0]}
+        record_hook_timing 99-diagnostics.sh "$HOOK_START" "$DIAGNOSTICS_RC"
         if [ "$DIAGNOSTICS_RC" -ne 0 ]; then
             progress_finish WARN "Final diagnostics reported errors" "$DIAGNOSTICS_RC"
             echo "[cix-installer] WARN: 99-diagnostics.sh hit errors rc=$DIAGNOSTICS_RC"
@@ -697,13 +737,8 @@ finalize_bootloader() {
 }
 trap finalize_bootloader EXIT
 
-# NCZ-INSTALL-IN-PROGRESS: while the hooks run, a package hook can call the
-# rEFInd refresh (on arm64 the cixmini-update-bootloader wrapper does, from an
-# initramfs trigger) before 72-rescue-partition.sh has written RESCUE_READY.
-# The refresh scripts leave the ESP to 70-bootloader.sh in that window when
-# this marker holds the running kernel's boot id; finalize_bootloader removes
-# it before 70-bootloader.sh runs, and on the installed system the boot id no
-# longer matches, so a left-over marker changes nothing.
+# Package refreshes wait while the installer is preparing the target.
+# finalize_bootloader clears the marker before installing ncz-boot-install.
 NCZ_INSTALL_MARK=/usr/local/lib/cix-installer/INSTALL_IN_PROGRESS
 cat /proc/sys/kernel/random/boot_id > "$NCZ_INSTALL_MARK" 2>/dev/null || rm -f "$NCZ_INSTALL_MARK"
 
@@ -737,6 +772,7 @@ for hook in $PHASE0_HOOKS; do
     # tty3. Mirror Phase 2's PIPESTATUS pattern instead.
     bash ./"$hook" 2>&1 | tee "$LOG"
     rc=${PIPESTATUS[0]}
+    record_hook_timing "$hook" "$HOOK_START" "$rc"
     HOOK_DUR=$(( $(date +%s) - HOOK_START ))
     if [ "$rc" -eq 0 ]; then
         progress_finish DONE "Diagnostic preparation complete (${HOOK_DUR}s)" 0
@@ -777,6 +813,7 @@ for hook in $REQUIRED_HOOKS; do
     set +e
     bash ./"$hook" 2>&1 | tee "$LOG"
     rc=${PIPESTATUS[0]}
+    record_hook_timing "$hook" "$HOOK_START" "$rc"
     set -e
     if [ "$rc" -ne 0 ]; then
         HOOK_DUR=$(( $(date +%s) - HOOK_START ))
@@ -843,6 +880,7 @@ for hook in $OPT_HOOKS; do
         bash ./"$hook" 2>&1 | tee "$LOG"
         rc=${PIPESTATUS[0]}
     fi
+    record_hook_timing "$hook" "$HOOK_START" "$rc"
     HOOK_DUR=$(( $(date +%s) - HOOK_START ))
     _gpu_summary=""
     if [ "$_gpu_step" = 1 ]; then

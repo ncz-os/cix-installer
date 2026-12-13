@@ -118,14 +118,14 @@ run_case "pinned image recognised with no -dbg present" 1 0 "$TMPROOT/case4" \
     'rm -f "$POOL/amd64-t2-rc7-r2-20261012/7.3.0-rc7-t2-ncz/linux-image-7.3.0-rc7-t2-ncz-dbg_7.3.0-rc7-2_amd64.deb"; stage_local "$TMPROOT/case4" r2-img 7.3.0-rc7-2'
 
 # Cases 5-6 (rc4 repin, 2026-11-07): three pool dirs share KVER 7.3.1-t2-ncz and
-# PKGVERSION 7.3.1-r295 (the 11-01 build, the build host build, its NCZ-Maintainer
+# PKGVERSION 7.3.1-r295 (the 11-01 build, the amd64 build host build, its NCZ-Maintainer
 # repack). KVER+PKGVERSION cannot pick one; the manifest's
 # staging_pool_relative must, exactly as stage-amd64-kernel.sh stages it.
 POOL3="$TMPROOT/pool3"
 mkpool_731() {
     local n
-    for n in amd64-t2-7.3.1-r295-20261101:nov01 amd64-t2-7.3.1-r295-builder-20261102:builder \
-             amd64-t2-7.3.1-r295-builder-20261102-repacked:repacked; do
+    for n in amd64-t2-7.3.1-r295-20261101:nov01 amd64-t2-7.3.1-r295-hydra-20261102:hydra \
+             amd64-t2-7.3.1-r295-hydra-20261102-repacked:repacked; do
         mkdir -p "$POOL3/${n%%:*}/7.3.1-t2-ncz"
         printf '7.3.1-t2-ncz\n' > "$POOL3/${n%%:*}/7.3.1-t2-ncz/KVER"
         printf '%s-img\n' "${n#*:}" > "$POOL3/${n%%:*}/7.3.1-t2-ncz/linux-image-7.3.1-t2-ncz_7.3.1-r295_amd64.deb"
@@ -136,7 +136,7 @@ stage_local_731() {  # <repo> <image-content>
     printf '7.3.1-t2-ncz\n' > "$1/assets/kernel/amd64-stable/KVER"
     printf '7.3.1-r295\n'   > "$1/assets/kernel/amd64-stable/PKGVERSION"
     printf '%s\n' "$2"      > "$1/assets/kernel/amd64-stable/linux-image-7.3.1-t2-ncz_7.3.1-r295_amd64.deb"
-    printf '{"kver":"7.3.1-t2-ncz","package_revision":"7.3.1-r295","staging_pool_relative":"kernel-staging/amd64-t2-7.3.1-r295-builder-20261102-repacked/7.3.1-t2-ncz"}\n' \
+    printf '{"kver":"7.3.1-t2-ncz","package_revision":"7.3.1-r295","staging_pool_relative":"kernel-staging/amd64-t2-7.3.1-r295-hydra-20261102-repacked/7.3.1-t2-ncz"}\n' \
         > "$1/assets/kernel/amd64-stable-manifest.json"
 }
 mkpool_731

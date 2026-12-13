@@ -101,5 +101,20 @@ rc=$?
 if [ "$rc" = 3 ]; then ok "lint-only exits 3, not 0 (cannot be read as a pass)"; else bad "lint-only exited $rc, expected 3"; fi
 if grep -qi "not a gate pass" "$TMP/out"; then ok "lint-only says it is not a gate pass"; else bad "lint-only output still claims a pass"; fi
 
+
+# --- native host with an unusable /dev/kvm must stop, not emulate (2026-11-30) ---
+( # shellcheck source=/dev/null
+  . "$GATE" >/dev/null 2>&1
+  g() { gate_kvm_guard "$@"; }
+  NCZ_ALLOW_TCG=0
+  g arm64 aarch64 0 1 && echo "native+unusable allowed" && exit 1
+  g amd64 x86_64 0 1 && echo "native+unusable allowed (amd64)" && exit 1
+  g arm64 aarch64 1 1 || { echo "usable kvm refused"; exit 1; }
+  g arm64 x86_64 0 1 || { echo "cross-arch refused"; exit 1; }
+  g arm64 aarch64 0 0 || { echo "no kvm at all refused"; exit 1; }
+  NCZ_ALLOW_TCG=1 g arm64 aarch64 0 1 || { echo "override ignored"; exit 1; }
+  exit 0 ) && ok "kvm guard: native host with unusable /dev/kvm stops; cross-arch, usable, absent and override pass" \
+           || bad "kvm guard"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

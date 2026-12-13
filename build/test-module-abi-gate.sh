@@ -8,7 +8,7 @@
 #      passes; this_module size drift fails; vermagic drift fails; .ko.xz is
 #      read; no reference is an input error; an empty tree fails unless
 #      --allow-empty.
-#   2. ncz-module-abi-probe (post-install/97-firstboot-report.sh) with stub
+#   2. ncz-module-abi-probe (packaging/ncz-boot-fixes) with stub
 #      modprobe/journalctl/systemd-detect-virt: a loader rejection fails, a
 #      clean load passes, a blacklisted module is a skip, real hardware is
 #      left untouched.
@@ -107,11 +107,10 @@ if [ -n "${NCZ_MODULE_ABI_GOOD_TREE:-}" ]; then
     expect "REAL: good tree passes" 0 'PASS' "$NCZ_MODULE_ABI_GOOD_TREE"
 fi
 
-# --- 2. runtime probe (extracted from 97-firstboot-report.sh) -------------
+# --- 2. packaged runtime probe ---------------------------------------------
 PROBE="$T/ncz-module-abi-probe"
-sed -n "/^cat > \/usr\/local\/sbin\/ncz-module-abi-probe <<'PROBE'$/,/^PROBE$/p" \
-    "$ROOT/post-install/97-firstboot-report.sh" | sed '1d;$d' > "$PROBE"
-tail -1 "$PROBE" | grep -q 'module-abi-probe=modules:' && ok "probe script extracted whole" || no "probe script extraction from 97-firstboot-report.sh is empty or truncated"
+cp "$ROOT/packaging/ncz-boot-fixes/root/usr/lib/ncz/ncz-module-abi-probe" "$PROBE"
+tail -1 "$PROBE" | grep -q 'module-abi-probe=modules:' && ok "packaged probe script is whole" || no "packaged probe script is missing or truncated"
 # stubs <dir> <virt rc> <modprobe body>
 stubs() {
     mkdir -p "$1"

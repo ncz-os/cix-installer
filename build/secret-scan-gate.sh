@@ -73,6 +73,11 @@ PATTERNS="$PATTERNS"'|(PASS|PASSWD|PASSWORD|PW|SECRET|TOKEN)[A-Z_]*[[:space:]]*=
 # published in docs/REMOTE-ACCESS.md; flagging them would train us to ignore
 # this gate. Site values still go in SECRET_SCAN_EXTRA.
 ALLOW="${SECRET_SCAN_ALLOW:-failsafe|recovery|rescue|diags}"
+# A terminal colour variable (PASS="\e[1;32m" in shell scripts and kernel build
+# helpers) is not a credential: the quoted-literal pattern matches it only because
+# its name contains PASS. A hit whose WHOLE value is one SGR escape sequence is
+# dropped; any other value, including one that merely starts with an escape, stays.
+ANSI_SGR='=[[:space:]]*"\\(e|033|x1[bB])\[[0-9;]*m"$'
 
 [ -n "${SECRET_SCAN_EXTRA:-}" ] && PATTERNS="$PATTERNS|$SECRET_SCAN_EXTRA"
 
@@ -83,11 +88,11 @@ scan_bytes() {   # <file> <label>
     local f="$1" label="$2"
     [ -f "$f" ] || return 0
     local n
-    n=$(LC_ALL=C grep -aoE "$PATTERNS" "$f" 2>/dev/null | grep -avE "$ALLOW" \
+    n=$(LC_ALL=C grep -aoE "$PATTERNS" "$f" 2>/dev/null | grep -avE "$ALLOW" | grep -avE "$ANSI_SGR" \
         | sort -u | head -5 | wc -l)
     if [ "$n" -gt 0 ]; then
         hit "$label ($f)"
-        LC_ALL=C grep -aoE "$PATTERNS" "$f" 2>/dev/null | grep -avE "$ALLOW" \
+        LC_ALL=C grep -aoE "$PATTERNS" "$f" 2>/dev/null | grep -avE "$ALLOW" | grep -avE "$ANSI_SGR" \
             | sort -u | head -5 \
             | sed -E 's/(.{12}).*/\1…<redacted>/' | sed 's/^/        /' >&2
     else
@@ -100,7 +105,7 @@ scan_tree() {    # <dir> <label>
     [ -d "$d" ] || return 0
     local found
     found=$(sudo -n grep -rlE "$PATTERNS" "$d" 2>/dev/null | while read -r _f; do
-        LC_ALL=C grep -aoE "$PATTERNS" "$_f" 2>/dev/null | grep >/dev/null -avE "$ALLOW" && echo "$_f"
+        LC_ALL=C grep -aoE "$PATTERNS" "$_f" 2>/dev/null | grep -avE "$ALLOW" | grep >/dev/null -avE "$ANSI_SGR" && echo "$_f"
     done | head -5)
     if [ -n "$found" ]; then
         hit "$label — files: $(echo "$found" | tr '\n' ' ')"

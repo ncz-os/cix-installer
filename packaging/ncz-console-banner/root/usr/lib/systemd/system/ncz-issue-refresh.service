@@ -1,0 +1,25 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-issue-refresh
+Description=Fill in the hardware and IP address on the login console banner
+# Type=simple ON PURPOSE, and no network-online ordering. The main process
+# polls for the first DHCP address itself (TRIES 30 x 2 s) and then follows
+# address changes; as a Type=oneshot wanted by multi-user.target it would hold
+# multi-user.target -- and graphical.target after it -- until the poll gave up.
+# Only the ExecStartPre step (hardware and a local route lookup, capped
+# by TimeoutStartSec), runs before the first login prompt: getty-pre.target is
+# ordered after this unit, so agetty never shows the waiting text for it.
+Wants=getty-pre.target
+Before=getty-pre.target
+
+[Service]
+RuntimeDirectory=ncz
+RuntimeDirectoryPreserve=yes
+Type=simple
+ExecStartPre=-/usr/lib/ncz/ncz-issue-refresh --soc
+TimeoutStartSec=15
+ExecStart=/usr/lib/ncz/ncz-issue-refresh
+
+[Install]
+WantedBy=multi-user.target

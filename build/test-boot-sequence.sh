@@ -10,7 +10,7 @@
 #  B. preseed/clock-sync.sh + preseed.cfg: clock-setup's foreground rdate is off, the helper runs detached from
 #     early_command, a silent NTP server is killed after the bound, no route exits at once, and the old
 #     year<2020 HTTP-Date refinement still happens when SNTP gives nothing.
-#  C. post-install/22-display-fix.sh: the generated detect-primary-display.sh writes the Sky1 card pin
+#  C. packaged detect-primary-display: the display detector writes the Sky1 card pin
 #     (udev master-of-seat rule + Xorg kmsdev) only on aarch64; on x86_64 it only waits for a connected output.
 #     The install-time run is arm64-only.
 #  D. post-install/33-network.sh: NetworkManager-wait-online is bounded (NM_ONLINE_TIMEOUT 5..20 s) and the
@@ -145,55 +145,29 @@ else
 fi
 
 # ---------------------------------------------------------------- C. display pin ------------------------------------
-echo "== C. 22-display-fix.sh Sky1 pin is aarch64-only"
-HOOK="$ROOT/post-install/22-display-fix.sh"
-awk "/^cat > \/usr\/local\/lib\/cix-installer\/detect-primary-display.sh <<'DET'/{f=1;next} /^DET\$/{f=0} f" "$HOOK" > "$W/det.sh"
-[ -s "$W/det.sh" ] && ok "extracted the generated detect-primary-display.sh" || bad "could not extract detect-primary-display.sh"
+echo "== C. packaged display detector Sky1 pin is aarch64-only"
+HOOK="$ROOT/packaging/ncz-boot-fixes/root/usr/lib/ncz/detect-primary-display"
+cp "$HOOK" "$W/det.sh"
+[ -s "$W/det.sh" ] && ok "packaged detect-primary-display is present" || bad "packaged detect-primary-display is missing"
 detrun() { local arch=$1 r="$W/root.$1"
     rm -rf "$r"; mkdir -p "$r/sys/class/drm/card1-eDP-1" "$r/etc/X11" "$r/etc/udev/rules.d" "$r/var/log" "$r/bin"
     echo connected > "$r/sys/class/drm/card1-eDP-1/status"
     printf '#!/bin/sh\necho %s\n' "$arch" > "$r/bin/uname"; printf '#!/bin/sh\nexit 0\n' > "$r/bin/udevadm"; chmod +x "$r/bin/"*
     sed -e "s#/sys/class/drm#$r/sys/class/drm#g" -e "s#/etc/X11#$r/etc/X11#g" -e "s#/etc/udev#$r/etc/udev#g" \
-        -e "s#/var/log#$r/var/log#g" "$W/det.sh" > "$r/det.sh"
+        -e "s#/var/log#$r/var/log#g" -e "s#/run/udev#$r/run/udev#g" "$W/det.sh" > "$r/det.sh"
     PATH="$r/bin:$PATH" timeout 60 sh "$r/det.sh"
 }
 detrun x86_64
-[ ! -e "$W/root.x86_64/etc/udev/rules.d/73-cixmini-primary-display.rules" ] && ok "x86_64: no master-of-seat udev pin written" || bad "x86_64: Sky1 udev master-of-seat pin written (MacBookPro16,1/GU502LV leak)"
+[ ! -e "$W/root.x86_64/run/udev/rules.d/73-cixmini-primary-display.rules" ] && ok "x86_64: no master-of-seat udev pin written" || bad "x86_64: Sky1 udev master-of-seat pin written (MacBookPro16,1/GU502LV leak)"
 [ ! -e "$W/root.x86_64/etc/X11/xorg.conf.d/10-cixmini-primary-display.conf" ] && ok "x86_64: no Xorg kmsdev pin written" || bad "x86_64: Sky1 Xorg kmsdev pin written"
 grep -q 'connected: card1 (eDP-1)' "$W/root.x86_64/var/log/ncz-display-detect.log" 2>/dev/null && ok "x86_64: still waits for and logs the connected output" || bad "x86_64: connected output not detected/logged"
 detrun aarch64
-grep -q 'KERNEL=="card0", TAG-="master-of-seat"' "$W/root.aarch64/etc/udev/rules.d/73-cixmini-primary-display.rules" 2>/dev/null && ok "aarch64: Sky1 pin unchanged (other cards lose master-of-seat)" || bad "aarch64: Sky1 udev pin missing"
+grep -q 'KERNEL=="card0", TAG-="master-of-seat"' "$W/root.aarch64/run/udev/rules.d/73-cixmini-primary-display.rules" 2>/dev/null && ok "aarch64: Sky1 pin unchanged (other cards lose master-of-seat)" || bad "aarch64: Sky1 udev pin missing"
 grep -q 'kmsdev" "/dev/dri/card1"' "$W/root.aarch64/etc/X11/xorg.conf.d/10-cixmini-primary-display.conf" 2>/dev/null && ok "aarch64: Xorg kmsdev pin unchanged" || bad "aarch64: Xorg pin missing"
-# the install-time run (outside the heredoc) must sit inside the arm64 branch
-python3 - "$HOOK" <<'PY' && ok "install-time detect run is arm64-only" || bad "install-time detect run is not arm64-gated"
-import re, sys
-lines = open(sys.argv[1]).read().split("\n")
-out, body = [], False
-for l in lines:
-    if l.startswith("cat > /usr/local/lib/cix-installer/detect-primary-display.sh <<"): body = True; continue
-    if body and l == "DET": body = False; continue
-    if not body: out.append(l)
-CALL = "/usr/local/lib/cix-installer/detect-primary-display.sh"
-calls = [i for i, l in enumerate(out) if re.search(r"(^|\)\s*)" + re.escape(CALL) + r"(\s*;;)?$", l.strip())]
-ok = len(calls) == 1
-for i in calls:
-    s = out[i].strip()
-    if re.match(r"(arm64\|aarch64|aarch64\|arm64|arm64)\)\s", s):
-        # case arm: the enclosing case must switch on $_ncz_arch
-        k = i
-        while k > 0 and not out[k].strip().startswith("case "): k -= 1
-        ok = ok and '"$_ncz_arch"' in out[k]
-    else:
-        # plain line: must sit inside if [ "$_ncz_arch" = "arm64" ]; then ... (no else before it)
-        k, inside = i, False
-        while k > 0:
-            k -= 1; t = out[k].strip()
-            if t in ("fi", "else"): break
-            if re.match(r'if \[ "\$_ncz_arch" = "arm64" \]', t): inside = True; break
-        ok = ok and inside
-sys.exit(0 if ok else 1)
-PY
-
+# The package no longer runs detection at install time; systemd runs it on arm64.
+UNIT="$ROOT/packaging/ncz-boot-fixes/root/usr/lib/systemd/system/cix-detect-display.service"
+grep -qx 'ConditionArchitecture=arm64' "$UNIT" && grep -qx 'ExecStart=/usr/lib/ncz/detect-primary-display' "$UNIT" \
+    && ok "display detector unit is arm64-only" || bad "display detector unit is not arm64-gated"
 # ---------------------------------------------------------------- D. wait-online ------------------------------------
 echo "== D. NetworkManager-wait-online bound"
 NET="$ROOT/post-install/33-network.sh"

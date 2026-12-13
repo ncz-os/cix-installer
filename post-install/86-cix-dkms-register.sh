@@ -43,9 +43,46 @@ fi
 INSTALLER_META=/usr/local/lib/cix-installer
 NPU_BUILD_FAILED=0
 
-KVER_NEXT=""
-[ -f "$INSTALLER_META/KVER_NEXT" ] && KVER_NEXT=$(tr -d ' \t\r\n' < "$INSTALLER_META/KVER_NEXT")
+# Register and build for EVERY installed Sky1 kernel (the KVER_NEXT sidecar may name only
+# one of the two contract kernels; the other is found on disk). One child per exact
+# kernel, so a failure on either is reported after both ran. 79-dkms-prep.sh and
+# 82-mali-gpu.sh dispatch the same way.
+if [ -z "${NCZ_SKY1_SINGLE_KVER:-}" ]; then
+    HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+    # shellcheck source=lib/sky1-kernels.sh disable=SC1091
+    . "$HERE/lib/sky1-kernels.sh"
+    _kernel_list="$(ncz_sky1_kernel_vers "$INSTALLER_META")"
+    if [ -n "$_kernel_list" ]; then
+        _dispatch_rc=0
+        while read -r _source _dispatch_kver; do
+            [ -n "$_dispatch_kver" ] || continue
+            NCZ_SKY1_SINGLE_KVER="$_dispatch_kver" "$(readlink -f "$0")" || _dispatch_rc=1
+        done <<< "$_kernel_list"
+        # Final assertion across every kernel: each shipped DKMS module (NPU, VPU, and the Mali
+        # module 82 installs) must be 'installed' for every kernel that has usable headers.
+        # Name the missing module/kernel pairs here, instead of letting ncz-boot-refresh's strict
+        # gate surprise the bootloader step later. dkms is absent only on a stripped test host.
+        if command -v dkms >/dev/null 2>&1; then
+            _missing=""
+            while read -r _source _dispatch_kver; do
+                [ -n "$_dispatch_kver" ] || continue
+                [ -f "/usr/lib/modules/$_dispatch_kver/build/Makefile" ] || continue
+                for _mod in aipu cix-vpu-driver cix-gpu-kmd; do
+                    dkms status -m "$_mod" -k "$_dispatch_kver" 2>/dev/null | grep -q ': installed' \
+                        || _missing="$_missing $_mod@$_dispatch_kver"
+                done
+            done <<< "$_kernel_list"
+            if [ -n "$_missing" ]; then
+                echo "[86] ERROR: DKMS module not installed for:$_missing" >&2
+                _dispatch_rc=1
+            fi
+        fi
+        exit "$_dispatch_rc"
+    fi
+fi
+KVER_NEXT="${NCZ_SKY1_SINGLE_KVER:-}"
 [ -n "$KVER_NEXT" ] || KVER_NEXT=$(uname -r)
+echo "[86] registering for kernel $KVER_NEXT"
 
 register() {
     local label="$1" asset="$2" pkg="$3" ver="$4"

@@ -287,6 +287,27 @@ def _server_payload_mode() -> str:
     return mode
 
 
+def _desktop_payload_mode() -> str:
+    """How a desktop medium obtains its root layers: 'medium' (default) or
+    'online'.
+
+    The default is the self-contained medium every Preview 4 desktop build
+    ships today: base.squashfs + desktop.squashfs (+ desktop.overlay-manifest)
+    ride on the medium under /ncz-payload. 'online' is the desktop twin of
+    the Magnetar server mode: the medium pins the published layers in
+    ncz-fetch-payload.manifest and the installer stub fetches and
+    sha256-verifies them at install time. The default path is byte-identical
+    to the pre-online writer.
+    """
+    default = ("online" if _variant() == "converged" and os.environ.get("NCZ_DESKTOP_PAYLOAD_BASE_URL")
+               else "medium")
+    mode = os.environ.get("NCZ_DESKTOP_PAYLOAD", default).strip().lower()
+    if mode not in ("online", "medium"):
+        raise SystemExit(
+            f"NCZ_DESKTOP_PAYLOAD must be online or medium, got {mode!r}")
+    return mode
+
+
 _LAN_HOST_PATTERNS = (
     re.compile(r"^10\."),
     re.compile(r"^192\.168\."),
@@ -303,11 +324,12 @@ def _refuse_lan_url(url: str, what: str) -> None:
 
     A medium pinned to http://10.0.2.2 (the KVM gate's host alias) or to a
     build host's LAN address installs nowhere but the build rack. The first
-    real server install (2026-10-29) died in the debootstrap stub with
+    real server install (an amd64 test host, 2026-10-29) died in the debootstrap stub with
     '[FETCH] base.squashfs attempt 1..9 failed (rc=4)' while that host was
     serving the same file at 561 MB/s. Only a publicly resolvable host may be
     pinned; anything else is a gate artifact (never shipped) or belongs in a
-    self-contained medium (NCZ_SERVER_PAYLOAD=medium).
+    self-contained medium (NCZ_SERVER_PAYLOAD=medium for server,
+    NCZ_DESKTOP_PAYLOAD=medium for desktop).
     """
     host = ""
     m = re.match(r"^[a-z]+://([^/:]+)", url, re.I)
@@ -315,18 +337,21 @@ def _refuse_lan_url(url: str, what: str) -> None:
         host = m.group(1)
     for pat in _LAN_HOST_PATTERNS:
         if pat.search(host):
+            self_contained = ("NCZ_SERVER_PAYLOAD=medium"
+                              if _variant() == "server"
+                              else "NCZ_DESKTOP_PAYLOAD=medium")
             raise RuntimeError(
                 f"FATAL: refusing to pin {what} to a LAN/loopback host ({url}).\n"
                 f"  RULE: images never carry LAN URLs.\n"
                 f"  Pin a publicly resolvable host, or build the medium\n"
-                f"  self-contained with NCZ_SERVER_PAYLOAD=medium.")
+                f"  self-contained ({self_contained}).")
 
 
 def _variant() -> str:
-    """desktop (default) or server (Magnetar)."""
+    """The profile or profile set carried by the medium."""
     v = os.environ.get("NCZ_VARIANT", "desktop").strip().lower()
-    if v not in ("desktop", "server"):
-        raise SystemExit(f"NCZ_VARIANT must be desktop or server, got {v!r}")
+    if v not in ("desktop", "server", "converged"):
+        raise SystemExit(f"NCZ_VARIANT must be desktop, server or converged, got {v!r}")
     return v
 
 
@@ -337,7 +362,7 @@ def expected_payload_names(arch: str) -> list[str]:
         "sqtools",
     ]
     # Magnetar is a server edition: no desktop layer and no desktop hotfix.
-    if _variant() == "desktop":
+    if _variant() != "server":
         names[1:1] = [
             "desktop.squashfs",
             "desktop.overlay-manifest",
@@ -486,6 +511,133 @@ def write_online_fetch_manifest(payload_dst: Path, plan: dict) -> None:
         "preseed/ncz-fetch-payload.sh before anything is used.\n"
         + "\n".join(lines) + "\n")
     log(f"    online fetch manifest staged: {manifest.name} "
+        f"({len(lines)} pinned artifacts)")
+
+
+def desktop_online_fetch_plan(arch: str, payload_dir: Path) -> dict:
+    """The pinned online artifacts for a DESKTOP image (NCZ_DESKTOP_PAYLOAD=online).
+
+    Unlike the server plan (server_online_fetch_plan), these are not build
+    inputs passed on the environment: they are the layers the build just made,
+    read from the staged payload node and pinned by the URL they are published
+    under (NCZ_DESKTOP_PAYLOAD_BASE_URL, per-file overrides for gates/local
+    testing). The installer fetches exactly these bytes, verifies the sha256,
+    and extracts base + desktop from the fetched staging location with the same
+    failure behaviour (refuse on sha mismatch, bounded retries) it uses for the
+    server medium. The layers stay required together: the stub applies
+    desktop.squashfs only when desktop.overlay-manifest is present, so a
+    desktop medium publishes all three as one unit.
+    """
+    base = os.environ.get("NCZ_DESKTOP_PAYLOAD_BASE_URL", "").strip()
+    base = base.rstrip("/")
+    payload_dir = Path(payload_dir)
+
+    def name_url(name: str, env: str, default: str) -> tuple[str, str]:
+        src = payload_dir / name
+        if not src.is_file():
+            raise RuntimeError(
+                f"FATAL: desktop variant needs {payload_dir} carrying {name} "
+                "(the layers stage builds it)")
+        url = os.environ.get(env, "").strip()
+        if not url:
+            if not base:
+                raise RuntimeError(
+                    f"FATAL: NCZ_DESKTOP_PAYLOAD=online needs "
+                    f"{env} (or NCZ_DESKTOP_PAYLOAD_BASE_URL) for {name}; "
+                    "refusing to build an online desktop medium without a "
+                    "published URL for every layer")
+            url = f"{base}/{default}"
+        return url, sha256_file(src)
+
+    base_url, base_sha = name_url("base.squashfs", "NCZ_BASE_URL", "base.squashfs")
+    desktop_url, desktop_sha = name_url(
+        "desktop.squashfs", "NCZ_DESKTOP_URL", "desktop.squashfs")
+    manifest_url, manifest_sha = name_url(
+        "desktop.overlay-manifest", "NCZ_DESKTOP_MANIFEST_URL",
+        "desktop.overlay-manifest")
+    plan = {
+        "payload_name": "base.squashfs",
+        "payload_url": base_url,
+        "payload_sha256": base_sha,
+        "desktop_name": "desktop.squashfs",
+        "desktop_url": desktop_url,
+        "desktop_sha256": desktop_sha,
+        "manifest_name": "desktop.overlay-manifest",
+        "manifest_url": manifest_url,
+        "manifest_sha256": manifest_sha,
+    }
+    for _key, _what in (("payload_url", "base.squashfs"),
+                       ("desktop_url", "desktop.squashfs"),
+                       ("manifest_url", "desktop.overlay-manifest")):
+        _refuse_lan_url(plan[_key], _what)
+    # The hotfix layer is optional (stage-ncz-payload.py stages it only when
+    # assets/squashfs/desktop-hotfix.squashfs exists). When it is in the staged
+    # payload node it is treated like the other layers: published off the
+    # medium and pinned here. The stub applies it as a delta over the desktop
+    # layer from the same fetched tree ($SQDIR/$ROLE-hotfix.squashfs), so it
+    # must ride on the same URL scheme.
+    hotfix_src = payload_dir / "desktop-hotfix.squashfs"
+    hotfix_manifest_src = payload_dir / "desktop-hotfix.overlay-manifest"
+    if hotfix_src.is_file():
+        hotfix_url, hotfix_sha = name_url(
+            "desktop-hotfix.squashfs", "NCZ_DESKTOP_HOTFIX_URL",
+            "desktop-hotfix.squashfs")
+        plan["hotfix_name"] = "desktop-hotfix.squashfs"
+        plan["hotfix_url"] = hotfix_url
+        plan["hotfix_sha256"] = hotfix_sha
+        _refuse_lan_url(hotfix_url, "desktop-hotfix.squashfs")
+        if hotfix_manifest_src.is_file():
+            hmf_url, hmf_sha = name_url(
+                "desktop-hotfix.overlay-manifest", "NCZ_DESKTOP_HOTFIX_MANIFEST_URL",
+                "desktop-hotfix.overlay-manifest")
+            plan["hotfix_manifest_name"] = "desktop-hotfix.overlay-manifest"
+            plan["hotfix_manifest_url"] = hmf_url
+            plan["hotfix_manifest_sha256"] = hmf_sha
+            _refuse_lan_url(hmf_url, "desktop-hotfix.overlay-manifest")
+    return plan
+
+
+def write_desktop_online_manifest(payload_dst: Path, plan: dict) -> None:
+    """Emit the desktop manifest ncz-fetch-payload.sh consumes.
+
+    Same TSV shape as the server manifest: name <TAB> url <TAB> sha256 <TAB>
+    mode. The pinned layers are 'file' mode: they land beside the fetch
+    helper in the staging root exactly where the r159 stub looks for them
+    ($SQDIR/<name>), so the stub needs no change -- it applies the desktop
+    delta and its overlay manifest from the fetched tree exactly as it does
+    from /cdrom/ncz-payload. The hotfix pair is present only when the build
+    produced desktop-hotfix.squashfs (it is optional).
+    """
+    helper = REPO_ROOT / "preseed" / "ncz-fetch-payload.sh"
+    if not helper.is_file():
+        raise RuntimeError(
+            f"FATAL: desktop online variant needs {helper} on the medium so "
+            f"the debootstrap stub can fetch the payload")
+    shutil.copy2(str(helper), str(payload_dst / helper.name))
+    (payload_dst / helper.name).chmod(0o755)
+    lines = [
+        f"{plan['payload_name']}\t{plan['payload_url']}\t"
+        f"{plan['payload_sha256']}\tfile",
+        f"{plan['desktop_name']}\t{plan['desktop_url']}\t"
+        f"{plan['desktop_sha256']}\tfile",
+        f"{plan['manifest_name']}\t{plan['manifest_url']}\t"
+        f"{plan['manifest_sha256']}\tfile",
+    ]
+    if plan.get("hotfix_name"):
+        lines.append(
+            f"{plan['hotfix_name']}\t{plan['hotfix_url']}\t"
+            f"{plan['hotfix_sha256']}\tfile")
+    if plan.get("hotfix_manifest_name"):
+        lines.append(
+            f"{plan['hotfix_manifest_name']}\t{plan['hotfix_manifest_url']}\t"
+            f"{plan['hotfix_manifest_sha256']}\tfile")
+    manifest = payload_dst / "ncz-fetch-payload.manifest"
+    manifest.write_text(
+        "# ncz-fetch-payload manifest v1\n"
+        "# name<TAB>url<TAB>sha256<TAB>mode -- verified by "
+        "preseed/ncz-fetch-payload.sh before anything is used.\n"
+        + "\n".join(lines) + "\n")
+    log(f"    desktop online fetch manifest staged: {manifest.name} "
         f"({len(lines)} pinned artifacts)")
 
 
@@ -806,8 +958,15 @@ def _asset_kernel_ignore(base_dir: str, names: list[str]) -> list[str]:
     # (the installer installs from the /cdrom pool), and shipping them made the
     # provenance gate fail their shas -- prune the directory by exact name.
     exact = ("debs",)
+    # The extracted kernel headers (headers-dir) carry the upstream selftests tree,
+    # which holds test signing keys (tools/testing/selftests/sgx/sign_key.pem) and
+    # test scripts. Nothing on the medium uses them and the shipped-secret scan
+    # refuses a private-key file, so prune <...>/tools/testing/selftests.
+    selftests = (os.path.basename(base_dir.rstrip("/")) == "testing"
+                 and os.path.basename(os.path.dirname(base_dir.rstrip("/"))) == "tools")
     return [n for n in names
             if n in exact
+            or (selftests and n == "selftests")
             or any(fnmatch.fnmatchcase(n, pat) for pat in patterns)]
 
 
@@ -880,6 +1039,13 @@ def stage_ssplugin_deb(assets_dst: Path, arch: str,
     want = pin.get(f"NCZ_SSPLUGIN_SHA256_{arch}", "")
     src = staged_dir / name
     if not src.is_file():
+        if os.environ.get("NCZ_SSPLUGIN_ALLOW_MISSING"):
+            # Unit-test escape: the writer is loaded from a tree with the
+            # plugin pinned but not built on this host. Production builds
+            # never set this; a missing deb on a real build host is fatal.
+            log(f"    WARNING: screensaver plugin {name} not staged "
+                f"(NCZ_SSPLUGIN_ALLOW_MISSING set)")
+            return None
         raise RuntimeError(
             f"FATAL: {src} missing; run build/stage-screensaver-plugin.sh {arch} "
             f"on the build host (pin: {lock})")
@@ -939,13 +1105,148 @@ def stage_console_saver(assets_dst: Path, arch: str) -> str | None:
     return ", ".join(names)
 
 
+def build_server_archives(assets_dir: Path, bundle: Path, pool: Path) -> tuple[list[str], Path]:
+    """Package the server runtime assets and offline apt mirror in installer layout."""
+    present = [name for name in SERVER_ONLINE_ASSET_DIRS if (assets_dir / name).is_dir()]
+    if not present:
+        raise RuntimeError(f"FATAL: no server runtime assets staged under {assets_dir}")
+    make_targz(assets_dir.parent, [f"assets/{name}" for name in present], bundle)
+    mirror, _ = offline_mirror_root()
+    make_targz(mirror, ["dists", "pool"], pool, arc_prefix=SERVER_POOL_REPO_DIR + "/", compresslevel=1)
+    return present, mirror
+
+
+FETCH_ARIA2C_LICENSES = ("COPYING.aria2", "LICENSE.OpenSSL.aria2", "LICENSE.openssl",
+                         "COPYRIGHT.musl", "ZLIB.txt",
+                         "GCC-RUNTIME-LIBRARY-EXCEPTION.txt", "NOTICE.aria2c")
+
+
+def aria2c_required_data_files(arch: str) -> list[str]:
+    """The aria2c binary and every licence text a medium must carry for ARCH.
+
+    stage_fetch_aria2c() stages exactly FETCH_ARIA2C_LICENSES; the finished
+    image is then re-read for each of them, so a missing licence text fails
+    the build instead of shipping an under-attributed binary.
+    """
+    return [f"ncz-payload/aria2c-{arch}"] + [
+        f"ncz-payload/licenses/aria2c/{name}" for name in FETCH_ARIA2C_LICENSES
+    ]
+
+
+def stage_fetch_aria2c(medium_dir: Path, arch: str) -> dict:
+    """Copy the pinned static aria2c for ARCH beside the fetch helper.
+
+    The binary is the committed assets/fetch/aria2c-<arch>; its sha256 and
+    size are pinned in manifests/fetch-aria2c.tsv (build recipe:
+    build/build-aria2c-static.sh). Nothing is downloaded here. A missing
+    pin, a missing binary or one whose bytes differ from the pin stops the
+    image build: the medium must never carry an aria2c other than the pinned
+    one. The licence texts that have to travel with the binary are staged
+    under licenses/aria2c/.
+    """
+    pin = REPO_ROOT / "manifests" / "fetch-aria2c.tsv"
+    if not pin.is_file():
+        raise RuntimeError(f"FATAL: aria2c pin file missing: {pin}")
+    rows = {}
+    for line in pin.read_text().splitlines():
+        if line and not line.startswith("#"):
+            fields = line.split("\t")
+            rows[fields[0]] = fields
+    row = rows.get(arch)
+    if row is None or len(row) != 4 or "source" not in rows:
+        raise RuntimeError(f"FATAL: {pin} has no usable source and {arch} rows")
+    src = REPO_ROOT / row[1]
+    if not src.is_file():
+        raise RuntimeError(
+            f"FATAL: pinned aria2c for {arch} is missing: {src} "
+            f"(build it with build/build-aria2c-static.sh; it is never downloaded)")
+    got, size = sha256_file(src), src.stat().st_size
+    if got != row[2] or str(size) != row[3]:
+        raise RuntimeError(
+            f"FATAL: {src} does not match its pin in {pin.name}: "
+            f"sha256 {got} size {size}, pinned {row[2]} size {row[3]}")
+    dst = medium_dir / f"aria2c-{arch}"
+    shutil.copy2(src, dst)
+    dst.chmod(0o755)
+    lic_dst = medium_dir / "licenses" / "aria2c"
+    lic_dst.mkdir(parents=True, exist_ok=True)
+    for name in FETCH_ARIA2C_LICENSES:
+        lic = REPO_ROOT / "assets" / "fetch" / "licenses" / name
+        if not lic.is_file():
+            raise RuntimeError(f"FATAL: licence text for the staged aria2c is missing: {lic}")
+        shutil.copy2(lic, lic_dst / name)
+    log(f"    staged aria2c-{arch} {rows['source'][1]} ({size} bytes, sha256 {got[:12]}...) "
+        f"and its licence texts")
+    return {"path": dst.name, "version": rows["source"][1], "sha256": got, "size": size}
+
+
+def stage_converged_payload(payload_dir: Path, medium_dir: Path, arch: str,
+                            work_dir: Path, server_dir: Path | None) -> dict:
+    """Write the shared base and ordered profile pins from the bytes being shipped."""
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location("converged_manifest",
+                                   Path(__file__).resolve().parents[1] / "converged-manifest.py")
+    if spec is None or spec.loader is None:
+        raise RuntimeError("FATAL: cannot load converged manifest generator")
+    generator = module_from_spec(spec)
+    spec.loader.exec_module(generator)
+
+    online = _desktop_payload_mode() == "online"
+    prefix = ""
+    if online:
+        prefix = generator.published_prefix(os.environ.get("NCZ_DESKTOP_PAYLOAD_BASE_URL", ""))
+    desktop = ["desktop.squashfs", "desktop.overlay-manifest"]
+    hotfix = ["desktop-hotfix.squashfs", "desktop-hotfix.overlay-manifest"]
+    if any((payload_dir / name).is_file() for name in hotfix):
+        if not all((payload_dir / name).is_file() for name in hotfix):
+            raise RuntimeError("FATAL: converged desktop hotfix requires both layer and overlay manifest")
+        desktop.extend(hotfix)
+    server = [f"ncz-assets-{arch}.tar.gz", f"ncz-pool-{arch}.tar.gz"]
+    if server_dir is None:
+        server_dir = work_dir
+        build_server_archives(medium_dir / "assets", server_dir / server[0], server_dir / server[1])
+
+    base = "base.squashfs"
+    if online:
+        pin_root = payload_dir
+    else:
+        for name in server:
+            shutil.copy2(server_dir / name, medium_dir / name)
+        pin_root = server_dir = medium_dir
+    urls = {name: f"{prefix}/{name}" for name in [base, *desktop, *server]} if online else {}
+    generator.generate(pin_root, medium_dir, base, desktop, server, urls, server_root=server_dir)
+    manifests = {key: json.loads((medium_dir / f"{key}.manifest.json").read_text())
+                 for key in ("medium", "desktop", "server")}
+
+    # d-i has no JSON parser. Its profile TSV is a projection of the exact
+    # generated pins, including the base as the first verified file.
+    for profile in ("desktop", "server"):
+        (medium_dir / f"profile-{profile}.tsv").write_text(generator.profile_tsv(manifests[profile]))
+    helper = REPO_ROOT / "preseed" / "ncz-fetch-payload.sh"
+    shutil.copy2(helper, medium_dir / helper.name)
+    (medium_dir / helper.name).chmod(0o755)
+    # The helper's first-choice downloader; it looks for aria2c-<arch> beside
+    # itself and falls back to wget when the binary is absent or does not run.
+    stage_fetch_aria2c(medium_dir, arch)
+
+    export_dir = os.environ.get(ASSETS_EXPORT_ENV, "").strip()
+    if online and export_dir:
+        for pin in [manifests["medium"]["base"], *manifests["desktop"]["layers"]]:
+            export_assets_bundle(payload_dir / pin["path"], Path(export_dir), pin["sha256"], "layer")
+        for pin in manifests["server"]["layers"]:
+            export_assets_bundle(server_dir / pin["path"], Path(export_dir), pin["sha256"], "archive")
+    return manifests
+
+
 def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
                            patched_udeb: Path | None, preseed_dir: Path | None,
                            allow_missing_stub: bool = False,
                            post_install_dir: Path | None = None,
                            build_version: str | None = None,
                            online_work_dir: Path | None = None,
-                           gate_path: Path | None = None) -> dict:
+                           gate_path: Path | None = None,
+                           server_payload_dir: Path | None = None) -> dict:
     """Same shape as write-image.py's stage_ncz_payload(), corrected
     for the hotfix/busybox staleness bug documented above."""
     if not payload_dir.is_dir():
@@ -962,8 +1263,26 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
             f"FATAL: server variant, but the payload dir {payload_dir} carries "
             f"base.squashfs -- a desktop or stale payload node; a server medium "
             f"must not ship the base layer (it is fetched from NCZ_PAYLOAD_URL)")
+    # DESKTOP online (NCZ_DESKTOP_PAYLOAD=online): the root layers leave the
+    # medium and are published as separate files; they are pinned, not copied.
+    # The medium keeps sqtools (it unpacks the downloaded layers) and everything
+    # else exactly as the default medium does. The layers stay required
+    # together in the published set -- the stub applies desktop.squashfs only
+    # with desktop.overlay-manifest, so all three are published as one unit.
+    # When the build also produced desktop-hotfix.squashfs (optional), it and
+    # its manifest leave the medium with them.
+    desktop_online = (_variant() != "server"
+                      and _desktop_payload_mode() == "online")
+    off_medium = {"base.squashfs", "desktop.squashfs", "desktop.overlay-manifest"}
+    for name in ("desktop-hotfix.squashfs", "desktop-hotfix.overlay-manifest"):
+        if desktop_online and (payload_dir / name).is_file():
+            off_medium.add(name)
+    skipped_online = []
     staged = []
     for name in expected_payload_names(arch):
+        if desktop_online and name in off_medium:
+            skipped_online.append(name)
+            continue
         src = payload_dir / name
         if not src.exists():
             continue
@@ -973,12 +1292,15 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
         else:
             shutil.copy2(str(src), str(dst))
         staged.append(name)
+    if skipped_online:
+        log(f"    desktop variant: {skipped_online} leave the medium "
+            f"(published, pinned in the fetch manifest)")
     log(f"    ncz-payload tree staged: {staged}")
 
     # The variant marker, written for BOTH variants in BOTH payload modes. A
     # SELF-CONTAINED server medium (NCZ_SERVER_PAYLOAD=medium) has no fetch
     # manifest, and the installer used to fall through to the desktop
-    # component dialog on it (operator defect, a test machine 2026-11-08). Every
+    # component dialog on it (operator defect, a T2 test laptop 2026-11-08). Every
     # consumer (preseed/ncz-ui.sh ncz_ui_variant, preseed/component-selector.sh,
     # post-install/lib/ncz-brand.sh) reads MEDIUM_VARIANT=server as the
     # explicit signal; the manifest stays a second signal for online media.
@@ -996,8 +1318,23 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
     # before anything is extracted, so its absence here is the intended state,
     # not a broken payload dir. sqtools (the arch-matched static unsquashfs)
     # still has to be there: it is what unpacks the file we just downloaded.
-    for required in (("sqtools",) if (_variant() == "server" and not self_contained)
-                     else ("base.squashfs", "sqtools")):
+    # DESKTOP online takes the same shape with its own layers: base.squashfs,
+    # desktop.squashfs and desktop.overlay-manifest are fetched, not staged;
+    # sqtools still rides on the medium to unpack them.
+    if _variant() == "server" and not self_contained:
+        required_on_medium = ("sqtools",)
+    elif desktop_online:
+        required_on_medium = ("sqtools",)
+        for name in ("base.squashfs", "desktop.squashfs",
+                     "desktop.overlay-manifest"):
+            if not (payload_dir / name).is_file():
+                raise RuntimeError(
+                    f"FATAL: desktop online medium needs {payload_dir} carrying "
+                    f"{name} to publish it; refusing to build a medium that "
+                    f"cannot install")
+    else:
+        required_on_medium = ("base.squashfs", "sqtools")
+    for required in required_on_medium:
         if required not in staged:
             raise RuntimeError(
                 f"FATAL: payload dir {payload_dir} has no {required} -- "
@@ -1006,6 +1343,14 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
             )
 
     receipt = {"staged_files": staged}
+    if desktop_online:
+        # The root layers are OFF the medium: they are published files pinned
+        # in the receipt and in ncz-fetch-payload.manifest. The install-time
+        # stub needs them together -- desktop.squashfs is applied only when
+        # desktop.overlay-manifest is present -- so they stay required in the
+        # published set even though none of them rides on the medium.
+        receipt["desktop_payload"] = "online"
+        receipt["desktop_layers_off_medium"] = skipped_online
 
     # The patched debootstrap udeb is NOT optional decoration. It carries the
     # r159 stub that replaces /usr/sbin/debootstrap, and that stub is the one
@@ -1064,28 +1409,10 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
     # tree.  late.sh therefore kept whatever happened to be baked into the
     # base image: on the first real AMD64/T2 installs that meant no rescue
     # rootfs at all, while 72-rescue-partition.sh and the bootloader require
-    # one.  It also let 70-bootloader.sh drift from the shared rEFInd script it
-    # invokes.  Stage and validate both inputs as one coherent payload.
+    # one. The installed ESP writer is supplied by ncz-boot-refresh.
     assets_dst = ncz_payload_dst / "assets"
     refind_src = REPO_ROOT / "assets" / "refind"
-    # amd64 ships the ADD-ONLY kernel hooks (2026-11-02): zz1 adds the newly
-    # installed kernel to the menu without wiping it, zz2 is the promote guard
-    # that may only move default_selection under an operator pin. Both are
-    # required here: 70-bootloader.sh installs whatever is staged, and a
-    # missing zz2 would silently reintroduce "no way to pin the default".
-    #
-    # NOTE: this is a FLAT tuple of bare FILENAMES, not (name, script) pairs.
-    # Its only consumers are the two below -- a "does this file exist" scan and
-    # list() for the manifest -- so every element is a str and order is
-    # irrelevant. A review has misread it as pairs and concluded that adding
-    # zz2 "breaks unpacking"; there is no unpacking. Adding a name here is
-    # therefore just: add a string.
-    required_refind = (
-        ("refind_x64.efi", "ncz-refind-refresh-amd64.sh",
-         "zz1-ncz-refind-refresh-amd64", "zz2-ncz-refind-promote-guard")
-        if arch == "amd64"
-        else ("refind_aa64.efi", "ncz-refind-refresh.sh")
-    )
+    required_refind = ("refind_x64.efi",) if arch == "amd64" else ("refind_aa64.efi",)
     missing_refind = [name for name in required_refind
                       if not (refind_src / name).is_file()]
     if missing_refind:
@@ -1137,7 +1464,7 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
     # produced it -- build/build-npu-ssdt.sh was only reachable from
     # build/stage-canonical-assets.sh, which no stage calls -- so two releases
     # shipped a medium whose assets/npu/ held the .asl but no .aml, and
-    # post-install/80-npu.sh then had nothing to inject. Result on a test machine
+    # post-install/80-npu.sh then had nothing to inject. Result on an Orion board
     # (.66, the MS-R1): "only 0 of 3 NPU cores usable - disabling NPU", while
     # the Radxa O6N works because its own firmware declares the cores.
     # ensure_npu_ssdt_aml() compiles from the committed .asl and RAISES when
@@ -1173,7 +1500,7 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
         # $INSTALLER_META/assets/nvidia and otherwise records
         # "failed:keyring-not-staged" and returns -- so the NVIDIA driver and
         # CUDA are impossible to install, on ANY amd64 image. Measured on
-        # a build host (.61, Core Ultra 5 225F + RTX 5060, 2026-10-28):
+        # an amd64 test host (Core Ultra 5 225F + RTX 5060, 2026-10-28):
         #   [54] NVIDIA GPU 10de:2d05 -> family turing-plus
         #   [54] WARN: .../assets/nvidia/cuda-keyring_1.1-1_all.deb not staged
         #   [54] CUDA: failed:keyring-not-staged
@@ -1297,7 +1624,7 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
     # server image must not ship it. This call sat outside every variant guard,
     # so the server variant still staged it even with the desktop squashfs gone.
     ssplugin = None
-    if _variant() == "desktop":
+    if _variant() != "server":
         ssplugin = stage_ssplugin_deb(assets_dst, arch)
     else:
         log("    server variant: skipping screensaver settings plugin "
@@ -1310,7 +1637,7 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
     # idle-driven VT black-hole saver (04:40Z order). Desktop must not ship
     # it, exactly mirroring the plugin guard above.
     console_saver = None
-    if _variant() == "server":
+    if _variant() in ("server", "converged"):
         console_saver = stage_console_saver(assets_dst, arch)
     else:
         log("    desktop variant: skipping console saver (server-only artifact)")
@@ -1337,49 +1664,24 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
                 "FATAL: NCZ_VARIANT=server needs an online work dir to build "
                 "the pinned asset bundle into")
         online = server_online_fetch_plan(arch)
-        bundle_name = online["assets_name"]
-        present = [n for n in SERVER_ONLINE_ASSET_DIRS
-                   if (assets_dst / n).is_dir()]
-        if not present:
-            raise RuntimeError(
-                f"FATAL: server variant staged none of {list(SERVER_ONLINE_ASSET_DIRS)}"
-                f" -- nothing to put online, refusing to build a medium that "
-                f"cannot install")
-        bundle = online_work_dir / bundle_name
-        staged_bytes = sum(du_bytes(assets_dst / n) for n in present)
-        # Members are assets/<name>/...: ncz-fetch-payload.sh unpacks the bundle
-        # into the staging root (ncz-online/ncz-payload) and late.sh overlays
-        # ncz-online/ncz-payload/assets/ onto $INSTALLER_META/assets. Without
-        # the prefix the assets land beside assets/ and are never overlaid
-        # (found reading the first real Magnetar install, 2026-10-26).
-        size = make_targz(assets_dst.parent, [f"assets/{n}" for n in present], bundle)
+        bundle = online_work_dir / online["assets_name"]
+        pool = online_work_dir / online["pool_name"]
+        present, mirror = build_server_archives(assets_dst, bundle, pool)
+        pool_debs = [p for p in (mirror / "pool").rglob("*.deb") if p.is_file()]
+        online["assets_size"] = bundle.stat().st_size
+        online["assets_entries"] = present
+        online["assets_bytes_off_medium"] = sum(du_bytes(assets_dst / name) for name in present)
+        online["pool_size"] = pool.stat().st_size
+        online["pool_debs"] = len(pool_debs)
+        online["pool_deb_bytes"] = sum(p.stat().st_size for p in pool_debs)
+        online["assets_sha256"] = sha256_file(bundle)
+        online["pool_sha256"] = sha256_file(pool)
         for name in present:
             shutil.rmtree(assets_dst / name)
             if name in copied_assets:
                 copied_assets.remove(name)
-        online["assets_size"] = size
-        online["assets_sha256"] = sha256_file(bundle)
-        online["assets_entries"] = present
-        online["assets_bytes_off_medium"] = staged_bytes
-        log(f"    server variant: {present} (measured {staged_bytes} bytes) come "
-            f"off the medium as {bundle_name} ({size} bytes, sha256 "
-            f"{online['assets_sha256'][:16]}...)")
-        # Option B: the offline apt closure is the third pinned artifact.
-        pool = online_work_dir / online["pool_name"]
-        mirror, _suite = offline_mirror_root()
-        pool_debs = [f for f in (mirror / "pool").rglob("*.deb") if f.is_file()]
-        # gzip -1: the members are .debs, already compressed; a higher level
-        # buys nothing but build time. Still deterministic (make_targz).
-        online["pool_size"] = make_targz(mirror, ["dists", "pool"], pool,
-                                         arc_prefix=SERVER_POOL_REPO_DIR + "/",
-                                         compresslevel=1)
-        online["pool_sha256"] = sha256_file(pool)
-        online["pool_debs"] = len(pool_debs)
-        online["pool_deb_bytes"] = sum(f.stat().st_size for f in pool_debs)
-        log(f"    server variant: offline apt pool ({online['pool_debs']} debs, "
-            f"{online['pool_deb_bytes']} bytes) comes off the medium as "
-            f"{online['pool_name']} ({online['pool_size']} bytes, sha256 "
-            f"{online['pool_sha256'][:16]}...)")
+        log(f"    server variant: {bundle.name} ({online['assets_size']} bytes), "
+            f"{pool.name} ({online['pool_size']} bytes, {online['pool_debs']} debs)")
         write_online_fetch_manifest(ncz_payload_dst, online)
         receipt["online_fetch"] = online
         export_dir = os.environ.get(ASSETS_EXPORT_ENV, "").strip()
@@ -1387,9 +1689,41 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
             export_assets_bundle(bundle, Path(export_dir), online["assets_sha256"])
             export_assets_bundle(pool, Path(export_dir), online["pool_sha256"],
                                  what="offline apt pool")
+    elif desktop_online and _variant() == "desktop":
+        # DESKTOP online: the root layers are published files, not built
+        # bundles. They are pinned (URL + sha256) in the receipt and in
+        # ncz-fetch-payload.manifest; the installer fetches them and the stub
+        # extracts base + desktop (+ hotfix) from that staging location exactly
+        # as it does from /cdrom/ncz-payload. Everything else -- assets, pool,
+        # dists/, preseed -- stays on the medium exactly as in the default
+        # desktop medium.
+        online = desktop_online_fetch_plan(arch, payload_dir)
+        write_desktop_online_manifest(ncz_payload_dst, online)
+        receipt["online_fetch"] = online
+        published = ["base.squashfs", "desktop.squashfs",
+                     "desktop.overlay-manifest"]
+        for name in ("desktop-hotfix.squashfs",
+                     "desktop-hotfix.overlay-manifest"):
+            if (payload_dir / name).is_file():
+                published.append(name)
+        staged_bytes = 0
+        for name in published:
+            staged_bytes += (payload_dir / name).stat().st_size
+        export_dir = os.environ.get(ASSETS_EXPORT_ENV, "").strip()
+        if export_dir:
+            ed = Path(export_dir)
+            ed.mkdir(parents=True, exist_ok=True)
+            for name in published:
+                shutil.copy2(str(payload_dir / name),
+                             str(ed / name))
+                (ed / (name + ".sha256")).write_text(
+                    f"{sha256_file(payload_dir / name)}  {name}\n")
+            log(f"    desktop variant: layers exported to {ed} "
+                f"({staged_bytes} bytes total)")
     else:
-        # Desktop is byte-identical to before: no manifest, no bundle, the
-        # assets stay on the medium exactly where they always were.
+        # Default desktop is byte-identical to before: no manifest, no bundle,
+        # the layers and assets stay on the medium exactly where they always
+        # were.
         pass
 
     receipt["architecture_assets_staged"] = copied_assets
@@ -1486,6 +1820,12 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
         receipt["preseed_staged_files"] = preseed_staged
         log(f"    preseed/ staged: {preseed_staged}")
 
+    if _variant() == "converged":
+        if online_work_dir is None:
+            raise RuntimeError("FATAL: converged medium requires a work directory")
+        receipt["converged_manifests"] = stage_converged_payload(
+            payload_dir, ncz_payload_dst, arch, online_work_dir, server_payload_dir)
+        receipt["profile_set"] = ["desktop", "server"]
     return receipt
 
 
@@ -2329,6 +2669,10 @@ def verify_image(image_path: Path, part_info: dict, esp_img: Path, data_img: Pat
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--arch", required=True, choices=["amd64", "arm64"])
+    ap.add_argument("--profile-set", default=None,
+                    help="Build a converged medium carrying desktop,server")
+    ap.add_argument("--server-payload-dir", type=Path, default=None,
+                    help="Directory containing ncz-assets-<arch>.tar.gz and ncz-pool-<arch>.tar.gz")
     ap.add_argument("--esp-img", required=True, type=Path)
     ap.add_argument("--ncz-payload-dir", required=True, type=Path)
     ap.add_argument("--installer-pool", required=True, type=Path,
@@ -2378,6 +2722,14 @@ def main() -> int:
                           "require_free_space()).")
     args = ap.parse_args()
 
+    if args.profile_set is not None:
+        profiles = [item.strip() for item in args.profile_set.split(",") if item.strip()]
+        if profiles != ["desktop", "server"] or _variant() == "server":
+            ap.error("--profile-set requires desktop,server with desktop layers staged")
+        os.environ["NCZ_VARIANT"] = "converged"
+    if args.server_payload_dir is not None and _variant() != "converged":
+        ap.error("--server-payload-dir requires a converged medium")
+
     if not args.esp_img.is_file():
         log(f"FATAL: ESP image not found: {args.esp_img}")
         return 1
@@ -2407,6 +2759,7 @@ def main() -> int:
             args.post_install_dir if args.post_install_dir.is_dir() else None,
             args.build_version,
             online_work_dir=tmp,
+            server_payload_dir=args.server_payload_dir,
         )
 
         log("[2/4] building ext4 data partition image")
@@ -2448,6 +2801,19 @@ def main() -> int:
             f"ncz-payload/{n}" for n in payload_receipt["staged_files"]
             if n != "sqtools"
         ] + ["ncz-payload/sqtools/unsquashfs"]
+        if _variant() == "converged":
+            required_data_files.extend([
+                "ncz-payload/MEDIUM_VARIANT",
+                "ncz-payload/medium.manifest.json",
+                "ncz-payload/desktop.manifest.json",
+                "ncz-payload/server.manifest.json",
+                "ncz-payload/profile-desktop.tsv",
+                "ncz-payload/profile-server.tsv",
+                "ncz-payload/ncz-fetch-payload.sh",
+            ] + aria2c_required_data_files(args.arch))
+            if _desktop_payload_mode() == "medium":
+                required_data_files.extend(f"ncz-payload/{pin['path']}" for pin in
+                                           payload_receipt["converged_manifests"]["server"]["layers"])
         if payload_receipt.get("post_install_staged"):
             required_data_files.append("ncz-payload/post-install/run-all.sh")
         if payload_receipt.get("runtime_assets_staged"):

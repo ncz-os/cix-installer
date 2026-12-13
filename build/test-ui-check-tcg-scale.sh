@@ -1,6 +1,6 @@
 #!/bin/bash
 # test-ui-check-tcg-scale.sh: the UI check capture budget scales exactly when the harness runs tcg: kvm only for a
-# NATIVE guest on x86_64 or on an aarch64 host with 4 KiB pages (O6N/cixmini); a build host (16 KiB) and cross-arch are tcg.
+# NATIVE guest on x86_64 or on an aarch64 host with 4 KiB pages (O6N); an arm64 build host (16 KiB) and cross-arch are tcg.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 eval "$(sed -n '/^ncz_ui_check_runs_tcg() {/,/^}/p' "$HERE/kvm-installer-ui-check.sh")"

@@ -9,13 +9,7 @@
 > **说明：** 本页 26.10 "Cygnus" 的内核源码部分已与[英文版](SOURCE-RELEASES.md)
 > 同步；其余各节仍描述 26.7（2026.08.18-v12），以英文版为准。
 
-## 26.10 "Cygnus" Preview 4
-
-四个镜像对应的安装程序源码为标签
-[`v26.10-preview4`](https://gitlab.com/ncz-os/cix-installer/-/tree/v26.10-preview4) 处的源码树（由构建 `4b51adc1` 合并为单一提交）。
-参见 [Preview 4 发布说明（英文）](releases/26.10-cygnus-preview4.md)。
-
-## 较早的 26.10 "Cygnus" 镜像：内核对应源码
+## 26.10 "Cygnus"：内核对应源码
 
 镜像 `ncz-os-arm64-20261013-d395bb2d` 与 `ncz-os-amd64-20261013-d395bb2d` 由提交 `d395bb2d` 构建。
 每个镜像只带一个内核（默认、安装程序与救援启动项共用）。以下各部分均已于
@@ -49,6 +43,7 @@
 `busybox-static` `1:1.38.0-3+b1`（amd64、arm64，固定快照 `20261012T023456Z`）中未改动的
 `usr/bin/busybox`，deb 与二进制的 sha256 固定在 `manifests/diag-busybox.tsv`，由
 `build/stage-diag-busybox.sh` 校验；源码见 <https://snapshot.debian.org/package/busybox/1%3A1.38.0-3/>。
+* `assets/fetch/aria2c-amd64` 与 `aria2c-arm64`（融合安装介质的载荷下载器）是我们静态构建的 aria2 `1.37.0`（GPL-2.0-or-later，含 OpenSSL 链接例外；musl、OpenSSL、zlib；仅 HTTP/HTTPS）。源码：未修改的上游发布包 <https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz>（sha256 `60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b`）、`build/aria2c/` 中的补丁以及构建脚本 `build/build-aria2c-static.sh`；二进制的 sha256 固定在 `manifests/fetch-aria2c.tsv`，由 `build/stage-fetch-aria2c.sh` 校验；许可证文本随介质位于 `ncz-payload/licenses/aria2c/`。
 
 **重建镜像：** 上述 GPL 源码是完整的，但逐字节重建镜像目前**无法**仅凭公开来源完成。
 `manifests/build-inputs.tsv` 中的 48 个预置输入里，只有 6 个（两种架构的 CPython 3.11 与 `uv`、

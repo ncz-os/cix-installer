@@ -65,6 +65,7 @@ INSTALLER_META=/usr/local/lib/cix-installer
 KERNEL_LABELS=()
 KERNEL_VERS=()
 HERE="$(dirname "$0")"
+case "$HERE" in /*) ;; *) HERE="$(cd "$HERE" && pwd)" ;; esac
 if [ -r "$HERE/lib/sky1-kernels.sh" ]; then
     # shellcheck source=lib/sky1-kernels.sh
     . "$HERE/lib/sky1-kernels.sh"
@@ -105,28 +106,52 @@ for i in "${!KERNEL_VERS[@]}"; do
     OVERLAY=""
     for cand in \
         "$INSTALLER_META/assets/kernel/modules-overlay/$KVER/amvx.ko" \
-        "/cdrom/ncz-payload/assets/kernel/modules-overlay/$KVER/amvx.ko"; do
+        "$INSTALLER_META/assets/kernel/vpu/$KVER/amvx.ko" \
+        "/cdrom/ncz-payload/assets/kernel/modules-overlay/$KVER/amvx.ko" \
+        "/cdrom/ncz-payload/assets/kernel/vpu/$KVER/amvx.ko"; do
         [ -f "$cand" ] && { OVERLAY="$cand"; break; }
     done
 
     if [ -z "$OVERLAY" ]; then
-        if find "/usr/lib/modules/$KVER" -name 'amvx.ko*' 2>/dev/null | grep -q .; then
-            echo "[81] $LABEL/$KVER: no amvx overlay -> using the kernel's own amvx.ko"
+        if ! find "/usr/lib/modules/$KVER/kernel" -type f \( -name 'amvx.ko' -o -name 'amvx.ko.*' \) -print -quit 2>/dev/null | grep -q .; then
+            echo "[81] ERROR: no amvx module for this kernel; VPU unavailable; required overlay missing for $KVER" >&2
         else
-            echo "[81] $LABEL/$KVER: no amvx overlay and no amvx module for this kernel; VPU unavailable on $KVER"
+            echo "[81] ERROR: required per-KVER amvx overlay missing for $KVER" >&2
         fi
-        continue
+        exit 1
     fi
 
     OVM=$(modinfo -F vermagic "$OVERLAY" 2>/dev/null | awk '{print $1}')
-    if [ -n "$OVM" ] && [ "$OVM" != "$KVER" ]; then
-        echo "[81] WARN: overlay $OVERLAY vermagic '$OVM' != '$KVER'; not applying"
-        continue
+    if [ -z "$OVM" ] || [ "$OVM" != "$KVER" ]; then
+        echo "[81] ERROR: overlay $OVERLAY vermagic '${OVM:-missing}' != $KVER" >&2
+        exit 1
     fi
 
     install -D -m 0644 "$OVERLAY" "/usr/lib/modules/$KVER/updates/amvx.ko"
     depmod -a "$KVER" 2>/dev/null
     echo "[81] $LABEL/$KVER: applied validated amvx overlay (vb2 q->lock fix, vermagic $OVM) -> updates/"
 done
+
+# The VPU device nodes (/dev/video-cixdec0, /dev/video-cixenc0) come from the ncz-boot-fixes
+# loader, which selects them by driver name. The vendor load-modules.service still runs the
+# vendor /usr/bin/load-modules.sh (insmod of 6.6.10 module paths, decoder node by position,
+# no encode node), and since 850c4cbe nothing replaced it: the hook that wrote the aware
+# loader to /usr/bin was dropped when the helper moved into the package, so the encode node
+# was never created. Point the unit at the packaged loader with a drop-in.
+NCZ_LOADER=/usr/lib/ncz/load-modules.sh
+if [ ! -x "$NCZ_LOADER" ]; then
+    echo "[81] ERROR: $NCZ_LOADER (ncz-boot-fixes) is missing or not executable; the VPU decode/encode nodes would not be created" >&2
+    exit 1
+fi
+install -d -m 0755 /etc/systemd/system/load-modules.service.d
+cat > /etc/systemd/system/load-modules.service.d/10-ncz-loader.conf <<DROPIN
+# Written by NCZ-OS (post-install/81-vpu.sh): run the ncz-boot-fixes loader, which names the VPU
+# nodes by driver (decode and encode), instead of the vendor /usr/bin/load-modules.sh.
+[Service]
+ExecStart=
+ExecStart=$NCZ_LOADER
+DROPIN
+chmod 0644 /etc/systemd/system/load-modules.service.d/10-ncz-loader.conf
+echo "[81] load-modules.service now runs $NCZ_LOADER (decode + encode nodes by driver name)"
 
 exit 0

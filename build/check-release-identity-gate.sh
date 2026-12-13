@@ -189,6 +189,7 @@ check_generated_strings() {
         desktop) want_banner="$label Desktop" ;;
     esac
     local f content r rel
+    local producer="$dir/usr/lib/ncz/ncz-issue-refresh"
     while IFS= read -r f; do
         case "$f" in */usr/share/factory/*) continue ;; esac
         case "$f" in
@@ -203,6 +204,12 @@ check_generated_strings() {
                 for r in "${RETIRED[@]}"; do
                     case "$(lc "$content")" in *"$(lc "$r")"*) bad "$where: $(basename "$f") names the retired codename '$r'" ;; esac
                 done
+                case "$f" in
+                    */issue|*/issue.net)
+                        if [ -x "$producer" ] && [[ "$content" != *NCZ-OS* ]]; then
+                            continue
+                        fi ;;
+                esac
                 case "$f" in
                     */lsb-release)
                         rel="$(field "$f" DISTRIB_RELEASE)"
@@ -311,8 +318,22 @@ cmd_baked() {
     check_generated_strings "$tree" "baked"
     # 50-brand.sh generates all three; a bake missing any of them did not brand.
     [ "$N_OSREL" -gt 0 ]    || bad "baked: no os-release in the rootfs"
-    [ "$N_ISSUE" -gt 0 ]    || bad "baked: no issue in the rootfs"
-    [ "$N_ISSUENET" -gt 0 ] || bad "baked: no issue.net in the rootfs"
+    if [ -x "$tree/usr/lib/ncz/ncz-issue-refresh" ]; then
+        local scratch os_release="$tree/etc/os-release"
+        [ -L "$os_release" ] && os_release="$tree/usr/lib/os-release"
+        scratch=$(mktemp -d)
+        if NCZ_ISSUE_FILE="$scratch/issue" NCZ_OS_RELEASE="$os_release" NCZ_HW_BRAND=/bin/true \
+            sh "$tree/usr/lib/ncz/ncz-issue-refresh" --soc &&
+            grep -Fq " $NCZ_EXPECT_VERSION $NCZ_EXPECT_CODENAME ${variant^}" "$scratch/issue"; then
+            ok "baked: package renders the expected console identity"
+        else
+            bad "baked: package did not render the expected console identity"
+        fi
+        rm -rf -- "$scratch"
+    else
+        [ "$N_ISSUE" -gt 0 ]    || bad "baked: no issue in the rootfs"
+        [ "$N_ISSUENET" -gt 0 ] || bad "baked: no issue.net in the rootfs"
+    fi
 }
 
 main() {

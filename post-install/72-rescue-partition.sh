@@ -54,11 +54,24 @@ if [ -z "$NCZ_SYSTEM_ARCH" ] && [ -r "$INSTALLER_META/BUILD_ARCH" ]; then
 fi
 NCZ_SYSTEM_ARCH="${NCZ_SYSTEM_ARCH:-$(dpkg --print-architecture 2>/dev/null || true)}"
 KVER_RESCUE=""
+# The rescue partition carries the RECOVERY kernel of the two-line contract (assets/kernel/KERNEL-LINES, RECOVERY_LINE =
+# stable = 7.3.5) on every flavour and arch, and the installed rEFInd "NCZ-OS Rescue Partition" entry boots that same kernel
+# from the ESP. Until 2026-11-24 amd64 took the first line of KVER_LIST_AMD64 and arm64 the KVER_NEXT sidecar (the DEFAULT
+# kernel), while the desktop menu booted the default pair: kernel and module tree disagreed.
+_here72=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+_kl72="${NCZ_KERNEL_LINES_LIB:-}"
+[ -n "$_kl72" ] || _kl72="$_here72/lib/kernel-lines.sh"
+[ -r "$_kl72" ] || _kl72="$_here72/../build/lib/kernel-lines.sh"
+[ -r "$_kl72" ] || _kl72=/usr/local/lib/cix-installer/build/lib/kernel-lines.sh
+[ -r "$_kl72" ] || _kl72=/usr/local/lib/cix-installer/lib/kernel-lines.sh
+[ -r "$_kl72" ] || { echo "[72] ERROR: kernel-lines helper unavailable" >&2; exit 1; }
+# shellcheck disable=SC1090,SC1091
+. "$_kl72"
 case "$NCZ_SYSTEM_ARCH" in
     amd64|x86_64)
-        KVER_RESCUE=$(sed -n '1p' "$INSTALLER_META/KVER_LIST_AMD64" 2>/dev/null || true)
+        KVER_RESCUE=$(ncz_kl_recovery_kver amd64) || KVER_RESCUE=""
         if [ -z "$KVER_RESCUE" ]; then
-            echo "[72] ERROR: no stable kernel in KVER_LIST_AMD64 — cannot build AMD64 rescue partition" >&2
+            echo "[72] ERROR: no recovery kernel in KERNEL-LINES — cannot build AMD64 rescue partition" >&2
             exit 1
         fi
         if [ ! -s "/boot/vmlinuz-$KVER_RESCUE" ] || \
@@ -69,16 +82,17 @@ case "$NCZ_SYSTEM_ARCH" in
         fi
         ;;
     arm64|aarch64)
-        [ -f "$INSTALLER_META/KVER_NEXT" ] && KVER_RESCUE=$(cat "$INSTALLER_META/KVER_NEXT" 2>/dev/null || true)
+        KVER_RESCUE=$(ncz_kl_recovery_kver arm64) || KVER_RESCUE=""
         if [ -z "$KVER_RESCUE" ]; then
-            echo "[72] ERROR: no KVER_NEXT sidecar — cannot build an arm64 rescue partition" >&2
+            echo "[72] ERROR: no recovery kernel in KERNEL-LINES — cannot build an arm64 rescue partition" >&2
             exit 1
         fi
-        # Unified 7.3 policy retired assets/kernel/edge. The shipping kernel
-        # is assets/kernel/mainline, and build-squashfs-layers.sh deletes any
-        # leftover edge directory from the payload before this hook runs.
-        if [ ! -f "$ASSETS_KERNEL/mainline/Image-cixmini.bin" ] || [ ! -f "$ASSETS_KERNEL/mainline/modules-cixmini.tgz" ]; then
-            echo "[72] ERROR: shipping kernel assets missing under $ASSETS_KERNEL/mainline" >&2
+        # Both Sky1 lines are installed from their debs (10-our-kernel.sh); the recovery line's installed payload is
+        # what the rescue partition carries, never the sidecar's default-kernel assets.
+        if [ ! -s "/boot/vmlinuz-$KVER_RESCUE" ] || \
+           [ ! -s "/boot/initrd.img-$KVER_RESCUE" ] || \
+           [ ! -d "/usr/lib/modules/$KVER_RESCUE" ]; then
+            echo "[72] ERROR: installed arm64 recovery kernel payload is incomplete for $KVER_RESCUE" >&2
             exit 1
         fi
         ;;
@@ -294,10 +308,10 @@ echo "[72] auto-network + remote access verified (single owner: ncz-rescue-net)"
 # symlink to usr/lib. A naive extract would clobber that symlink and orphan
 # ld-linux — the exact failure mode this rescue env exists to repair.
 echo "[72] installing shipping kernel $KVER_RESCUE into rescue rootfs"
-if [ "$NCZ_SYSTEM_ARCH" = "amd64" ] || [ "$NCZ_SYSTEM_ARCH" = "x86_64" ]; then
-    # The .deb install already produced the authoritative kernel, initrd and
-    # module tree. Copy those exact files so rescue cannot drift from the T2
-    # kernel that 70-bootloader.sh stages on the ESP.
+{
+    # The .deb install already produced the authoritative recovery kernel, initrd
+    # and module tree. Copy those exact files so rescue cannot drift from the
+    # recovery pair that ncz-boot-refresh stages on the ESP.
     install -D -m 0644 "/boot/vmlinuz-$KVER_RESCUE" "$MNT/boot/vmlinuz-$KVER_RESCUE" || {
         echo "[72] ERROR: failed to copy AMD64 rescue kernel" >&2
         umount "$MNT" 2>/dev/null || true
@@ -314,18 +328,7 @@ if [ "$NCZ_SYSTEM_ARCH" = "amd64" ] || [ "$NCZ_SYSTEM_ARCH" = "x86_64" ]; then
         umount "$MNT" 2>/dev/null || true
         exit 1
     }
-else
-    install -D -m 0644 "$ASSETS_KERNEL/mainline/Image-cixmini.bin" "$MNT/boot/vmlinuz-$KVER_RESCUE" || {
-        echo "[72] ERROR: failed to copy arm64 rescue kernel" >&2
-        umount "$MNT" 2>/dev/null || true
-        exit 1
-    }
-    tar xzf "$ASSETS_KERNEL/mainline/modules-cixmini.tgz" -C "$MNT/usr" --strip-components=0 --keep-directory-symlink || {
-        echo "[72] ERROR: failed to extract arm64 rescue modules" >&2
-        umount "$MNT" 2>/dev/null || true
-        exit 1
-    }
-fi
+}
 if [ ! -d "$MNT/usr/lib/modules/$KVER_RESCUE" ]; then
     echo "[72] WARN: kernel install did not produce $MNT/usr/lib/modules/$KVER_RESCUE"
     ls "$MNT/usr/lib/modules/" 2>&1 | sed 's/^/        /'
@@ -368,7 +371,7 @@ fi
     echo "KVER=$KVER_RESCUE"
     echo "DEV=$RESCUE_SRC"
 } > "$MARKER"
-echo "[72] wrote marker $MARKER (PARTUUID=$RP_PARTUUID)"
+echo "[72] wrote marker $MARKER (PARTUUID=$RP_PARTUUID, KVER=$KVER_RESCUE)"
 
 # --- hide the rescue partition from the desktop (udisks/gvfs/xfdesktop) ---
 # It is an internal volume (HintSystem=true), so its auto-shown desktop icon

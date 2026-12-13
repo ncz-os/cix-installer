@@ -1,0 +1,39 @@
+aria2c-amd64 / aria2c-arm64 on this medium
+===========================================
+
+These files are aria2 1.37.0 (https://aria2.github.io/), the download
+utility the installer uses first when it fetches its payload; wget is the
+fallback. They are statically linked and contain code from:
+
+  aria2 1.37.0      GPL-2.0-or-later, with the additional permission to link
+                    with OpenSSL (COPYING.aria2, LICENSE.OpenSSL.aria2)
+  OpenSSL 3.5       Apache-2.0 (LICENSE.openssl)
+  musl libc 1.2.6   MIT (COPYRIGHT.musl)
+  zlib 1.4          zlib licence: (C) 1995-2026 Jean-loup Gailly and Mark Adler
+                    (ZLIB.txt)
+  libstdc++/libgcc  GPL-3.0-or-later with the GCC Runtime Library Exception,
+                    version 3.1 (GCC 15.2.0) (GCC-RUNTIME-LIBRARY-EXCEPTION.txt)
+
+Source
+------
+The complete corresponding source of the aria2 binaries is:
+
+  1. the unmodified upstream release tarball
+       https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz
+       sha256 60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b
+  2. the patches in build/aria2c/ of the NCZ-OS installer repository
+       https://gitlab.com/ncz-os/cix-installer
+  3. the build script build/build-aria2c-static.sh in the same repository
+     (container image digest, package versions, configure options), and the
+     build record assets/fetch/aria2c-<arch>.buildinfo, which lists the exact
+     version of every library package that was linked.
+
+The pin of both binaries is manifests/fetch-aria2c.tsv in that repository;
+docs/SOURCE-RELEASES.md there is the index of everything NCZ-OS builds from
+source. The libraries come from Alpine Linux 3.24 packages (openssl,
+musl, zlib, gcc); their source is published by Alpine at
+https://gitlab.alpinelinux.org/alpine/aports (branch 3.24-stable) and by the
+upstream projects.
+
+There is NO WARRANTY for this software, to the extent permitted by law; see
+the licence texts in this directory.

@@ -1,0 +1,72 @@
+{
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "creationInfo": {
+  "created": "2026-11-28T00:00:00Z",
+  "creators": [
+   "Organization: NCZ-OS",
+   "Tool: fixture"
+  ]
+ },
+ "dataLicense": "CC0-1.0",
+ "documentNamespace": "https://ncz-os.invalid/spdx/ncz-os-server-layers-amd64",
+ "name": "ncz-os-server-layers-amd64",
+ "packages": [
+  {
+   "SPDXID": "SPDXRef-Package-deb-ncz-console-saver-0000",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/ncz-console-saver@0.8.18-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "ncz-console-saver",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000000"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "0.8.18-1"
+  },
+  {
+   "SPDXID": "SPDXRef-Package-deb-systemd-container-0001",
+   "copyrightText": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceLocator": "pkg:deb/ncz/systemd-container@257.5-1?arch=amd64&distro=ncz-26.10",
+     "referenceType": "purl"
+    }
+   ],
+   "filesAnalyzed": true,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "name": "systemd-container",
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "0000000000000000000000000000000000000001"
+   },
+   "sourceInfo": "acquired package info from DPKG DB: /var/lib/dpkg/status",
+   "supplier": "NOASSERTION",
+   "versionInfo": "257.5-1"
+  }
+ ],
+ "relationships": [
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-ncz-console-saver-0000",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  },
+  {
+   "relatedSpdxElement": "SPDXRef-Package-deb-systemd-container-0001",
+   "relationshipType": "DESCRIBES",
+   "spdxElementId": "SPDXRef-DOCUMENT"
+  }
+ ],
+ "spdxVersion": "SPDX-2.3"
+}

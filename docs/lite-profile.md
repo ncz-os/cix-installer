@@ -106,7 +106,7 @@ unit-tested with fake renderer strings, and it is monotone (default → lite onl
 **Tested against the fleet** (rule-table test, `build/test-lite-profile.sh`):
 UHD 630, Iris Xe, Arc, Mali-G720, Radeon 5500M, RTX 2060 and Apple M2 all stay
 **default**; llvmpipe, HD 3000, HD 4000, Haswell and the `8086:0166`/`8086:0126`
-PCI ids go **lite**. a test machine (UHD 630) is unaffected.
+PCI ids go **lite**. the ASUS test laptop (UHD 630) is unaffected.
 
 Key differs between Gen6 and Gen7: currently **no** — both go lite. §5 records
 whether the HD 3000 (Gen6) data justified a separate class.
@@ -115,8 +115,8 @@ whether the HD 3000 (Gen6) data justified a separate class.
 
 See the mission report for the host facts, baseline, ablation table and the
 before/after table. This file's job is the design; the numbers live in
-`REPORT.md` and the copied evidence under the artifact store
-`<path>`.
+`REPORT.md` and the copied evidence under the build store
+`/mnt/datapool/projects/ncz-session-2026-10-12/litebase/`.
 
 ## 6. User controls
 

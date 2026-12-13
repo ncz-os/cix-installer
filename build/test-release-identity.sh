@@ -82,12 +82,6 @@ check_grep "$ROOT/post-install/55-greeter.sh" '"/usr/share/icons/hicolor/256x256
 check_grep "$ROOT/post-install/55-greeter.sh" "$(printf '%s' 'elif [ -f "$ASSETS/logo/ncz.png" ]; then')" "55-greeter.sh: keeps a missing-asset fallback"
 check_grep "$ROOT/post-install/50-brand.sh" 'LOGO=ncz-os-${SKU_LOWER}' "50-brand.sh: LOGO derives from the release codename"
 
-# ---- installed rEFInd titles carry the full label ---------------------------
-for r in assets/refind/ncz-refind-refresh.sh assets/refind/ncz-refind-refresh-amd64.sh; do
-    check_grep "$ROOT/$r" 'NCZ_RELEASE_SHORT="$NCZ_PRODUCT_NAME $NCZ_RELEASE_VERSION $NCZ_RELEASE_CODENAME"' \
-        "$r: rEFInd titles use product+version+codename"
-done
-
 # ---- fixtures derive the identity, no pinned old codename -------------------
 for f in build/test-ncz-ui.sh build/test-installed-target-verifier.sh build/test-dual-arch-parity.sh; do
     check_nolive "$ROOT/$f" "Maximilian" "$f: fixture no longer pins Maximilian"

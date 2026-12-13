@@ -57,16 +57,15 @@ check "ncz_msg is a silent no-op with no progress context (unit tests, first boo
 msg_of() {  # msg_of <hook-without-.sh>
     grep -hoE 'ncz_msg "[^"]+"' "$ROOT/post-install/$1.sh" | head -1
 }
+# 60-boot-splash and 97-firstboot-report moved to packaging/ncz-boot-fixes.
 for spec in \
     "13-firmware-bom:Firmware: installing" \
     "10-amd64-kernel:Kernel: installing the NCZ amd64 kernel" \
     "10-our-kernel:Kernel: installing the NCZ kernel" \
     "20-desktop:Desktop: installing the desktop" \
     "45-wallpaper-rotator:Wallpapers: installing" \
-    "60-boot-splash:Boot splash: removing Plymouth" \
     "70-bootloader:Bootloader: writing rEFInd" \
-    "72-rescue-partition:Rescue: populating" \
-    "97-firstboot-report:First boot: staging" ; do
+    "72-rescue-partition:Rescue: populating" ; do
     hook="${spec%%:*}"; want="${spec#*:}"
     f="$ROOT/post-install/$hook.sh"
     check "$hook.sh sources lib/progress-msg.sh" \

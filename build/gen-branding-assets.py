@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-gen-branding-assets.py — multi-provider NCZ/nclawzero brand asset farm.
+gen-branding-assets.py — multi-provider NCZ brand asset farm.
 
 Two-phase workflow:
 
   Phase 1 (`--phase logo`):
     Each of OpenAI gpt-image-2, Together FLUX, Gemini nano-banana-pro
-    generates 4 logo variants for the canonical 'NCZ over nclawzero'
+    generates 4 logo variants for the canonical NCZ
     lockup → 12 candidates. Operator picks ONE.
 
   Phase 2 (`--phase derivatives --logo PATH`):
@@ -39,19 +39,19 @@ OUT.mkdir(parents=True, exist_ok=True)
 LOGO_PROMPT = (
     "Design a minimalist OS logo lockup. "
     "PRIMARY MARK: the three letters 'NCZ' in large clean uppercase. "
-    "WORDMARK: 'nclawzero' in lowercase, smaller, tracked-out (letter-spaced), "
+    "WORDMARK: 'NCZ-OS' smaller, tracked-out (letter-spaced), "
     "centered directly below the NCZ mark. "
     "Stacked composition. Light/white text on a deep charcoal-blue (#0b0f14) background. "
     "Geometric, intentional, restrained — like Tailscale, Fly.io, Linear, HashiCorp aesthetic. "
     "The 'N' may have a subtle claw-mark accent (a small diagonal slash or tick). "
     "1024x1024, centered composition, generous negative space. "
-    "NO extra ornaments, NO photorealism, NO numbers, NO additional text beyond 'NCZ' and 'nclawzero'."
+    "NO extra ornaments, NO photorealism, NO numbers, NO additional text beyond 'NCZ'."
 )
 
 DERIVATIVE_PROMPTS = {
     "ncz-icon": (
         "Use the reference image's 'NCZ' lettermark exactly — same type, same proportions, "
-        "same color treatment. Render it alone (without the 'nclawzero' wordmark) as a "
+        "same color treatment. Render it alone (without the wordmark) as a "
         "square 1:1 OS launcher icon, suitable for use at sizes 16x16 through 512x512. "
         "Centered on a deep charcoal-blue (#0b0f14) rounded-square tile. No other text, "
         "no ornament. Single icon, not a grid."
@@ -79,7 +79,7 @@ def _fetch(url, headers=None, body=None, method="POST", timeout=240):
     h = dict(headers or {})
     # Together AI rejects requests without a User-Agent (returns 403).
     # Default Python urllib doesn't include one — set explicitly.
-    h.setdefault("User-Agent", "cix-installer/1.0 (+https://gitlab.com/nclawzero/cix-installer)")
+    h.setdefault("User-Agent", "cix-installer/1.0 (+https://gitlab.com/ncz-os/cix-installer)")
     req = urllib.request.Request(url, data=body, method=method, headers=h)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()

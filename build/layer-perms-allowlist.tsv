@@ -24,6 +24,8 @@ suid	^usr/lib/aarch64-linux-gnu/vte-[0-9.]+/vte-spawn-helper$	VTE terminal spawn
 suid	^usr/lib/vte-[0-9.]+/vte-spawn-helper$	VTE terminal spawn helper
 suid	^usr/lib/.*/snap-confine$	snap confinement helper
 suid	^usr/bin/ntfs-3g$	ntfs-3g setuid mount helper
+suid	^usr/bin/new[ug]idmap$	uidmap helpers: rootless containers need them setuid (package declares 4755)
+suid	^opt/chromium-ncz-sky1/chrome_sandbox$	Chromium setuid sandbox helper (package declares 4755)
 ww	^tmp$	tmp (mount point, contents are not a layer fact)
 ww	^var/tmp$	var/tmp
 ww	^var/mail$	mail spool

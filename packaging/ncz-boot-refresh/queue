@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+[ ! -e /etc/ncz/no-auto-fixes ] || exit 0
+[ -r /boot/efi/EFI/BOOT/refind.conf ] || [ -f /var/lib/ncz/esp-refresh-managed ] || exit 0
+case "${DPKG_MAINTSCRIPT_PACKAGE:-}" in
+    linux-headers-cixmini)
+        # The matching image depends on these headers. Let dpkg configure
+        # the image before processing the trigger, including dracut events.
+        dpkg-trigger --no-await ncz-boot-refresh
+        ;;
+    '') exec /usr/lib/ncz/boot-refresh ;;
+    *) dpkg-trigger ncz-boot-refresh ;;
+esac

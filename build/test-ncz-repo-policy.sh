@@ -227,8 +227,14 @@ if [ "$(dpkg --print-architecture 2>/dev/null)" != "" ]; then
     fi
 fi
 # the builders actually call the gate
-for b in build-wallpaper-contrib-deb.sh build-usb-recovery-deb.sh build-dkms-debs.sh build-singularity-deb.sh build-libdrm-debs.sh build-ncz-apt-policy-deb.sh; do
+for b in build-wallpaper-contrib-deb.sh build-dkms-debs.sh build-singularity-deb.sh build-libdrm-debs.sh build-ncz-fixes-debs.sh; do
     grep -q 'ncz_deb_version_gate' "$HERE/$b" && ok "$b calls the version gate" || bad "$b does not call the version gate"
+done
+for entry in build-usb-recovery-deb.sh:ncz-usb-recovery build-ncz-apt-policy-deb.sh:ncz-apt-policy; do
+    builder="${entry%%:*}"
+    package="${entry#*:}"
+    grep -Fqx 'exec bash "$root/build/build-ncz-fixes-debs.sh" '"$package" "$HERE/$builder" \
+        && ok "$package delegates to the gated fixes builder" || bad "$package does not delegate to the gated fixes builder"
 done
 # wallpaper builder default is no longer the republished 1.0
 grep -q 'NCZ_WALLPAPER_PACK_VERSION:-1.0}' "$HERE/build-wallpaper-contrib-deb.sh" \
@@ -359,9 +365,13 @@ grep -q 'check-ncz-repo-policy.sh" --components' "$HERE/preflight-sbom-check.sh"
     && ok "preflight-sbom-check.sh runs the seed gate (fails) and the live gate in WARN mode" || bad "preflight-sbom-check.sh gate wiring"
 grep -q 'check-installed-apt-config.sh' "$HERE/verify-installed-target.sh" \
     && ok "verify-installed-target.sh runs the installed-config audit" || bad "verify-installed-target.sh does not run the installed-config audit"
-grep -q 'ncz-apt-policy' "$ROOT/manifests/install-extra.pkgs" && grep -q 'install-extra.pkgs:ncz-apt-policy' "$ROOT/sbom/expected-packages.txt" \
-    && grep -q 'install-extra.pkgs:ncz-apt-policy' "$ROOT/sbom/expected-packages-amd64.txt" && grep -q '^ncz-apt-policy\b' "$ROOT/manifests/components.tsv" \
-    && ok "ncz-apt-policy is in install-extra, both SBOMs and components.tsv" || bad "ncz-apt-policy is missing from a manifest/SBOM/registry"
+grep -qx ncz-apt-policy "$ROOT/manifests/installer-base.pkgs" \
+    && grep -qx ncz-apt-policy "$ROOT/manifests/installer-base-amd64.pkgs" \
+    && grep -Fqx 'manifests/installer-base.pkgs:ncz-apt-policy' "$ROOT/sbom/expected-packages.txt" \
+    && grep -Fqx 'manifests/installer-base-amd64.pkgs:ncz-apt-policy' "$ROOT/sbom/expected-packages-amd64.txt" \
+    && grep -q '^ncz-apt-policy\b' "$ROOT/manifests/components.tsv" \
+    && ok "ncz-apt-policy is in both base manifests, both SBOMs and components.tsv" \
+    || bad "ncz-apt-policy is missing from a base manifest/SBOM/registry"
 # The payload debs are built, installed and ABI-gated against their exact versions; a new Depends would force a rewrap
 # (new version, plugin rebuild) and make the Singularity deb uninstallable until ncz-apt-policy is published.
 grep -q 'ncz-apt-policy' "$ROOT/build/build-singularity-deb.sh" && bad "ncz-singularity-desktop must NOT depend on ncz-apt-policy" \

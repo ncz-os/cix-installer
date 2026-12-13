@@ -1141,12 +1141,12 @@ has "the marker FAILS in a rootfs" "^FAIL .*debian-installer $KMARK"
 
 # ===========================================================================
 echo "== 6. the pinned payload record authorizes a payload deb staged before refresh-sources =="
-# Measured on a build host, 2026-11-07 (arm64): a CI re-run in a clone whose earlier
+# Measured on an arm64 build host, 2026-11-07 (arm64): a CI re-run in a clone whose earlier
 # run had reached refresh-sources.  assets/cix-debs is gitignored, so the pinned
 # payload deb that run staged was still there when stage 25 ran again; stage 25
 # runs BEFORE refresh-sources writes the run receipt, so the deb (sha256 equal to
 # manifests/singularity-payload.tsv) failed "not recorded in the image receipt".
-# The amd64 run on a build host passed only because its clone was fresh (no payload deb
+# The amd64 run on an amd64 build host passed only because its clone was fresh (no payload deb
 # at stage 25).  --payload-pin lets stage 25 read the REVIEWED pin row as the
 # record; bytes that row does not pin still fail closed.
 TRP="$T/trust-pin"; rm -rf "$TRP"; cp -a "$TR" "$TRP"; rm -rf "$TRP/assets"

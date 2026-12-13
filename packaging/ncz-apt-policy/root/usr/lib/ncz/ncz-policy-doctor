@@ -1,0 +1,3 @@
+#!/bin/sh
+exec dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Abbrev}\n' \
+    ncz-apt-policy ncz-boot-fixes

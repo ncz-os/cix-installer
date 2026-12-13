@@ -79,6 +79,9 @@ done
 command -v ncz_ui_brand >/dev/null 2>&1 || ncz_ui_brand() { echo "NCZ-OS"; }
 command -v ncz_ui_title >/dev/null 2>&1 || ncz_ui_title() { echo "$(ncz_ui_brand) - $2"; }
 command -v ncz_ui_id >/dev/null 2>&1 || ncz_ui_id() { echo ""; }
+# shared disk identity (ncz-ui.sh, ncz_disk_label); fall back to a bare name
+# only when the helper could not be loaded.
+command -v ncz_disk_label >/dev/null 2>&1 || ncz_disk_label() { printf '%s\n' "$1"; }
 
 _log() { echo "[ncz hwsummary] $*" >&2; }
 
@@ -281,10 +284,10 @@ p_storage() {
         case "$_sz" in ''|*[!0-9]*) continue ;; esac
         _gb=$((_sz / 1953125))              # 512-byte sectors -> GB
         [ "$_gb" -gt 0 ] || continue
-        _model=$(_rfile "$_b/device/model" "$_b/device/name") || _model="model not reported"
-        _model=$(printf '%s' "$_model" | sed 's/  */ /g; s/^ //; s/ $//')
+        # One consistent identity everywhere (model, size, device, serial tail):
+        # the SAME text the disk chooser and the erase page show.
         if [ "$_any" = 0 ]; then printf 'Storage:\n'; _any=1; fi
-        printf '  %s GB (%s): %s\n' "$_gb" "${_b##*/}" "$_model"
+        printf '  %s\n' "$(ncz_disk_label "/dev/${_b##*/}")"
     done
     return 0
 }

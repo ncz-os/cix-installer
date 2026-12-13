@@ -141,13 +141,13 @@ consumer_late() {   # late.sh recovery into /target; -> recovered value
 }
 consumer_runall() { # -> the hooks run-all.sh still runs
     { echo 'TTY=/dev/null'
-      echo 'OPT_HOOKS="20-desktop.sh 33-network.sh 37-failsafe-access.sh 38-recovery-container.sh 45-wallpaper-rotator.sh 52-vivaldi.sh 55-greeter.sh 72-rescue-partition.sh"'
+      echo 'OPT_HOOKS="20-desktop.sh 33-network.sh 37-failsafe-access.sh 45-wallpaper-rotator.sh 52-vivaldi.sh 55-greeter.sh 72-rescue-partition.sh"'
       # The old anchor '^COMP_FILE=/usr/local/lib/...' matched nothing: that
       # assignment is indented inside the else branch of the NCZ_COMP_FILE
       # conditional. Anchor on the conditional itself (literal match — the line
       # contains \$ and \{ which awk -v would mangle in a dynamic regex) so the
       # extractor pulls the real r303 component-skip block (COMP_FILE resolution
-      # + the five _SKIP_* filters).
+      # + the component filters).
       extract_lit "$ROOT/post-install/run-all.sh" 'if [ -n "${NCZ_COMP_FILE:-}" ]; then' '# AUDIT: name every hook'
       echo 'echo $OPT_HOOKS'; } | redirect > "$W/runall.$T.sh"
     # The real flow persists the operator's answer into the target root
@@ -158,9 +158,23 @@ consumer_runall() { # -> the hooks run-all.sh still runs
     # the build host's live COMPONENTS record (or fall back to "all enabled").
     NCZ_COMP_FILE="$TGT/usr/local/lib/cix-installer/COMPONENTS" $SHX "$W/runall.$T.sh" 2>/dev/null | tail -1
 }
-consumer_bootloader() { # -> default rEFInd entry
-    { echo 'NEXT_AVAILABLE=1'
-      extract "$ROOT/build/70-bootloader.sh" '^DEFAULT_ENTRY="cixmini-next"$' '^fi$'
+consumer_recovery() { # -> the package's ExecCondition exit status
+    local payload="$ROOT/packaging/ncz-boot-fixes/root/usr/lib"
+    local unit="$payload/systemd/system/ncz-recovery-start.service"
+    grep -qx 'ExecCondition=/usr/lib/ncz/ncz-recovery-selected' "$unit" || { echo "missing ExecCondition"; return; }
+    [ -x "$payload/ncz/ncz-recovery-selected" ] || { echo "missing executable"; return; }
+    redirect < "$payload/ncz/ncz-recovery-selected" > "$W/recovery.$T.sh"
+    $SHX "$W/recovery.$T.sh"
+    echo $?
+}
+consumer_bootloader() { # -> default boot entry
+    # Entry IDS are flavour-independent by design (docs/KERNEL-TWO-LINE-PLAN.md):
+    # the flavour picks which KERNEL cixmini-default boots, never the entry id.
+    # The component toggle only ever retargets default -> console, so asserting
+    # the stable ids here is correct for both flavours; the flavour->kernel
+    # mapping is covered by build/test-sky1-boot-entries.sh.
+    { echo 'NEXT_AVAILABLE=1'; echo 'DEFAULT_AVAILABLE=1'
+      extract "$ROOT/build/70-bootloader.sh" '^DEFAULT_ENTRY="cixmini-default"$' '^fi$'
       echo 'echo "DEFAULT=$DEFAULT_ENTRY"'; } | redirect > "$W/bl.$T.sh"
     $SHX "$W/bl.$T.sh" 2>/dev/null | sed -n 's/^DEFAULT=//p'
 }
@@ -180,9 +194,9 @@ check "first early_command run asks nothing" "$(asked ncz/components)" 0
 ans ncz/components ""
 check "--prompt run exits 0" "$(sel --prompt)" 0
 check "the dialog was shown once" "$(asked ncz/components)" 1
-grep -q '^Choices-C: desktop, mgmt-container, rescue-partition$' "$FDB/tpl/ncz-components.templates" \
-    && grep -q '^Choices: Full Singularity desktop (GUI labwc + greetd + branding), ncz-recovery management container (nspawn), 4 GiB NCZRESCUE partition (rescue rootfs + kernel)$' "$FDB/tpl/ncz-components.templates" \
-    && ok "Macmini5,1 shape: exactly the three components were offered (Choices-C: tokens, Choices: display labels)" \
+grep -q '^Choices-C: mgmt-container, rescue-partition$' "$FDB/tpl/ncz-components.templates" \
+    && grep -q '^Choices: ncz-recovery management container (nspawn), 4 GiB NCZRESCUE partition (rescue rootfs + kernel)$' "$FDB/tpl/ncz-components.templates" \
+    && ok "Macmini5,1 shape: exactly the two components were offered (Choices-C: tokens, Choices: display labels)" \
     || bad "unexpected Choices/Choices-C: $(grep -E '^Choices' "$FDB/tpl/ncz-components.templates")"
 check "authoritative record: nothing selected" "$(rec)" none
 check "/tmp mirror matches the record" "$(mir)" none
@@ -199,7 +213,8 @@ check "debootstrap stub: base only, no desktop overlay" "$(consumer_stub)" base
 rm -rf "$TGT"; mkdir -p "$TGT"   # partman mounts the real root over /target: the selector's early copies are gone
 check "late.sh recovers the record" "$(consumer_late)" none
 check "late.sh persisted it into the target" "$(cat "$TGT/usr/local/lib/cix-installer/COMPONENTS" 2>/dev/null)" none
-check "run-all.sh: no desktop hooks, no 37-failsafe-access/38-recovery-container, no 72-rescue-partition" "$(consumer_runall)" "33-network.sh"
+check "run-all.sh: desktop hooks run (profile authoritative), no 37-failsafe-access, no 72-rescue-partition" "$(consumer_runall)" "20-desktop.sh 33-network.sh 45-wallpaper-rotator.sh 52-vivaldi.sh 55-greeter.sh"
+check "recovery package rejects no components" "$(consumer_recovery)" 1
 check "70-bootloader: default entry is the console" "$(consumer_bootloader)" cixmini-console
 check "54-gpu-accel: cuda not wanted" "$(consumer_cuda)" no
 # the pre-fix flow: the stub/late fallbacks only ever saw the raw debconf value, and "" meant "everything"
@@ -213,12 +228,14 @@ check "desktop only: record" "$(rec)" "desktop,browsers,wallpaper-rotator"
 check "desktop only: no rescue partition" "$(consumer_disk)" "no 0"
 check "desktop only: stub applies the desktop" "$(consumer_stub)" desktop
 rm -rf "$TGT"; mkdir -p "$TGT"; consumer_late >/dev/null
-check "desktop only: run-all skips 37, 38 and 72 only" "$(consumer_runall)" "20-desktop.sh 33-network.sh 45-wallpaper-rotator.sh 52-vivaldi.sh 55-greeter.sh"
+check "desktop only: run-all skips 37 and 72 only" "$(consumer_runall)" "20-desktop.sh 33-network.sh 45-wallpaper-rotator.sh 52-vivaldi.sh 55-greeter.sh"
+check "recovery package rejects desktop only" "$(consumer_recovery)" 1
 newdb dflt; sel >/dev/null; sel --prompt >/dev/null
-check "Enter on the defaults: everything" "$(rec)" "desktop,browsers,wallpaper-rotator,mgmt-container,rescue-partition"
+check "Enter on the defaults: everything" "$(rec)" "mgmt-container,rescue-partition"
 check "Enter on the defaults: rescue partition" "$(consumer_disk)" "yes 1"
 rm -rf "$TGT"; mkdir -p "$TGT"; consumer_late >/dev/null
-check "Enter on the defaults: every hook runs" "$(consumer_runall)" "20-desktop.sh 33-network.sh 37-failsafe-access.sh 38-recovery-container.sh 45-wallpaper-rotator.sh 52-vivaldi.sh 55-greeter.sh 72-rescue-partition.sh"
+check "Enter on the defaults: every hook runs" "$(consumer_runall)" "20-desktop.sh 33-network.sh 37-failsafe-access.sh 45-wallpaper-rotator.sh 52-vivaldi.sh 55-greeter.sh 72-rescue-partition.sh"
+check "recovery package accepts the defaults" "$(consumer_recovery)" 0
 newdb ovn "$CMDLINE_DI ncz_components=none"
 check "ncz_components=none: exits 0 without --prompt" "$(sel)" 0
 check "ncz_components=none: record" "$(rec)" none
@@ -230,6 +247,24 @@ check "KVM gate override still installs everything" "$(rec)" "desktop,browsers,w
 check "KVM gate override: no dialog" "$(asked ncz/components)" 0
 ARCH=aarch64 newdb arm; ARCH=aarch64 sel >/dev/null; ans ncz/components ""; ARCH=aarch64 sel --prompt >/dev/null
 check "arm64 (same script): nothing ticked -> none" "$(rec)" none
+
+# server profile: mgmt-container defaults OFF
+echo "== 2c. server profile default stripping"
+newdb srv; export NCZ_VARIANT=server; sel >/dev/null; sel --prompt >/dev/null
+# default should be rescue-partition only (mgmt-container stripped)
+check "server profile: default has no mgmt-container" "$(rec)" "rescue-partition"
+# verify the template default line does not contain mgmt-container
+grep -q '^Default: rescue-partition$' "$FDB/tpl/ncz-components.templates" && ok "server profile: template Default is rescue-partition only" || bad "server profile: template Default incorrect: $(grep '^Default:' "$FDB/tpl/ncz-components.templates")"
+unset NCZ_VARIANT
+
+# server profile authority over legacy desktop token
+echo "== 2d. server profile authority over legacy desktop token"
+newdb srv3; export NCZ_VARIANT=server
+mkdir -p "$TGT/usr/local/lib/cix-installer"
+printf '%s' "desktop,mgmt-container,rescue-partition" > "$TGT/usr/local/lib/cix-installer/COMPONENTS"
+out=$(NCZ_VARIANT=server consumer_runall)
+echo "$out" | grep -q "20-desktop.sh" && bad "server profile did not override legacy desktop token" || ok "server profile overrides legacy desktop token"
+unset NCZ_VARIANT
 
 # --------------------------------------------- 2b. S1-3: reassembly respects the answer ---------------------------------
 # The reassembly must derive browsers/wallpaper-rotator from desktop (their

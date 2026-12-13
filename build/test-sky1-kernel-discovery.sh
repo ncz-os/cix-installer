@@ -10,6 +10,9 @@
 #     manifests/components.tsv kernel rows) are matched / not matched as
 #     intended: Sky1 yes, amd64 -t2-ncz no;
 #   * a hand-installed 7.3 kernel the sidecar does not name is folded in;
+#   * both kernels of the two-line contract (assets/kernel/KERNEL-LINES) are
+#     discovered when both module trees are present, and a contract kernel
+#     without a module tree is never invented;
 #   * /lib -> /usr/lib aliasing does not duplicate a kernel;
 #   * a missing or empty sidecar and an absent module tree are handled;
 #   * control: the previous *7.2*-ncz glob (NCZ_KDISC_CONTROL_REF) misses the
@@ -40,15 +43,19 @@ expect() {
 }
 
 # --- the shipped kernel names ---------------------------------------------------------------
-SKY1_KV="$(tr -d '[:space:]' < "$ROOT/assets/kernel/mainline/KVER" 2>/dev/null || true)"
-[ -n "$SKY1_KV" ] || SKY1_KV="$(awk -F'\t' '$1=="sky1-mainline-kernel"{print $7; exit}' "$ROOT/manifests/components.tsv")"
+# The next-line Sky1 kernel comes from the contract (the mainline link only exists in a build tree,
+# and the components row now names both lines in one cell: "7.3.5-sky1-ncz + 7.4.0-rc4-sky1-ncz").
+SKY1_KV="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver next arm64 2>/dev/null)"
+[ -n "$SKY1_KV" ] || SKY1_KV="$(tr -d '[:space:]' < "$ROOT/assets/kernel/mainline/KVER" 2>/dev/null || true)"
 AMD_KV="$(tr -d '[:space:]' < "$ROOT/assets/kernel/amd64-stable/KVER" 2>/dev/null || true)"
 [ -n "$AMD_KV" ] || AMD_KV="$(awk -F'\t' '$1=="amd64-stable-kernel"{print $7; exit}' "$ROOT/manifests/components.tsv")"
 MAN_SKY1="$(awk -F'\t' '$1=="sky1-mainline-kernel"{print $7; exit}' "$ROOT/manifests/components.tsv")"
 [ -n "$SKY1_KV" ] && ok "shipped Sky1 kernel: $SKY1_KV" || bad "cannot determine the shipped Sky1 kernel"
 [ -n "$AMD_KV" ] && ok "shipped amd64 kernel: $AMD_KV" || bad "cannot determine the shipped amd64 kernel"
-[ "$MAN_SKY1" = "$SKY1_KV" ] && ok "components.tsv sky1-mainline-kernel = $SKY1_KV" \
-    || bad "components.tsv sky1-mainline-kernel '$MAN_SKY1' != shipped '$SKY1_KV'"
+# the components row lists both contract kernels in one cell: "<stable> + <next>"
+SKY1_STABLE_KV="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver stable arm64 2>/dev/null)"
+[ "$MAN_SKY1" = "$SKY1_STABLE_KV + $SKY1_KV" ] && ok "components.tsv sky1-mainline-kernel = $MAN_SKY1 (both contract kernels)" \
+    || bad "components.tsv sky1-mainline-kernel '$MAN_SKY1' != '$SKY1_STABLE_KV + $SKY1_KV'"
 case "$SKY1_KV" in *-sky1-ncz) ok "shipped Sky1 kernel matches *-sky1-ncz" ;; *) bad "shipped Sky1 kernel '$SKY1_KV' does not match *-sky1-ncz" ;; esac
 case "$AMD_KV" in *-sky1-ncz) bad "amd64 kernel '$AMD_KV' would match the Sky1 scan" ;; *) ok "amd64 kernel is not matched by the Sky1 scan" ;; esac
 
@@ -140,6 +147,38 @@ for h in 80-npu 81-vpu; do
     expect "$h.sh: nothing installed -> empty list" "" run_hook_block "$HOOK" "$R"
 done
 
+# --- two-line contract: both shipped kernels are discovered ---------------------------------
+# The image ships TWO Sky1 kernels (assets/kernel/KERNEL-LINES). The sidecar
+# names the flavour default; the other line's module tree must be folded in
+# from disk so NPU/VPU act on BOTH. Discovery stays disk-truth: a contract
+# kernel with no module tree is never invented.
+# shellcheck source=lib/kernel-lines.sh
+. "$ROOT/build/lib/kernel-lines.sh"
+KL_STABLE="$(ncz_kl_kver stable arm64)"
+KL_NEXT="$(ncz_kl_kver next arm64)"
+if [ -n "$KL_STABLE" ] && [ -n "$KL_NEXT" ] && [ "$KL_STABLE" != "$KL_NEXT" ]; then
+    ok "contract names two distinct Sky1 kernels: $KL_STABLE / $KL_NEXT"
+    fix "$R" "$KL_STABLE" "$KL_STABLE" "$KL_NEXT"
+    expect "both contract lines discovered (sidecar stable + disk next)" \
+        "$(printf 'sidecar %s\ndisk %s' "$KL_STABLE" "$KL_NEXT")" \
+        ncz_sky1_kernel_vers "$R/meta" "$R/usr/lib/modules"
+    fix "$R" "$KL_NEXT" "$KL_STABLE" "$KL_NEXT"
+    expect "both contract lines discovered (sidecar next + disk stable)" \
+        "$(printf 'sidecar %s\ndisk %s' "$KL_NEXT" "$KL_STABLE")" \
+        ncz_sky1_kernel_vers "$R/meta" "$R/usr/lib/modules"
+    fix "$R" "$KL_STABLE" "$KL_STABLE"; : > "$R/usr/lib/modules/$KL_NEXT"
+    expect "a contract line without a module tree is NOT invented (plain file)" \
+        "sidecar $KL_STABLE" ncz_sky1_kernel_vers "$R/meta" "$R/usr/lib/modules"
+    for h in 80-npu 81-vpu; do
+        HOOK="$ROOT/post-install/$h.sh"
+        fix "$R" "$KL_STABLE" "$KL_STABLE" "$KL_NEXT"
+        expect "$h.sh: acts on BOTH contract kernels" \
+            "$(printf 'mainline %s\nmainline %s' "$KL_STABLE" "$KL_NEXT")" run_hook_block "$HOOK" "$R"
+    done
+else
+    bad "contract does not name two distinct Sky1 kernels (stable='$KL_STABLE' next='$KL_NEXT')"
+fi
+
 # --- VPU: a kernel without any amvx module is reported, not treated as in-tree ------------
 grep -q "no amvx module for this kernel; VPU unavailable" "$ROOT/post-install/81-vpu.sh" \
     && ok "81-vpu.sh reports a kernel without any amvx module" \
@@ -166,6 +205,15 @@ printf "%s\n" "${KERNEL_VERS[@]}"' 2>/dev/null)"
         esac
     fi
 fi
+
+# a sidecar listing BOTH contract kernels, one per line, is two kernels (the old helper glued it into
+# the single name "<stable><next>" and the hooks acted on a kernel that does not exist)
+SC="$W/sidecar2"; mkdir -p "$SC"
+. "$ROOT/build/lib/kernel-lines.sh"
+S1="$(ncz_kl_kver stable arm64)"; S2="$(ncz_kl_kver next arm64)"
+printf '%s\n%s\n' "$S1" "$S2" > "$SC/KVER_NEXT"
+expect "a two-line sidecar yields two sidecar kernels, never a glued name" "sidecar $S1
+sidecar $S2" ncz_sky1_kernel_vers "$SC" "$W/none"
 
 echo "# test-sky1-kernel-discovery: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

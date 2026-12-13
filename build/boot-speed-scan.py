@@ -50,22 +50,31 @@ RISK_PATTERNS = (
     (re.compile(r"(^|[^A-Za-z0-9_-])time-sync\.target"), "time-sync.target"),
 )
 
-# Reviewed, justified exemptions. Every entry needs a reason that names why the
-# ordering is load-bearing; anything without a reason is a bug in this file.
+# These greeter predecessors need settled hardware enumeration.
+SETTLE_EXCEPTIONS = {
+    "cix-detect-display.service": (
+        "greetd orders after DRM detection, which needs settled coldplug so "
+        "the connected card is known before the compositor starts"
+    ),
+    "ncz-usb2-rescan.service": (
+        "greetd orders after Sky1 keyboard recovery, which needs settled USB "
+        "enumeration to identify controllers that failed to enumerate input devices"
+    ),
+    "ncz-console-font-autosize.service": (
+        "runs before greetd on all architectures while the console is in text mode "
+        "and needs settled coldplug for the framebuffer to report the negotiated mode"
+    ),
+}
+
+# Reviewed exemptions for boot-blocking oneshots.
 ALLOW = {
-    # Sky1 USB2 keyboard recovery: the rebind can take ~6 s, but greetd is
-    # explicitly After=/Wants= it so the first keyboard works at the greeter.
-    # Making it async would start the compositor before input exists.
-    "ncz-usb2-rescan.service": "load-bearing input recovery; greetd.service is After= it",
-    # Sky1 connected-DRM detection: greetd's drop-in is After=/Wants= it so the
-    # compositor never starts before the connected card is known.
-    "cix-detect-display.service": "load-bearing DRM detection; greetd.service is After= it",
+    **SETTLE_EXCEPTIONS,
     # KMS splash owns DRM until the greeter handoff marker; bounded by
     # TimeoutStartSec=22s and Conflicts= against the greeter's TTY.
     "singularity-boot-splash.service": "owns DRM until greeter handoff; bounded 22 s",
     # Pins Sky1 interactive performance before greetd so the first keystroke is
     # not lost to deep idle; arch-gated to arm64.
-    "ncz-performance-mode.service": "load-bearing Sky1 latency pin; Before=greetd.service",
+    "ncz-performance-mode.service": "load-bearing Sky1 latency pin; Before=greetd.service; GPU wait bounded 30 s, TimeoutStartSec=45, After=ncz-gpu-switcher",
     # First-boot gates: they must complete before the desktop exists, or a fresh
     # install boots half-configured.
     "ncz-firstboot.service": "first-boot gate (dpkg --configure -a + identity)",
@@ -78,7 +87,13 @@ ALLOW = {
     # post-greetd scanout assertion: it polls for an active CRTC and returns on the first hit
     # (40 x 0.25 s bound), so a healthy pipeline pays milliseconds and a broken one is
     # capped. It cannot be dropped - it is the last-line check for the greetd/DRM race.
-    "ncz-greeter-scanout.service": "post-greetd scanout assertion; exits on the first active CRTC",
+    "ncz-greeter-scanout.service": "post-greetd greeter assertion; polls up to 12 s for the greeter's labwc + greeter-ready on a scanning pipeline (or a user session), then at most 2 bounded greeter restarts",
+    # Stale-NCZ-OS-entry repair: it sleeps once (bounded 5 s) to let still-
+    # enumerating devices appear before declaring an entry stale, then exits 0
+    # immediately on every healthy path. The wait is the safety property - it
+    # must not delete an entry for a device that is about to appear - and the
+    # unit is bounded by TimeoutStartSec=15.
+    "ncz-repair-efi-entry.service": "bounded 5 s settle wait before stale-entry removal; TimeoutStartSec=15",
 }
 
 # ExecStart tokens that are interpreters/utilities, not the repo's own scripts.
@@ -110,10 +125,12 @@ def list_scan_files(root: str) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules")]
         for name in filenames:
-            if not name.endswith((".sh", ".py", ".service")):
+            if not name.endswith((".sh", ".py", ".service", ".rules")) and not (
+                dirpath.endswith(".service.d") and name.endswith(".conf")
+            ):
                 continue
             path = os.path.join(dirpath, name)
-            if is_test_path(os.path.relpath(path, root)):
+            if is_test_path(os.path.relpath(path, root)) or os.path.islink(path):
                 continue
             out.append(path)
     return sorted(out)
@@ -140,7 +157,7 @@ def extract_heredocs(text: str):
     while i < len(lines):
         line = lines[i]
         m = HEREDOC_RE.search(line)
-        if m and ">" in line:
+        if m and (">" in line or re.search(r"\binstall\b.*\s/[^\s]+", line)):
             delim = m.group(2)
             body: list[str] = []
             j = i + 1
@@ -161,7 +178,7 @@ def is_unit_body(body: str) -> bool:
 
 def unit_candidates(path: str, text: str):
     """Yield (source_path, command_line, body) for each software unit definition."""
-    if path.endswith(".service"):
+    if path.endswith(".service") or (path.endswith(".conf") and ".service.d/" in path):
         yield path, "", text.splitlines()
         return
     for line, _delim, body in extract_heredocs(text):
@@ -267,6 +284,65 @@ def scan(root: str):
     return findings
 
 
+def greeter_chain_findings(root: str):
+    """Follow declared ordering predecessors and inspect udev RUN commands."""
+    units = {}
+    errors = []
+    forbidden = re.compile(r"^(?:systemd-udev-settle\.service|machines\.target|multi-user\.target|systemd-nspawn@.*)$")
+    for path in list_scan_files(root):
+        content = read_text(path)
+        if content is None:
+            continue
+        rel = os.path.relpath(path, root)
+        for _, command, lines in unit_candidates(path, content):
+            name = target_service_name(command) if command else os.path.basename(path)
+            dropin = re.search(r"([^/\s]+\.service)\.d/[^/\s]+", command or rel)
+            if dropin:
+                name = dropin.group(1)
+            if not name:
+                continue
+            for line in lines:
+                m = re.match(r"\s*(After|Before|Requires|Wants|Requisite|BindsTo)\s*=\s*(.*)", line)
+                if not m:
+                    continue
+                for dep in m.group(2).split():
+                    if m.group(1) == "Before":
+                        units.setdefault(dep, []).append((name, rel))
+                    else:
+                        units.setdefault(name, []).append((dep, rel))
+        if rel.startswith("post-install/") or rel.endswith(".rules") and rel.startswith("packaging/ncz-boot-fixes/"):
+            for line in content.splitlines():
+                if line.lstrip().startswith("#"):
+                    continue
+                for run in re.findall(r'RUN\+="([^"]+)"', line):
+                    command = run.split()
+                    executable = os.path.basename(command[0]) if command else ""
+                    # Existing hardware helpers are outside the greeter fix.
+                    if executable in ("ncz-nic-eee-off", "ncz-t2-power-cap"):
+                        continue
+                    if executable == "timeout" or (executable == "systemctl" and "--no-block" in command and any(x in command for x in ("start", "restart"))):
+                        continue
+                    errors.append((rel, "unbounded udev RUN: " + run))
+    for dep, rel in units.get("ncz-recovery-netparent.service", []):
+        if dep == "systemd-udev-settle.service":
+            errors.append((rel, f"ncz-recovery-netparent.service depends on {dep}"))
+    seen = set()
+    pending = ["greetd.service"]
+    while pending:
+        unit = pending.pop()
+        if unit in seen:
+            continue
+        seen.add(unit)
+        for dep, rel in units.get(unit, []):
+            if dep == "systemd-udev-settle.service" and unit in SETTLE_EXCEPTIONS:
+                continue
+            if forbidden.match(dep):
+                errors.append((rel, f"{unit} depends on {dep}"))
+            else:
+                pending.append(dep)
+    return errors
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(f"usage: {argv[0]} <repo-root>", file=sys.stderr)
@@ -275,6 +351,9 @@ def main(argv: list[str]) -> int:
     if not os.path.isdir(root):
         print(f"boot-speed-scan: not a directory: {root}", file=sys.stderr)
         return 2
+    chain_errors = greeter_chain_findings(root)
+    for rel, reason in sorted(chain_errors):
+        print(f"FAIL {rel}: {reason}")
     findings = scan(root)
     unexpected = [f for f in findings if f[0] not in ALLOW]
     for name, rel, risk in sorted(findings):
@@ -282,12 +361,15 @@ def main(argv: list[str]) -> int:
         print(f"{tag} {name} ({rel}): {risk}")
         if name in ALLOW:
             print(f"       justification: {ALLOW[name]}")
+    if chain_errors:
+        print(f"boot-speed-scan: {len(chain_errors)} greeter/udev finding(s)", file=sys.stderr)
     if unexpected:
         print(
             f"\nboot-speed-scan: {len(unexpected)} boot-blocking oneshot(s) "
             f"not on the allowlist",
             file=sys.stderr,
         )
+    if unexpected or chain_errors:
         return 1
     print(f"\nboot-speed-scan: clean ({len(findings)} allowlisted)")
     return 0

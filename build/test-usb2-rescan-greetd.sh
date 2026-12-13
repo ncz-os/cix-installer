@@ -19,7 +19,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-HOOK="$REPO/post-install/41-usb2-rescan.sh"
+HOOK="$REPO/packaging/ncz-boot-fixes/root/usr/lib/systemd/system/ncz-usb2-rescan.service"
 GREETER="$REPO/post-install/55-greeter.sh"
 for f in "$HOOK" "$GREETER"; do [ -r "$f" ] || { echo "FATAL: cannot read $f" >&2; exit 2; }; done
 
@@ -34,14 +34,6 @@ extract_greetd_dropin() {
         f { print }
     ' "$1"
 }
-extract_unit() {
-    awk '
-        $0 ~ /^cat > \/etc\/systemd\/system\/ncz-usb2-rescan\.service <<.EOF.$/ { f=1; next }
-        f && $0 == "EOF" { exit }
-        f { print }
-    ' "$1"
-}
-
 TMP="$(mktemp -d -t usb2-rescan-greetd.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -60,7 +52,7 @@ else
 fi
 
 if command -v systemd-analyze >/dev/null 2>&1; then
-    UNIT_BODY="$(extract_unit "$HOOK")"
+    UNIT_BODY="$(cat "$HOOK")"
     [ -n "$UNIT_BODY" ] || bad "ncz-usb2-rescan.service extracted for the fixture" "EOF heredoc not extracted"
     mkdir -p "$TMP/greetd/greetd.service.d"
     cat > "$TMP/greetd/greetd.service" <<'GREETD_FIXTURE'

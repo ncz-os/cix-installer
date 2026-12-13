@@ -12,6 +12,11 @@ netcfg/link_wait_timeout # net-pick.sh shortens the wait once carrier is known
 time/zone                # region-chooser.sh sets the operator's zone
 partman-auto/expert_recipe  # disk-fs-chooser.sh builds the recipe for the chosen fs
 partman-auto/choose_recipe  # disk-fs-chooser.sh re-asserts the cixmini recipe
+partman-auto/method         # advanced-partitioning.sh selects manual mode
+partman/confirm             # advanced-partitioning.sh asks partman to show its review
+partman/confirm_nooverwrite # advanced-partitioning.sh asks partman to show its review
+partman/confirm_write_new_label # advanced-partitioning.sh asks partman to show its review
+partman-partitioning/confirm_write_new_label # advanced-partitioning.sh asks partman to show its review
 debian-installer/exit/reboot   # late.sh finalizes the exit action
 debian-installer/exit/poweroff # late.sh finalizes the exit action
 clock-setup/utc                # region-chooser.sh sets it as part of the region

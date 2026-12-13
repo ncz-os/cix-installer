@@ -225,7 +225,7 @@ chmod 0755 /usr/local/lib/cix-installer/sync-noe-venv.sh
 cat > /etc/systemd/system/ncz-noe-venv-sync.service <<'UNIT'
 [Unit]
 Description=Re-sync the NPU user-mode driver venv with the installed cix-noe-umd
-Documentation=https://github.com/nclawzero/cix-installer
+Documentation=https://gitlab.com/ncz-os/cix-installer
 ConditionPathExists=/opt/ncz/noe-venv/bin/python
 After=local-fs.target
 

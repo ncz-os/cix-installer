@@ -51,15 +51,7 @@ testdisk
 
 # --- boot management ---
 efibootmgr
-# 2026-09-16 (design rule: standardize on rEFInd on amd64, do not
-# diverge): grub-efi-amd64 + grub-pc-bin REMOVED. AMD64 now boots rEFInd,
-# same as arm64/Sky1 -- see post-install/70-bootloader.sh's
-# run_refind_amd64() and assets/refind/ncz-refind-refresh-amd64.sh. The
-# rEFInd binary (assets/refind/refind_x64.efi) is a vendored build-time
-# repo asset, not an apt-installed package, matching arm64's
-# refind_aa64.efi -- extracted from Debian's own `refind` .deb (0.14.2-2.1,
-# trixie/sid; not yet in forky) since this project never apt-installs
-# `refind` itself on the target.
+# ncz-boot-refresh ships the rEFInd fallback binary for both architectures.
 #
 # Known scope reduction, flagged rather than silently dropped: rEFInd is a
 # UEFI-only boot manager, so this removes support for real legacy-BIOS-only
@@ -150,11 +142,16 @@ locales
 console-setup
 kbd
 
-# --- time sync (2026-11-08, a test machine server finding) ------------------------
+# --- time sync (2026-11-08, a T2 test laptop server finding) ------------------------
 # Debian forky splits systemd-timesyncd out of systemd. The desktop layer
 # already seeds it, but a MEDIUM-MODE SERVER install ships only the base layer
 # and has no offline apt pool, so post-install/37-ntp-hostname.sh's apt
-# fallback cannot install it: a test machine booted with "System clock synchronized:
+# fallback cannot install it: a T2 test laptop booted with "System clock synchronized:
 # no" and no time daemon at all. Seed it in the base so every variant has a
 # time source; the hook only enables it.
 systemd-timesyncd
+
+# Preview 5 system configuration and apt upgrade tracking.
+ncz-fixes
+ncz-apt-policy
+ncz-boot-refresh

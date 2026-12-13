@@ -3,10 +3,9 @@
 #
 # WHY THIS EXISTS. We retired the in-tree applesmc driver in favour of t2smc
 # (2026-09-28), and built t2smc/t2gmux/t2smp/t2thunderbolt as DKMS
-# modules. t2thunderbolt is NO LONGER built or loaded by default (since
-# 2026-10-05): it is a suspend/resume ordering
-# quirk, and the T2 community considers the Thunderbolt-on-T2 area unsafe.
-# Opt in with NCZ_T2_DKMS_EXTRA=t2thunderbolt (and remove the modprobe.d file). The DKMS sources were committed to assets/kernel/<name>/ and the
+# modules. t2thunderbolt is built for each shipped kernel but remains
+# blacklisted by default because of its suspend/resume ordering quirk. The
+# DKMS sources were committed to assets/kernel/<name>/ and the
 # bulk asset copy in build-squashfs-layers.sh does carry them into
 # base.squashfs -- but NOTHING EVER INSTALLED THEM, so every install shipped
 # with no SMC driver at all.
@@ -59,8 +58,8 @@ if [ -r "$T2_DETECT" ]; then
     # shellcheck disable=SC1090
     . "$T2_DETECT"
 else
-    echo "[56] WARN: T2 detection helper $T2_DETECT not readable; the hook is inert" >&2
-    exit 0
+    echo "[56] ERROR: T2 detection helper $T2_DETECT not readable" >&2
+    exit 1
 fi
 # Default set. t2thunderbolt is opt-in only (see header). t2smp is
 # permanently DROPPED: in-kernel patch 9001 owns Apple T2 CPU-hotplug
@@ -69,11 +68,11 @@ fi
 # 106b:1801 gate, same uninitialised-mask defect under
 # CONFIG_CPUMASK_OFFSTACK=y). The vendored source stays under assets/kernel/t2smp/
 # for review but is never built here.
-MODULES="t2smc t2gmux"
+MODULES="t2smc t2gmux t2thunderbolt"
 _optin=0
 for _x in ${NCZ_T2_DKMS_EXTRA:-}; do
     case "$_x" in
-        t2thunderbolt) MODULES="$MODULES $_x"; _optin=1 ;;
+        t2thunderbolt) _optin=1 ;;
         *) echo "[56] WARN: NCZ_T2_DKMS_EXTRA entry '$_x' is not a known optional module -- ignored" >&2 ;;
     esac
 done
@@ -101,8 +100,8 @@ else
 fi
 
 if ! command -v dkms >/dev/null 2>&1 && [ ! -x /usr/sbin/dkms ]; then
-    echo "[56] WARN: dkms not present -- cannot install T2 modules; fans will not be controllable" >&2
-    exit 0
+    echo "[56] ERROR: dkms not present -- cannot install T2 modules" >&2
+    exit 1
 fi
 PATH="$PATH:/usr/sbin"   # dkms lives in /usr/sbin and is absent from some PATHs
 
@@ -114,6 +113,17 @@ PATH="$PATH:/usr/sbin"   # dkms lives in /usr/sbin and is absent from some PATHs
 # fallback to uname -r or to /lib/modules scan.
 KVER_LIST="${NCZ_KVER_LIST:-/usr/local/lib/cix-installer/KVER_LIST_AMD64}"
 TARGET_KVERS=()
+_hook_dir=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+_kl="${NCZ_KERNEL_LINES_LIB:-}"
+[ -n "$_kl" ] || _kl="$_hook_dir/lib/kernel-lines.sh"
+[ -r "$_kl" ] || _kl="$_hook_dir/../build/lib/kernel-lines.sh"
+[ -r "$_kl" ] || _kl=/usr/local/lib/cix-installer/build/lib/kernel-lines.sh
+[ -r "$_kl" ] || _kl=/usr/local/lib/cix-installer/lib/kernel-lines.sh
+[ -r "$_kl" ] || { echo "[56] ERROR: kernel-lines helper unavailable (tried $_hook_dir/lib, $_hook_dir/../build/lib, /usr/local/lib/cix-installer/build/lib)" >&2; exit 1; }
+# shellcheck disable=SC1090,SC1091
+. "$_kl"
+_stable=$(ncz_kl_kver stable amd64)
+_next=$(ncz_kl_kver next amd64)
 if [ -s "$KVER_LIST" ]; then
     while IFS= read -r kver; do
         case "$kver" in
@@ -130,6 +140,16 @@ if [ "${#TARGET_KVERS[@]}" -eq 0 ]; then
     echo "[56] ERROR: T2 hardware detected but no usable KVER found in $KVER_LIST (each entry must have $LIBMODULES/<kver>). Refusing to fall back to /lib/modules or uname -r (policy 2026-10-05)." >&2
     exit 1
 fi
+for _required_kver in "$_stable" "$_next"; do
+    _found_required=0
+    for _target_kver in "${TARGET_KVERS[@]}"; do
+        [ "$_target_kver" = "$_required_kver" ] && _found_required=1
+    done
+    if [ "$_found_required" -ne 1 ]; then
+        echo "[56] ERROR: required kernel $_required_kver is absent from $KVER_LIST or has no module tree" >&2
+        exit 1
+    fi
+done
 echo "[56] building t2smc/t2gmux against ${#TARGET_KVERS[@]} KVER(s) from $KVER_LIST"
 
 # t2smp: ALWAYS blacklisted. In-kernel patch 9001 is the canonical owner.
@@ -193,6 +213,11 @@ fi
 
 _ok=""; _fail=""
 for KVER in "${TARGET_KVERS[@]}"; do
+    if ! dpkg-query -W -f='${Status}' "linux-headers-$KVER" 2>/dev/null | grep -qx 'install ok installed'; then
+        echo "[56] ERROR: linux-headers-$KVER is not installed for $KVER" >&2
+        _fail="$_fail [$KVER: headers missing]"
+        continue
+    fi
     echo "[56] installing T2 DKMS modules against $KVER"
     _okk=""
     _failk=""
@@ -221,8 +246,21 @@ for KVER in "${TARGET_KVERS[@]}"; do
             _failk="$_failk $m"
         fi
     done
+    if [ -n "$_failk" ]; then
+        _fail="$_fail [$KVER: $_failk]"
+        continue
+    fi
+    if ! command -v update-initramfs >/dev/null 2>&1; then
+        echo "[56] ERROR: update-initramfs unavailable; cannot refresh initramfs for $KVER" >&2
+        _fail="$_fail [$KVER: initramfs refresh unavailable]"
+        continue
+    fi
+    if ! update-initramfs -u -k "$KVER" >/dev/null 2>&1 || [ ! -s "/boot/initrd.img-$KVER" ]; then
+        echo "[56] ERROR: DKMS initramfs refresh failed for $KVER" >&2
+        _fail="$_fail [$KVER: initramfs refresh failed]"
+        continue
+    fi
     _ok="$_ok [$KVER: $_okk]"
-    _fail="$_fail [$KVER: $_failk]"
 
     [ -n "$_okk" ]   && echo "[56] installed for $KVER:$_okk"
     [ -n "$_failk" ] && echo "[56] WARN: NOT installed for $KVER:$_failk" >&2
@@ -238,3 +276,5 @@ done
 [ -n "$_ok" ]   && echo "[56] installed total:$_ok"
 [ -n "$_fail" ] && echo "[56] WARN: NOT installed total:$_fail" >&2
 echo "[56] DONE"
+[ -n "$_fail" ] && exit 1
+exit 0

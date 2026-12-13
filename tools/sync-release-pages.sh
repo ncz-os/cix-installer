@@ -141,7 +141,8 @@ log "ok    status: GitHub prerelease=$PRE$([ "$PREVIEW" -eq 1 ] && echo ' (previ
 [ "$(wc -c < "$DIR/NOTES.md")" -le 120000 ] || udie "NOTES.md is over the 120000 byte release body limit"
 
 W0=$(mktemp -d "${TMPDIR:-/tmp}/relsync0.XXXXXX"); trap 'rm -rf "$W0"' EXIT
-rf_layout "$DIR" --need-notes > "$W0/layout.tsv" || udie "the staged folder must contain all four images and their checksum files in the release layout (see above)"
+REMOTE=0; [ -f "$DIR/REMOTE-IMAGES.tsv" ] && REMOTE=1
+rf_layout "$DIR" --need-notes > "$W0/layout.tsv" || udie "the staged folder must contain all four images and their checksum files in the release layout (or REMOTE-IMAGES.tsv, SHA256SUMS, NOTES.md and TITLE for a remote-image release; see above)"
 FILES=(); ARCHES=()
 declare -A LSHA=() LSIZE=() FPATH=()
 while IFS=$'\t' read -r g rel f; do
@@ -151,13 +152,14 @@ while IFS=$'\t' read -r g rel f; do
   [ "${LSIZE[$f]}" -lt "$GH_MAX_BYTES" ] || udie "$f is ${LSIZE[$f]} bytes; GitHub release files must be under $GH_MAX_BYTES"
   LSHA[$f]=$(rf_sha "$DIR/$rel")
 done < "$W0/layout.tsv"
-log "ok    staged folder: ${#FILES[@]} files (${ARCHES[*]} + common), parts verified against their PARTS files"
+if [ "$REMOTE" -eq 1 ]; then log "ok    staged folder: remote-image release, ${#FILES[@]} release files; the images are linked, not attached"
+else log "ok    staged folder: ${#FILES[@]} files (${ARCHES[*]} + common), parts verified against their PARTS files"; fi
 sargs=(); for a in "${ARCHES[@]}"; do sargs+=("$a=$DIR/$a/SHA256SUMS-$a"); done
 sec_bad=0
 while IFS=$'\t' read -r st msg; do
   [ -n "$st" ] || continue
   if [ "$st" = ok ]; then log "ok    $msg"; else echo "ERROR: $msg" >&2; sec_bad=1; fi
-done < <(rf_check_sections "$DIR/NOTES.md" "${sargs[@]}")
+done < <(if [ "$REMOTE" -eq 1 ]; then rf_check_remote_notes "$DIR/NOTES.md" "$DIR/REMOTE-IMAGES.tsv"; else rf_check_sections "$DIR/NOTES.md" "${sargs[@]}"; fi)
 [ "$sec_bad" -eq 0 ] || udie "NOTES.md needs an ordered section per architecture and the sha256 and join command for each image"
 
 if ! links_out=$(bash "$HERE/check-release-links.sh" --current-tag "$TAG" --files "$DIR/NOTES.md" 2>&1); then

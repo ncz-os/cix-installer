@@ -107,6 +107,43 @@ run "repo: arm64 asset tree carries no Debian kernel" 0 \
 run "repo: amd64 asset tree carries no Debian kernel" 0 \
     --root "$REPO/assets/kernel" --arch amd64
 
+echo "=== Two-line installed target contract ==="
+. "$REPO/build/lib/kernel-lines.sh"
+KS="$(ncz_kl_kver stable amd64)"; KN="$(ncz_kl_kver next amd64)"
+KD="$(ncz_kl_default_kver desktop amd64)"
+TWO="$T/two-line"
+mkdir -p "$TWO/etc/ncz" "$TWO/var/lib/dpkg" "$TWO/boot/efi/EFI/BOOT" "$TWO/lib/modules/$KS" "$TWO/lib/modules/$KN"
+printf 'desktop\n' > "$TWO/etc/ncz/flavour"
+for k in "$KS" "$KN"; do
+    printf 'kernel\n' > "$TWO/boot/vmlinuz-$k"
+    printf 'initrd\n' > "$TWO/boot/initrd.img-$k"
+    printf 'modules\n' > "$TWO/lib/modules/$k/modules.dep"
+done
+printf 'Package: linux-image-%s\nStatus: install ok installed\n\nPackage: linux-headers-%s\nStatus: install ok installed\n\nPackage: linux-image-%s\nStatus: install ok installed\n\nPackage: linux-headers-%s\nStatus: install ok installed\n' "$KS" "$KS" "$KN" "$KN" > "$TWO/var/lib/dpkg/status"
+printf 'default_selection "NCZ-OS %s"\nmenuentry "NCZ-OS %s" {\n loader /boot/vmlinuz-%s\n}\nmenuentry "Stable %s" {\n loader /boot/vmlinuz-%s\n}\n' "$KD" "$KD" "$KD" "$KS" "$KS" > "$TWO/boot/efi/EFI/BOOT/refind.conf"
+run "amd64 desktop target with both kernels passes" 0 --root "$TWO" --arch amd64 --two-line
+rm "$TWO/boot/initrd.img-$KN"
+run_grep "missing next initramfs fails" 1 "missing /boot/initrd.img-$KN" --root "$TWO" --arch amd64 --two-line
+printf 'initrd\n' > "$TWO/boot/initrd.img-$KN"
+rm -rf "$TWO/lib/modules/$KN"
+run_grep "missing next module tree fails" 1 "missing module tree for $KN" --root "$TWO" --arch amd64 --two-line
+mkdir -p "$TWO/lib/modules/$KN"
+printf 'desktop\n' > "$TWO/etc/ncz/flavour"
+printf 'Package: linux-image-%s\nStatus: install ok installed\n\n' "$KS" > "$TWO/var/lib/dpkg/status"
+run_grep "missing second kernel package set fails" 1 "linux-headers-$KN is not installed" --root "$TWO" --arch amd64 --two-line
+rm "$TWO/etc/ncz/flavour"
+run_grep "missing flavour marker fails closed" 1 "missing or invalid /etc/ncz/flavour" --root "$TWO" --arch amd64 --two-line
+printf 'workstation\n' > "$TWO/etc/ncz/flavour"
+run_grep "invalid flavour marker fails closed" 1 "missing or invalid /etc/ncz/flavour" --root "$TWO" --arch amd64 --two-line
+printf 'server\n' > "$TWO/etc/ncz/flavour"
+KD="$(ncz_kl_default_kver server amd64)"
+printf 'Package: linux-image-%s\nStatus: install ok installed\n\nPackage: linux-headers-%s\nStatus: install ok installed\n\nPackage: linux-image-%s\nStatus: install ok installed\n\nPackage: linux-headers-%s\nStatus: install ok installed\n' "$KS" "$KS" "$KN" "$KN" > "$TWO/var/lib/dpkg/status"
+printf 'modules\n' > "$TWO/lib/modules/$KS/modules.dep"
+printf 'modules\n' > "$TWO/lib/modules/$KN/modules.dep"
+printf 'vmlinuz\n' > "$TWO/boot/vmlinuz-$KN"
+printf 'default_selection "NCZ-OS %s"\nmenuentry "NCZ-OS %s" {\n loader /boot/vmlinuz-%s\n}\nmenuentry "Edge" {\n loader /boot/vmlinuz-%s\n}\n' "$KD" "$KD" "$KD" "$KN" > "$TWO/boot/efi/EFI/BOOT/refind.conf"
+run "amd64 server target selects stable default and Edge extra entry" 0 --root "$TWO" --arch amd64 --two-line
+
 echo
 echo "=== summary: PASS=$PASS FAIL=$FAIL ==="
 [ "$FAIL" = 0 ]

@@ -30,7 +30,7 @@ off on every VT; with no lease the image policy above runs.
 
 ## Manual check (real panels)
 
-On a test machine (or any server with a panel), after installing a current server image:
+On a T2 test laptop (or any server with a panel), after installing a current server image:
 
 1. log in on the physical console (Alt+F2), note the time, leave the keyboard alone;
 2. at ~5 minutes the screen blanks; at ~6 minutes the **panel should power down** (backlight off, no glow);

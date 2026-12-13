@@ -29,6 +29,315 @@ set -euo pipefail
 
 echo "[46] installing ncz CLI + /opt/cix/npu_embed_v2.py"
 
+# ---------------------------------------------------------------------------
+# Legacy-path backward compatibility (docs/NCLAWZERO-RENAME.md, class B).
+#
+# The real agent / mnemos / zoder state now lives under /etc/ncz and
+# /var/lib/ncz. ~15 existing hosts (and fleet-ops) still read
+# /etc/ncz/* and /var/lib/ncz/*, so those paths must stay
+# working as SYMLINKS to the real directories. The helper is embedded
+# verbatim below (no extra file to lose) and runs on every fresh install
+# and every upgrade:
+#   - fresh install: creates the real dirs + relative symlinks
+#   - upgrade with a real legacy dir: migrates its contents into the real
+#     dir (never overwriting an existing file there), then symlinks
+#   - idempotent: re-running changes nothing
+# The ncz CLI exposes the same functions via `ncz compat-paths`.
+# ---------------------------------------------------------------------------
+ncz_compat_merge() {
+    local src="$1" dst="$2"
+    [ -d "$src" ] && [ ! -L "$src" ] && [ -d "$dst" ] || return 1
+    local entry name
+    for entry in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+        # -e dereferences symlinks; -L keeps dangling symlinks in the walk.
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        name="${entry##*/}"
+        if [ -d "$entry" ] && [ ! -L "$entry" ]; then
+            # Real directory. If the destination already holds a file or
+            # symlink under this name, keep it untouched (never clobber,
+            # never replace a file with a directory) and record the skip so
+            # the caller preserves the unmerged legacy subtree instead of
+            # deleting it.
+            if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then
+                if [ -d "$dst/$name" ] && [ ! -L "$dst/$name" ]; then
+                    # Existing real directory: merge into it recursively.
+                    ncz_compat_merge "$entry" "$dst/$name" || return 1
+                else
+                    NCZ_COMPAT_MERGE_SKIPPED=1
+                fi
+            else
+                # Missing destination subdirectory: copy the whole subtree
+                # with cp -a so mode, ownership and timestamps survive.
+                # mkdir -p would recreate it with the default root:root
+                # 0755, breaking e.g. the 1000:1000 0700 openclaw-home and
+                # widening restricted dirs. Nothing can conflict here: the
+                # destination name does not exist yet.
+                cp -a "$entry" "$dst/$name" || return 1
+            fi
+        else
+            # File or symlink (including dangling): copy only if the
+            # destination has no entry under this name. An existing
+            # destination entry is never overwritten by an older legacy
+            # copy; the skip is recorded for the caller's backup step.
+            if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then
+                NCZ_COMPAT_MERGE_SKIPPED=1
+                continue
+            fi
+            if [ -L "$entry" ]; then
+                # Preserve the link itself, not its target (cp -P).
+                cp -P "$entry" "$dst/$name" || return 1
+            else
+                cp -p "$entry" "$dst/$name" || return 1
+            fi
+        fi
+    done
+    return 0
+}
+
+ncz_migrate_compat_dir() {
+    local newdir="$1" oldpath="$2"
+    if [ -z "$newdir" ] || [ -z "$oldpath" ]; then
+        echo "[ncz-compat] ERROR: missing arguments (new='$newdir' old='$oldpath')" >&2
+        return 1
+    fi
+    # 1. The real directory must exist. Remember whether it pre-existed:
+    #    a freshly created real dir inherits the legacy dir's mode+owner
+    #    below; an existing one is never re-attributed (no overwrite).
+    local newdir_existed=0
+    [ -d "$newdir" ] && newdir_existed=1
+    if [ "$newdir_existed" = 0 ]; then
+        # Create ONLY when missing: `install -d` resets the mode of an
+        # EXISTING leaf directory to 0755 (observed with uutils coreutils
+        # 0.10.0), which would widen a restricted /etc/ncz on upgrade.
+        # A pre-existing real dir (or symlink-to-dir) is never touched.
+        if ! install -d "$newdir"; then
+            echo "[ncz-compat] ERROR: cannot create real directory $newdir" >&2
+            return 1
+        fi
+    fi
+    # 2. Idempotence fast path: a correct symlink is already in place.
+    #    (Check the real directory FIRST, so an already-migrated system is
+    #    never disturbed by a remove/recreate cycle.)
+    if [ -L "$oldpath" ]; then
+        local real_new real_now
+        real_new="$(readlink -f "$newdir")" || real_new=""
+        real_now="$(readlink -f "$oldpath" 2>/dev/null)" || real_now=""
+        if [ -n "$real_new" ] && [ "$real_now" = "$real_new" ]; then
+            return 0
+        fi
+    fi
+    # 3. A REAL directory is migrated. [ -d ] alone follows symlinks, so a
+    #    wrong-target directory symlink must NOT enter this branch: its
+    #    target's contents are unrelated and must never be merged.
+    if [ -d "$oldpath" ] && [ ! -L "$oldpath" ]; then
+        if [ "$newdir_existed" = 0 ]; then
+            # Fresh real dir: inherit the legacy dir's own mode and owner.
+            # install -d defaults to root:root 0755, which would widen a
+            # 0750 /etc/nclawzero and re-own a 1000:1000 state dir.
+            # --reference is GNU coreutils (same family as cp -p/-a above).
+            chmod --reference="$oldpath" "$newdir" || return 1
+            chown --reference="$oldpath" "$newdir" || return 1
+        fi
+        NCZ_COMPAT_MERGE_SKIPPED=0
+        if ! ncz_compat_merge "$oldpath" "$newdir"; then
+            echo "[ncz-compat] ERROR: merge of $oldpath into $newdir failed" >&2
+            return 1
+        fi
+        if [ "$NCZ_COMPAT_MERGE_SKIPPED" = 1 ]; then
+            # Some legacy entries conflicted with existing destination
+            # entries and were deliberately not copied. Never delete them:
+            # move the whole legacy tree aside so nothing is lost.
+            local backup="${oldpath}.pre-ncz-rename" n=0
+            while [ -e "$backup" ] || [ -L "$backup" ]; do
+                n=$((n + 1))
+                backup="${oldpath}.pre-ncz-rename.$n"
+            done
+            if ! mv "$oldpath" "$backup"; then
+                echo "[ncz-compat] ERROR: cannot preserve conflicted legacy tree $oldpath" >&2
+                return 1
+            fi
+            echo "[ncz-compat] NOTE: conflicted legacy entries preserved at $backup" >&2
+        elif ! rm -rf "$oldpath"; then
+            echo "[ncz-compat] ERROR: cannot remove migrated legacy directory $oldpath" >&2
+            return 1
+        fi
+    elif [ -L "$oldpath" ]; then
+        # Wrong-target or broken symlink: repair it (remove, recreate below).
+        rm -f "$oldpath" || { echo "[ncz-compat] ERROR: cannot remove symlink $oldpath" >&2; return 1; }
+    elif [ -e "$oldpath" ]; then
+        echo "[ncz-compat] ERROR: $oldpath exists and is neither a directory nor a symlink" >&2
+        return 1
+    fi
+    # 4. Create the symlink with an explicit RELATIVE target (portable; no
+    #    GNU-specific flags) so it does not depend on the absolute path.
+    local target
+    target="$(realpath --relative-to="$(dirname "$oldpath")" "$newdir" 2>/dev/null)" || target=""
+    if [ -z "$target" ] || [ "$target" = "$(dirname "$oldpath")" ]; then
+        # Portable fallback: strip the common prefix COMPONENT-WISE (a
+        # character-wise strip turns /etc/ncz + /etc/nclawzero into ../z,
+        # resolving to /z) and add one ../ per remaining component of the
+        # link's own directory (dirname of oldpath, not oldpath itself).
+        local base a b up tmp ac bc
+        base="$(dirname "$oldpath")"
+        a="${newdir#/}"
+        b="${base#/}"
+        while [ -n "$a" ] && [ -n "$b" ]; do
+            ac="${a%%/*}"
+            bc="${b%%/*}"
+            [ "$ac" = "$bc" ] || break
+            case "$a" in */*) a="${a#*/}" ;; *) a="" ;; esac
+            case "$b" in */*) b="${b#*/}" ;; *) b="" ;; esac
+        done
+        up=""
+        tmp="$b"
+        while [ -n "$tmp" ]; do
+            up="../$up"
+            case "$tmp" in */*) tmp="${tmp#*/}" ;; *) tmp="" ;; esac
+        done
+        target="${up}${a}"
+        [ -n "$target" ] || target="."
+    fi
+    if ! ln -s "$target" "$oldpath"; then
+        echo "[ncz-compat] ERROR: cannot create symlink $oldpath -> $target" >&2
+        return 1
+    fi
+    # 5. Verify the symlink resolves to the real directory.
+    local real_new2 real_old2
+    real_new2="$(readlink -f "$newdir")" || real_new2=""
+    real_old2="$(readlink -f "$oldpath")" || real_old2=""
+    if [ "$real_old2" != "$real_new2" ]; then
+        echo "[ncz-compat] ERROR: symlink $oldpath resolves to '$real_old2', expected '$real_new2'" >&2
+        return 1
+    fi
+    return 0
+}
+
+ncz_compat_paths() {
+    local rc=0
+    ncz_migrate_compat_dir /etc/ncz /etc/nclawzero || rc=1
+    ncz_migrate_compat_dir /var/lib/ncz /var/lib/nclawzero || rc=1
+    return "$rc"
+}
+
+# The `_ncz` group (NCZ_SYS_GROUP) owns the shared env/token files the CLI creates NEW
+# (mode 0640). Create it before the compat migration runs. The migration
+# itself preserves existing ownership VERBATIM (cp -a / cp -p /
+# chmod+chown --reference), including the legacy `nclawzero` group on
+# upgraded hosts, so no access is lost; `ncz agent install` re-chgrps
+# /etc/ncz/agent-env to ncz when the agent stack is set up.
+# The system group for files shared with the agents (tokens, env files under /etc/ncz). It is NEVER named "ncz":
+# that is the installer's login name, and a group of that name makes adduser refuse the account (first hardware
+# install, 2026-11-24: no regular user, the greeter showed the literal "user"). The leading underscore also keeps it
+# out of adduser's NAME_REGEX, so a person can never type it as a login. Legacy installs carry root-owned files in
+# group "ncz": those move to the new group; the legacy group is never renamed or removed (on those hosts it can be
+# the login's private group). Same text in post-install/46-ncz-cli.sh and assets/ncz-cli.sh
+# (parity asserted by build/test-ncz-sys-group.sh).
+NCZ_SYS_GROUP=_ncz
+ncz_sys_group_ensure() {
+    getent group "$NCZ_SYS_GROUP" >/dev/null 2>&1 || groupadd -r "$NCZ_SYS_GROUP" 2>/dev/null || true
+    if getent group ncz >/dev/null 2>&1; then
+        local d
+        for d in ${NCZ_SYS_GROUP_DIRS:-/etc/ncz /var/lib/ncz}; do   # (the override is for tests)
+            [ -d "$d" ] || continue
+            find "$d" -xdev -group ncz -user root -exec chgrp "$NCZ_SYS_GROUP" {} + 2>/dev/null || true
+        done
+    fi
+}
+ncz_sys_group_ensure
+if ncz_compat_paths; then
+    echo "    legacy paths migrated: /etc/nclawzero -> /etc/ncz, /var/lib/nclawzero -> /var/lib/ncz (symlinks)"
+else
+    echo "    WARN: legacy-path compatibility migration failed; check /etc/ncz and /var/lib/ncz" >&2
+fi
+
+# Install the agent-image loader: the /usr/local/sbin/ncz-load-agent-images
+# script, the canonical ncz-load-agent-images.service unit, and the
+# backward-compat SYMLINK alias nclawzero-load-agent-images.service ->
+# ncz-load-agent-images.service. A [Unit]-only stub alias is invalid
+# (systemd refuses a .service with no ExecStart=/ExecStop=/SuccessAction=),
+# so the alias must be a symlink. Shared verbatim with agent_bootstrap()
+# in assets/ncz-cli.sh (parity asserted by build/test-ncz-compat-paths.sh).
+# NCZ_SBIN_DIR / NCZ_UNIT_DIR override the install roots for sandbox tests.
+ncz_install_agent_loader() {
+    local sbin="${NCZ_SBIN_DIR:-/usr/local/sbin}"
+    local unitdir="${NCZ_UNIT_DIR:-/etc/systemd/system}"
+    install -d "$sbin" "$unitdir" || return 1
+    cat > "$sbin/ncz-load-agent-images" <<'LOADSCRIPT' || return 1
+#!/bin/bash
+set -uo pipefail
+MANIFEST=/usr/share/ncz/agent-images.manifest
+IMAGE_DIR=/var/lib/ncz/agent-images
+PODMAN=/usr/bin/podman
+rc=0
+[ -x "$PODMAN" ] || { echo "[agent-images] ERROR: podman missing"; exit 1; }
+[ -f "$MANIFEST" ] || { echo "[agent-images] ERROR: manifest missing: $MANIFEST"; exit 1; }
+while IFS='|' read -r agent image tarball; do
+    case "$agent" in ""|\#*) continue ;; esac
+    "$PODMAN" image exists "$image" 2>/dev/null && { echo "[agent-images] $agent already present"; continue; }
+    case "$tarball" in /*) path="$tarball" ;; *) path="$IMAGE_DIR/$tarball" ;; esac
+    if [ -f "$path" ]; then
+        "$PODMAN" load -i "$path" || rc=1
+    else
+        echo "[agent-images] $agent: no local OCI tarball"
+    fi
+done < "$MANIFEST"
+exit "$rc"
+LOADSCRIPT
+    chmod 0755 "$sbin/ncz-load-agent-images" || return 1
+    # Unquoted heredoc: ExecStart must follow $sbin so a sandbox install
+    # (NCZ_SBIN_DIR override) produces a unit that points at the script it
+    # actually installed. No other line in the unit contains $ or backticks.
+    cat > "$unitdir/ncz-load-agent-images.service" <<UNIT || return 1
+[Unit]
+Description=Load locally staged NCZ agent container images
+Documentation=man:podman-load(1)
+ConditionPathExists=/var/lib/ncz/agent-images
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=180
+ExecStart=${sbin}/ncz-load-agent-images
+UNIT
+    chmod 0644 "$unitdir/ncz-load-agent-images.service" || return 1
+    # -f replaces a stale real file or an invalid stub left by earlier
+    # rename builds; -n never dereferences an existing symlink-to-directory.
+    ln -sfn ncz-load-agent-images.service "$unitdir/nclawzero-load-agent-images.service" || return 1
+}
+
+# Upgrade hygiene for the agent-image loader unit. Pre-rename builds wrote a
+# real unit file /etc/systemd/system/nclawzero-load-agent-images.service,
+# and hosts that ran agent_bootstrap still have active quadlets carrying
+# Requires=nclawzero-load-agent-images.service. Removing that unit without
+# a replacement leaves those quadlets unable to start on reboot, so the
+# canonical loader + unit + legacy alias are installed FIRST (the alias
+# symlink replaces the stale real file). A healthy alias symlink is left
+# untouched for agent_bootstrap to re-point.
+STALE_LEGACY_UNIT="${NCZ_UNIT_DIR:-/etc/systemd/system}/nclawzero-load-agent-images.service"
+LEGACY_LOADER_SCRIPT="${NCZ_SBIN_DIR:-/usr/local/sbin}/nclawzero-load-agent-images"
+CANONICAL_LOADER_UNIT="${NCZ_UNIT_DIR:-/etc/systemd/system}/ncz-load-agent-images.service"
+if [ -e "$STALE_LEGACY_UNIT" ] && [ ! -L "$STALE_LEGACY_UNIT" ]; then
+    # `systemctl disable` takes a UNIT NAME, not a filesystem path (older
+    # systemd rejects paths outright; newer systemd warns and converts).
+    systemctl disable nclawzero-load-agent-images.service 2>/dev/null || true
+    if ncz_install_agent_loader; then
+        systemctl daemon-reload 2>/dev/null || true
+        echo "    replaced stale legacy unit with ncz-load-agent-images.service (+ nclawzero alias)"
+    else
+        echo "    WARN: replacement loader install failed; leaving $STALE_LEGACY_UNIT in place" >&2
+    fi
+elif [ -e "$LEGACY_LOADER_SCRIPT" ] && [ ! -e "$CANONICAL_LOADER_UNIT" ]; then
+    # Repair a host where an earlier rename build removed the real legacy
+    # unit without installing the replacement: the pre-rename loader script
+    # is still present but the canonical unit is gone.
+    if ncz_install_agent_loader; then
+        systemctl daemon-reload 2>/dev/null || true
+        echo "    repaired missing loader unit ncz-load-agent-images.service (+ nclawzero alias)"
+    else
+        echo "    WARN: could not repair the missing loader unit" >&2
+    fi
+fi
+
 # Stage the canonical Python NPU wrapper. Baked images stage it at
 # assets/cix-py/ (build-squashfs-layers.sh); a plain install-media chroot
 # still has /cdrom, so check both.
@@ -126,6 +435,183 @@ install -D -m 0755 /dev/stdin /usr/local/bin/ncz <<'NCZ'
 #   version, help
 set -euo pipefail
 
+# Legacy-path backward compatibility (docs/NCLAWZERO-RENAME.md, class B).
+# Same contract as the installer-side embed above; `ncz compat-paths`
+# re-runs the migration on an upgraded host.
+ncz_compat_merge() {
+    local src="$1" dst="$2"
+    [ -d "$src" ] && [ ! -L "$src" ] && [ -d "$dst" ] || return 1
+    local entry name
+    for entry in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+        # -e dereferences symlinks; -L keeps dangling symlinks in the walk.
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        name="${entry##*/}"
+        if [ -d "$entry" ] && [ ! -L "$entry" ]; then
+            # Real directory. If the destination already holds a file or
+            # symlink under this name, keep it untouched (never clobber,
+            # never replace a file with a directory) and record the skip so
+            # the caller preserves the unmerged legacy subtree instead of
+            # deleting it.
+            if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then
+                if [ -d "$dst/$name" ] && [ ! -L "$dst/$name" ]; then
+                    # Existing real directory: merge into it recursively.
+                    ncz_compat_merge "$entry" "$dst/$name" || return 1
+                else
+                    NCZ_COMPAT_MERGE_SKIPPED=1
+                fi
+            else
+                # Missing destination subdirectory: copy the whole subtree
+                # with cp -a so mode, ownership and timestamps survive.
+                # mkdir -p would recreate it with the default root:root
+                # 0755, breaking e.g. the 1000:1000 0700 openclaw-home and
+                # widening restricted dirs. Nothing can conflict here: the
+                # destination name does not exist yet.
+                cp -a "$entry" "$dst/$name" || return 1
+            fi
+        else
+            # File or symlink (including dangling): copy only if the
+            # destination has no entry under this name. An existing
+            # destination entry is never overwritten by an older legacy
+            # copy; the skip is recorded for the caller's backup step.
+            if [ -e "$dst/$name" ] || [ -L "$dst/$name" ]; then
+                NCZ_COMPAT_MERGE_SKIPPED=1
+                continue
+            fi
+            if [ -L "$entry" ]; then
+                # Preserve the link itself, not its target (cp -P).
+                cp -P "$entry" "$dst/$name" || return 1
+            else
+                cp -p "$entry" "$dst/$name" || return 1
+            fi
+        fi
+    done
+    return 0
+}
+
+ncz_migrate_compat_dir() {
+    local newdir="$1" oldpath="$2"
+    if [ -z "$newdir" ] || [ -z "$oldpath" ]; then
+        echo "[ncz-compat] ERROR: missing arguments (new='$newdir' old='$oldpath')" >&2
+        return 1
+    fi
+    # 1. The real directory must exist. Remember whether it pre-existed:
+    #    a freshly created real dir inherits the legacy dir's mode+owner
+    #    below; an existing one is never re-attributed (no overwrite).
+    local newdir_existed=0
+    [ -d "$newdir" ] && newdir_existed=1
+    if [ "$newdir_existed" = 0 ]; then
+        # Create ONLY when missing: `install -d` resets the mode of an
+        # EXISTING leaf directory to 0755 (observed with uutils coreutils
+        # 0.10.0), which would widen a restricted /etc/ncz on upgrade.
+        # A pre-existing real dir (or symlink-to-dir) is never touched.
+        if ! install -d "$newdir"; then
+            echo "[ncz-compat] ERROR: cannot create real directory $newdir" >&2
+            return 1
+        fi
+    fi
+    # 2. Idempotence fast path: a correct symlink is already in place.
+    #    (Check the real directory FIRST, so an already-migrated system is
+    #    never disturbed by a remove/recreate cycle.)
+    if [ -L "$oldpath" ]; then
+        local real_new real_now
+        real_new="$(readlink -f "$newdir")" || real_new=""
+        real_now="$(readlink -f "$oldpath" 2>/dev/null)" || real_now=""
+        if [ -n "$real_new" ] && [ "$real_now" = "$real_new" ]; then
+            return 0
+        fi
+    fi
+    # 3. A REAL directory is migrated. [ -d ] alone follows symlinks, so a
+    #    wrong-target directory symlink must NOT enter this branch: its
+    #    target's contents are unrelated and must never be merged.
+    if [ -d "$oldpath" ] && [ ! -L "$oldpath" ]; then
+        if [ "$newdir_existed" = 0 ]; then
+            # Fresh real dir: inherit the legacy dir's own mode and owner.
+            # install -d defaults to root:root 0755, which would widen a
+            # 0750 /etc/nclawzero and re-own a 1000:1000 state dir.
+            # --reference is GNU coreutils (same family as cp -p/-a above).
+            chmod --reference="$oldpath" "$newdir" || return 1
+            chown --reference="$oldpath" "$newdir" || return 1
+        fi
+        NCZ_COMPAT_MERGE_SKIPPED=0
+        if ! ncz_compat_merge "$oldpath" "$newdir"; then
+            echo "[ncz-compat] ERROR: merge of $oldpath into $newdir failed" >&2
+            return 1
+        fi
+        if [ "$NCZ_COMPAT_MERGE_SKIPPED" = 1 ]; then
+            # Some legacy entries conflicted with existing destination
+            # entries and were deliberately not copied. Never delete them:
+            # move the whole legacy tree aside so nothing is lost.
+            local backup="${oldpath}.pre-ncz-rename" n=0
+            while [ -e "$backup" ] || [ -L "$backup" ]; do
+                n=$((n + 1))
+                backup="${oldpath}.pre-ncz-rename.$n"
+            done
+            if ! mv "$oldpath" "$backup"; then
+                echo "[ncz-compat] ERROR: cannot preserve conflicted legacy tree $oldpath" >&2
+                return 1
+            fi
+            echo "[ncz-compat] NOTE: conflicted legacy entries preserved at $backup" >&2
+        elif ! rm -rf "$oldpath"; then
+            echo "[ncz-compat] ERROR: cannot remove migrated legacy directory $oldpath" >&2
+            return 1
+        fi
+    elif [ -L "$oldpath" ]; then
+        # Wrong-target or broken symlink: repair it (remove, recreate below).
+        rm -f "$oldpath" || { echo "[ncz-compat] ERROR: cannot remove symlink $oldpath" >&2; return 1; }
+    elif [ -e "$oldpath" ]; then
+        echo "[ncz-compat] ERROR: $oldpath exists and is neither a directory nor a symlink" >&2
+        return 1
+    fi
+    # 4. Create the symlink with an explicit RELATIVE target (portable; no
+    #    GNU-specific flags) so it does not depend on the absolute path.
+    local target
+    target="$(realpath --relative-to="$(dirname "$oldpath")" "$newdir" 2>/dev/null)" || target=""
+    if [ -z "$target" ] || [ "$target" = "$(dirname "$oldpath")" ]; then
+        # Portable fallback: strip the common prefix COMPONENT-WISE (a
+        # character-wise strip turns /etc/ncz + /etc/nclawzero into ../z,
+        # resolving to /z) and add one ../ per remaining component of the
+        # link's own directory (dirname of oldpath, not oldpath itself).
+        local base a b up tmp ac bc
+        base="$(dirname "$oldpath")"
+        a="${newdir#/}"
+        b="${base#/}"
+        while [ -n "$a" ] && [ -n "$b" ]; do
+            ac="${a%%/*}"
+            bc="${b%%/*}"
+            [ "$ac" = "$bc" ] || break
+            case "$a" in */*) a="${a#*/}" ;; *) a="" ;; esac
+            case "$b" in */*) b="${b#*/}" ;; *) b="" ;; esac
+        done
+        up=""
+        tmp="$b"
+        while [ -n "$tmp" ]; do
+            up="../$up"
+            case "$tmp" in */*) tmp="${tmp#*/}" ;; *) tmp="" ;; esac
+        done
+        target="${up}${a}"
+        [ -n "$target" ] || target="."
+    fi
+    if ! ln -s "$target" "$oldpath"; then
+        echo "[ncz-compat] ERROR: cannot create symlink $oldpath -> $target" >&2
+        return 1
+    fi
+    # 5. Verify the symlink resolves to the real directory.
+    local real_new2 real_old2
+    real_new2="$(readlink -f "$newdir")" || real_new2=""
+    real_old2="$(readlink -f "$oldpath")" || real_old2=""
+    if [ "$real_old2" != "$real_new2" ]; then
+        echo "[ncz-compat] ERROR: symlink $oldpath resolves to '$real_old2', expected '$real_new2'" >&2
+        return 1
+    fi
+    return 0
+}
+
+ncz_compat_paths() {
+    local rc=0
+    ncz_migrate_compat_dir /etc/ncz /etc/nclawzero || rc=1
+    ncz_migrate_compat_dir /var/lib/ncz /var/lib/nclawzero || rc=1
+    return "$rc"
+}
 readonly NCZ_VERSION="0.2.0"
 # Overridable for tests (installed default: /opt/ncz/models). The ${:-}
 # form keeps `set -u` happy when the variable is unset.
@@ -172,10 +658,14 @@ Subcommands:
   install zoder         Download zoder (ZeroClaw CLI for MNEMOS work
                         history) from ncz-os/zoder nightly release. Pinned
                         version + sha256. Config template at
-                        /etc/nclawzero/zoder.conf (no secrets).
+                        /etc/ncz/zoder.conf (no secrets).
   install nemoclaw      Pull + start NVIDIA NemoClaw OpenShell sandbox runtime.
   agent install [name]  On-demand setup/install for optional agents.
   agent ...             Manage zeroclaw/openclaw/hermes/portainer agents.
+  compat-paths          Re-run the legacy-path migration (/etc/nclawzero +
+                        /var/lib/nclawzero -> real /etc/ncz + /var/lib/ncz,
+                        symlinks). Needs root; idempotent; never overwrites
+                        existing files and never deletes unmerged data.
   status                Print system summary: ncz version, BUILD_VARIANT,
                         kernel, default-target, NPU + GPU presence, MNEMOS
                         embedder backend + model.
@@ -424,7 +914,7 @@ ncz_models_list_catalog() {
 
 # ncz_models_check_name -- refuse an install filename that could escape
 # $NCZ_MODELS_DIR. One case statement, most restrictive pattern first:
-# empty, leading dot (hidden/parent refs), a '..' component, then
+# empty, leading dot (hidden/parent refs), '..' anywhere (traversal), then
 # the safe-charset whitelist. $2 names the source of the value for the
 # diagnostic ("catalog entry 'x'" / "model URL").
 ncz_models_check_name() {
@@ -807,7 +1297,7 @@ ncz_install_mnemos() {
     else
         local mnemos_loaded=0 mnemos_tar
         for mnemos_tar in \
-            /var/lib/nclawzero/agent-images/mnemos.oci.tar \
+            /var/lib/ncz/agent-images/mnemos.oci.tar \
             /usr/local/lib/cix-installer/assets/agent-images/mnemos.oci.tar \
             /cdrom/ncz-payload/assets/agent-images/mnemos.oci.tar; do
             [ -f "$mnemos_tar" ] || continue
@@ -831,7 +1321,7 @@ ncz_install_mnemos() {
             if [ "$mnemos_pulled" != 1 ]; then
                 echo "ncz install mnemos: failed to acquire $MNEMOS_IMAGE" >&2
                 echo "  no bundled image at:" >&2
-                echo "    /var/lib/nclawzero/agent-images/mnemos.oci.tar" >&2
+                echo "    /var/lib/ncz/agent-images/mnemos.oci.tar" >&2
                 echo "    /usr/local/lib/cix-installer/assets/agent-images/mnemos.oci.tar" >&2
                 echo "    /cdrom/ncz-payload/assets/agent-images/mnemos.oci.tar" >&2
                 echo "  AND a 3-attempt pull of $MNEMOS_IMAGE failed." >&2
@@ -872,7 +1362,7 @@ ncz_install_mnemos() {
 
     # Generate (or load) a host-unique MNEMOS internal-audit token and write
     # it into the quadlet so the `/v1/internal/mcp_audit` route is locked down.
-    # The token is persisted on the host at /etc/nclawzero/mnemos-audit-token
+    # The token is persisted on the host at /etc/ncz/mnemos-audit-token
     # so the bootstrap below can present it via X-Mnemos-Audit-Token when
     # creating the default admin user + API key.
     #
@@ -880,16 +1370,16 @@ ncz_install_mnemos() {
     # owned by /etc/containers/systemd/mnemos.container (root-editable on
     # every install), so generating on the host keeps tokens per-machine and
     # survives image rebuilds without invalidating every deployed MNEMOS.
-    local token_file=/etc/nclawzero/mnemos-audit-token
-    install -d -m 0750 -g nclawzero /etc/nclawzero 2>/dev/null || true
+    local token_file=/etc/ncz/mnemos-audit-token
+    install -d -m 0750 -g "$NCZ_SYS_GROUP" /etc/ncz 2>/dev/null || true
     if [ ! -s "$token_file" ]; then
         # 32 bytes hex = 64 chars. Same shape MNEMOS's installer uses for
         # `internal_audit_token` (256-bit).
         head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' > "$token_file"
         chmod 0640 "$token_file"
-        chgrp nclawzero "$token_file" 2>/dev/null || true
+        chgrp "$NCZ_SYS_GROUP" "$token_file" 2>/dev/null || true
     fi
-    local audit_token mcp_token mcp_token_file=/etc/nclawzero/mnemos-mcp-token
+    local audit_token mcp_token mcp_token_file=/etc/ncz/mnemos-mcp-token
     audit_token="$(cat "$token_file" 2>/dev/null)"
     if [ -n "$audit_token" ]; then
         # Replace or insert MNEMOS_INTERNAL_AUDIT_TOKEN=... in the active
@@ -933,7 +1423,7 @@ ncz_install_mnemos() {
         if [ ! -s "$mcp_token_file" ]; then
             head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' > "$mcp_token_file"
             chmod 0640 "$mcp_token_file"
-            chgrp nclawzero "$mcp_token_file" 2>/dev/null || true
+            chgrp "$NCZ_SYS_GROUP" "$mcp_token_file" 2>/dev/null || true
         fi
         mcp_token="$(cat "$mcp_token_file" 2>/dev/null)"
         if [ -n "$mcp_token" ]; then
@@ -1029,7 +1519,7 @@ except Exception as e:
     fi
 
 # FIRST-RUN BOOTSTRAP. After install, ensure a default admin user + API
-    # key exist for this host and persist them at /etc/nclawzero/mnemos.env,
+    # key exist for this host and persist them at /etc/ncz/mnemos.env,
     # so the operator (and `ncz status` later) can authenticate without
     # first passing an existing bearer token. This is the "personal
     # profile" path: one user, one key, no OAuth, no MFA — exactly what a
@@ -1045,10 +1535,10 @@ except Exception as e:
     # the MNEMOS container (it already has python + sqlite3, no need for the
     # host to ship sqlite3-cli).
     #
-    # Skipped silently on a re-install: if /etc/nclawzero/mnemos.env already
+    # Skipped silently on a re-install: if /etc/ncz/mnemos.env already
     # has a token, the install is idempotent.
     if [ "$ready" = 1 ]; then
-        local mnemos_env=/etc/nclawzero/mnemos.env
+        local mnemos_env=/etc/ncz/mnemos.env
         if [ -s "$mnemos_env" ] && grep -q '^MNEMOS_API_TOKEN=' "$mnemos_env"; then
             echo "[ncz] MNEMOS API token already provisioned at $mnemos_env"
         else
@@ -1070,7 +1560,7 @@ except Exception as e:
             # and validate bootstrap_user on the Python side so a hostile
             # hostname (single quote, backslash, control char) cannot break
             # out of the SQLite parameter binding. The raw_key itself is
-            # only ever read on the host — it goes to /etc/nclawzero/mnemos.env
+            # only ever read on the host — it goes to /etc/ncz/mnemos.env
             # via the shell, never into the Python heredoc.
             bootstrap_out="$(NCZ_BOOTSTRAP_USER="$bootstrap_user" \
                                   NCZ_BOOTSTRAP_KEY_HASH="$key_hash" \
@@ -1142,7 +1632,7 @@ for r in rows:
                     echo "MNEMOS_MCP_URL=http://127.0.0.1:5004"
                 } > "$mnemos_env"
                 chmod 0640 "$mnemos_env"
-                chgrp nclawzero "$mnemos_env" 2>/dev/null || true
+                chgrp "$NCZ_SYS_GROUP" "$mnemos_env" 2>/dev/null || true
                 echo "[ncz] MNEMOS bootstrap: user=$bootstrap_user token written to $mnemos_env"
                 echo "[ncz]   test:    curl -H \"Authorization: Bearer \$(grep MNEMOS_API_TOKEN= $mnemos_env | cut -d= -f2)\" http://127.0.0.1:5002/stats"
             else
@@ -1157,7 +1647,7 @@ for r in rows:
         if [ -s "$mnemos_env" ] && [ -n "$mcp_token" ] && ! grep -q '^MNEMOS_MCP_TOKEN=' "$mnemos_env"; then
             { echo "MNEMOS_MCP_TOKEN=$mcp_token"; echo "MNEMOS_MCP_URL=http://127.0.0.1:5004"; } >> "$mnemos_env"
             chmod 0640 "$mnemos_env"
-            chgrp nclawzero "$mnemos_env" 2>/dev/null || true
+            chgrp "$NCZ_SYS_GROUP" "$mnemos_env" 2>/dev/null || true
         fi
     fi
 
@@ -1400,9 +1890,9 @@ LAUNCH
 # we re-verify the zoder binary after extraction and fail-loud on any
 # mismatch (defence against a tampered release artifact).
 #
-# Config: drop a sample at /etc/nclawzero/zoder.conf with documented
+# Config: drop a sample at /etc/ncz/zoder.conf with documented
 # MNEMOS_URL/MNEMOS_TOKEN placeholders, NOT a populated value. Operators
-# fill in MNEMOS_TOKEN with `source /etc/nclawzero/mnemos.env`. No fleet
+# fill in MNEMOS_TOKEN with `source /etc/ncz/mnemos.env`. No fleet
 # model routes, no internal endpoints, no secrets in the template.
 ncz_install_zoder() {
     if ! [ "$(id -u)" = "0" ]; then
@@ -1517,30 +2007,30 @@ EOF
     install -d -m 0755 /etc/zoder
     install -m 0644 "$extract_dir/$arch_dir/manifest.json" /etc/zoder/manifest.json
     rm -rf "$tmp_dir"
-    # Drop a sample at /etc/nclawzero/zoder.conf. PUBLIC-SAFE wording:
+    # Drop a sample at /etc/ncz/zoder.conf. PUBLIC-SAFE wording:
     # documented placeholders, no fleet model routes, no internal endpoints.
-    local zoder_conf=/etc/nclawzero/zoder.conf
-    install -d -m 0750 -g nclawzero /etc/nclawzero 2>/dev/null || true
+    local zoder_conf=/etc/ncz/zoder.conf
+    install -d -m 0750 -g "$NCZ_SYS_GROUP" /etc/ncz 2>/dev/null || true
     if [ ! -f "$zoder_conf" ]; then
         cat > "$zoder_conf" <<'ZODER_CONF'
-# /etc/nclawzero/zoder.conf — environment overrides for `ncz install zoder`.
+# /etc/ncz/zoder.conf — environment overrides for `ncz install zoder`.
 #
 # zoder reads MNEMOS_URL + MNEMOS_TOKEN from the environment (it is a CLI, not
 # a daemon — no config file is parsed by zoder itself). Operators populate
-# this file via `set -a; source /etc/nclawzero/zoder.conf; set +a; zoder ...`
+# this file via `set -a; source /etc/ncz/zoder.conf; set +a; zoder ...`
 # or by exporting the values inline. The host-installed MNEMOS token lives
-# at /etc/nclawzero/mnemos.env — the canonical way to wire zoder is:
+# at /etc/ncz/mnemos.env — the canonical way to wire zoder is:
 #
-#   set -a; source /etc/nclawzero/mnemos.env; set +a
+#   set -a; source /etc/ncz/mnemos.env; set +a
 #   export MNEMOS_URL="$MNEMOS_BASE_URL"
 #   unset MNEMOS_USER  # zoder reads only MNEMOS_TOKEN + MNEMOS_URL
 #   zoder -h
 #
 # NO fleet model routes, NO internal endpoints, NO Anthropic (project ban).
-# To add provider credentials see /etc/nclawzero/agent-env.sample.
+# To add provider credentials see /etc/ncz/agent-env.sample.
 ZODER_CONF
         chmod 0640 "$zoder_conf" 2>/dev/null || true
-        chgrp nclawzero "$zoder_conf" 2>/dev/null || true
+        chgrp "$NCZ_SYS_GROUP" "$zoder_conf" 2>/dev/null || true
     fi
     # Smoke test: zoder must print its version.
     local out
@@ -1559,7 +2049,7 @@ ZODER_CONF
     echo "  smoke:     zoder --version -> $(echo "$out" | head -1)"
     echo
     echo "Next: source the MNEMOS credentials and try a search:"
-    echo "  set -a; source /etc/nclawzero/mnemos.env; set +a"
+    echo "  set -a; source /etc/ncz/mnemos.env; set +a"
     echo "  export MNEMOS_URL=\"\$MNEMOS_BASE_URL\""
     echo "  zoder search 'test query'"
 }
@@ -1740,7 +2230,7 @@ Components:
   zoder      Download + install zoder (ZeroClaw work-history CLI) from
              the public ncz-os/zoder nightly release. Pinned version +
              sha256. Idempotent. Config template at
-             /etc/nclawzero/zoder.conf (no secrets, no fleet routes).
+             /etc/ncz/zoder.conf (no secrets, no fleet routes).
   nemoclaw   Pull + start NVIDIA NemoClaw OpenShell sandbox runtime.
 
 Every component is a systemd (quadlet) service and is safe to re-run. To stop
@@ -1933,7 +2423,7 @@ ncz_status_mnemos() {
     # MCP transport. Served by the api+mcp supervisor on :5004 once the install
     # has provisioned MNEMOS_MCP_TOKEN (written to the quadlet + mnemos.env).
     local mcp_state='disabled (no MNEMOS_MCP_TOKEN)'
-    if [ -s /etc/nclawzero/mnemos-mcp-token ] || \
+    if [ -s /etc/ncz/mnemos-mcp-token ] || \
        { [ -f "$active" ] && grep -q '^Environment=MNEMOS_MCP_TOKEN=' "$active" 2>/dev/null; }; then
         mcp_state='enabled (:5004)'
     fi
@@ -1948,6 +2438,18 @@ main() {
     shift || true
     case "$cmd" in
         agent)          ncz_agent "$@" ;;
+        compat-paths)
+            if [ "$(id -u)" != "0" ]; then
+                echo "ncz compat-paths needs root. Re-run with: sudo ncz compat-paths" >&2
+                exit 1
+            fi
+            if ncz_compat_paths; then
+                echo "NCZ legacy paths OK: /etc/nclawzero -> /etc/ncz, /var/lib/nclawzero -> /var/lib/ncz"
+            else
+                echo "ncz compat-paths: legacy-path migration failed; see errors above" >&2
+                exit 1
+            fi
+            ;;
         desktop)        ncz_desktop "$@" ;;
         models)         ncz_models  "$@" ;;
         install)        ncz_install "$@" ;;

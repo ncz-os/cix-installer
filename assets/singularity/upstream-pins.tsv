@@ -10,8 +10,8 @@
 # Columns (TAB-separated):
 #   path    "." = the singularity-desktop superproject; subprojects/<name> =
 #           a superproject submodule (every path in the pinned superproject's
-#           .gitmodules must have a row); vetro and singularity-boot-splash =
-#           the two standalone repositories build-singularity.sh clones.
+#           .gitmodules must have a row); vetro, singularity-boot-splash and
+#           iride = the standalone repositories build-singularity.sh clones.
 #   url     upstream clone URL
 #   branch  the branch the pin was taken from ("-" = no tracked branch: the
 #           superproject's own gitlink is authoritative and must match)
@@ -44,8 +44,77 @@
 # 2026-11-18 (r2d): re-resolved with `refresh-singularity-sources.sh --sources latest` against upstream main. The superproject row is the NCZ fork
 # master (upstream main merged with the fork-only files; the NCZ patch queue lives in assets/singularity/patches only). singularity-loginui is pinned to
 # its main head instead of the superproject gitlink: the greeter and the boot splash call loginui functions that only exist there.
-.	https://gitlab.com/ncz-os/singularity-desktop.git	master	ef5078c9e703f3d382a7e1054e54980a3abf44c5
-subprojects/libsingularity	https://github.com/singularityos-lab/libsingularity.git	main	41f8d9d0b5fb5c8f2ff86ba1a89f007f9a110959
+#
+# Bump 2026-11-25 (iride animated icons for the next image): three rows moved,
+# every other row is the 2026-11-23 set the int line built.
+#   .    the NCZ fork's master did not serve the new superproject, so this row
+#        names the commit upstream singularityos-lab/singularity-desktop master
+#        pointed at (git ls-remote ... refs/heads/master -> 10fe7c5f5387, the
+#        build the operator approved). `git fetch <fork> 10fe7c5f5387` succeeds
+#        (the fork serves the commit; its own master is b5b7c3e2), but the URL,
+#        branch and sha stay one remote on purpose: never switch the URL. The
+#        orchestrator syncs the fork so its master reaches 10fe7c5f5387.
+#   subprojects/singularity-themes 493eed28 -> 3fa9d2e8 (main had not moved
+#        since 2026-11-24 21:30Z): 9 commits, iride/ sources for the approved
+#        icons (248 source dirs) beside their 717 theme SVGs, redrawn icons,
+#        animated settings/profiles/volume/mic/brightness icons, accent folder
+#        icons, the Sinty IT app icon and cursor gestures. The themes build runs
+#        meson with -Diride=enabled (tools/iride-icons.py compiles each source
+#        next to its installed SVG) inside xvfb-run.
+#   iride e396ad427 -> a56eea670 (main): dark and accent variants, v3 files with
+#        motion since e396ad427. New row: build-singularity.sh clones and builds
+#        it standalone (zig, -Dcpu=baseline) and stages libiride.so* into the
+#        payload lib. singularity-pins.sh validate now requires this row.
+# The superproject's own .gitmodules adds no path and drops none, so no new
+# submodule row is needed. The new superproject's gitlinks are older than the
+# 2026-11-23 set for most submodules; every row keeps the 2026-11-23 pin the
+# patch queues in assets/singularity/patches/ are verified against, because the
+# upstream gitlinks do not carry those patches (check-patches).
+#
+# Bump 2026-11-25 (second repin: settings quick-jump tiles, the Screensaver and
+# Lock tile and the animated-icons switch). The first 2026-11-25 bump moved the
+# superproject, themes and iride only; the shell, libsingularity and plugins
+# stayed at their 2026-11-23 pins, which predate the three features.
+#   subprojects/singularity-shell  da25158e0 UNCHANGED. da25158e predates the
+#        upstream lock rewrite (cf6c07a and its dozen follow-ups); the feature
+#        commits -- the Screensaver and Lock category (#44, 8d6a29c), the
+#        animated icons switch (#50, f49e188) and its binding fix (da3cdab) --
+#        sit after that rewrite. Moving the
+#        pin to da3cdab would strand the 0013-0025 lockscreen/overview queue,
+#        which was written for the lock code before that rewrite (check-patches
+#        fails closed on it). The three feature commits touch only
+#        plugins_page.vala, desktop_page.vala and the test schema, so they are
+#        carried instead as patches 0031-0032 plus the pre-existing 0005
+#        (Screensaver and Lock category) that apply cleanly on top of the
+#        existing queue: same tiles and switch, no pin move, queue stays green
+#        (smallest set).
+#   subprojects/libsingularity  41f8d9d0b -> b315e5f. b315e5f ("stop icon
+#        motion when animated icons is off") adds src/animation/icon_motion.vala,
+#        which reads the animated-icons key the shell switch writes; without it
+#        the switch is inert. It also contains the four fixes our libsingularity
+#        queue carried, so 0002, 0003, 0004 and 0006 are retired; only 0005
+#        (Vala 0.56 owned getter) still applies.
+#   subprojects/singularity-plugins unchanged: no plugin carries a settings
+#        quick-jump tile, the lock category or the animated-icons switch, so
+#        there is nothing to bump (smallest set).
+# Quick-jump tiles note: the tile ids live in the desktop schema key
+#   settings-page-usage (dev.sinty.desktop.gschema.xml, the superproject data/
+#   file). Neither the pinned superproject 10fe7c5f5387 nor the fork master
+#   b5b7c3e2 ships an animated-icons key, and 10fe7c5f5387 lacks
+#   settings-page-usage too. Both keys are carried as the downstream
+#   superproject queue assets/singularity/patches/singularity-desktop/
+#   (0001 settings-page-usage from upstream 08b2412, 0002 animated-icons from
+#   upstream d9c1f60, upstream types/defaults), applied by the same patch step
+#   in build-singularity.sh as every other queue and covered by check-patches;
+#   build/test-desktop-schema-queue.sh applies it to the pinned file. No pin
+#   move: the pin set keeps the operator-approved superproject 10fe7c5f5387
+#   and carries the two keys downstream instead (see PINS.md).
+# GitLab ncz-os/singularity-desktop b5b7c3e2 is NOT an ancestor of
+#   10fe7c5f5387: the two are divergent histories (fork master vs upstream
+#   mirror), so a fast-forward of the fork to the upstream commit is NOT
+#   possible. Measured 2026-11-25, nothing pushed.
+.	https://gitlab.com/ncz-os/singularity-desktop.git	master	10fe7c5f5387fcb59db00288075923668bcac080
+subprojects/libsingularity	https://github.com/singularityos-lab/libsingularity.git	main	d9e469d15a613ff6b67820a3a27a0528435afb41
 subprojects/singularity-files	https://github.com/singularityos-lab/singularity-files.git	main	91e05d1daae93d13e962395b8dbde7beecf5f1e5
 subprojects/singularity-leafs	https://github.com/singularityos-lab/singularity-leafs.git	main	1cbf7facecd46ba2832e90c5cddf95d3c25ee109
 subprojects/singularity-polkit-agent	https://github.com/singularityos-lab/singularity-polkit-agent.git	main	5b170ecdbbf8358dfab69fd1331e370c36827cc8
@@ -63,21 +132,21 @@ subprojects/singularity-photos	https://github.com/singularityos-lab/singularity-
 subprojects/singularity-store	https://github.com/singularityos-lab/singularity-store.git	main	dd996180b85f08af789f21c84751f3c4bd698fc2
 subprojects/singularity-videos	https://github.com/singularityos-lab/singularity-videos.git	main	376048c5701fe15c3f245f4bdae8218390b45834
 subprojects/singularity-write	https://github.com/singularityos-lab/singularity-write.git	main	e0ed0ab45223f157bf517724a19eec36c848864b
-subprojects/singularity-greeter	https://github.com/singularityos-lab/singularity-greeter.git	main	0910299215db80277c0b199fbd8299b18875789c
+subprojects/singularity-greeter	https://github.com/singularityos-lab/singularity-greeter.git	main	c30faaca1fc88365060911ef58be512a8daae9b0
 subprojects/singularity-wallpapers	https://github.com/singularityos-lab/singularity-wallpapers.git	main	8560ef04a7e97ea2900fabbc9b42da0c9201b236
-subprojects/singularity-themes	https://github.com/singularityos-lab/singularity-themes.git	main	493eed28d160b952d14c7e930f2740b70af8073e
+subprojects/singularity-themes	https://github.com/singularityos-lab/singularity-themes.git	main	3fa9d2e803b9973f137e9b73562619d0781757d6
 subprojects/singularity-plugins	https://github.com/singularityos-lab/singularity-plugins.git	main	ace60dbcbb06a7000ee4d9e972cc03531dbb3df3
 subprojects/singularity-widgets	https://github.com/singularityos-lab/singularity-widgets.git	main	bd4d4d708950637b3116c70dcd9e5f8ef7d3cc81
 subprojects/singularity-session	https://github.com/singularityos-lab/singularity-session.git	main	2a1f43316e069235cbd4f4246bc30f20c652edaa
 subprojects/singularity-shell	https://github.com/singularityos-lab/singularity-shell.git	main	da25158e0fe0b1cb12cd71788b41ab05283bcca9
-subprojects/singularity-loginui	https://github.com/singularityos-lab/singularity-loginui.git	main	aaf4d1115673e7412c75ea8d9b1fd2418d9c2c6d
+subprojects/singularity-loginui	https://github.com/singularityos-lab/singularity-loginui.git	main	490b7d748f9d3bd5bea566a870126446d318b350
 subprojects/singularity-installer	https://github.com/singularityos-lab/singularity-installer.git	-	d09d94f3e0e4b17909f6e9a2e744346775f80d94
 subprojects/singularity-gestures	https://github.com/singularityos-lab/singularity-gestures.git	main	28f493f200adb893d0ba0a76b40c39f9c6217c7b
 subprojects/libinput	https://github.com/singularityos-lab/libinput.git	singularity	d20219b4a7350434fc058dcf00dec3f8cf13db47
 subprojects/singularity-clock	https://github.com/singularityos-lab/singularity-clock.git	-	087dc31c47c69dae9d26ed5b64e713edd6f6f03f
 subprojects/singularity-accounts	https://github.com/singularityos-lab/singularity-accounts.git	-	dba72ec721a9caee8ad5b91d26ad92a5af133aae
 subprojects/singularity-sharing	https://github.com/singularityos-lab/singularity-sharing.git	-	0dfe080cbe1fded3179484024766e38c8088e1b8
-subprojects/singularity-nearby	https://github.com/singularityos-lab/singularity-nearby.git	-	c17a12a4eea061890598bc45f2c7498696dbc14a
+subprojects/singularity-nearby	https://github.com/singularityos-lab/singularity-nearby.git	-	32cba433b2be598b6c69e756e9ef8e02f486e765
 subprojects/singularity-media-plugins	https://github.com/singularityos-lab/singularity-media-plugins.git	-	6a80e89d6b946162fd8200c1c53129a9ef20f345
 subprojects/singularity-disks	https://github.com/singularityos-lab/singularity-disks.git	-	440f72003002c42cc26fa3496481912be1f977bd
 subprojects/singularity-help	https://github.com/singularityos-lab/singularity-help.git	-	7beb19c7164f148726243ff6e16d71d02c30a464
@@ -128,3 +197,4 @@ subprojects/sit	https://github.com/singularityos-lab/sit.git	main	53af748a92169b
 subprojects/singularity-messages	https://github.com/singularityos-lab/singularity-messages.git	main	16083e68070d1e9c766d05c88cf7983a56ee9aa0
 vetro	https://github.com/singularityos-lab/vetro	main	233510257ea581b932d49303973ec627955fde0e
 singularity-boot-splash	https://github.com/singularityos-lab/singularity-boot-splash.git	main	a0d5c88934cc9c3193abab83111cd1993675bbdb
+iride	https://github.com/singularityos-lab/iride	main	a56eea6709c724b7db32ade658eb7f32913a98a5

@@ -7,7 +7,7 @@
 #     "pcspkr" and both carry MODULE_ALIAS("platform:pcspkr"), so udev loads
 #     both for the one PC-speaker platform device and the second one logs
 #       Error: Driver 'pcspkr' is already registered, aborting...
-#     That is not T2-specific: a test machine (ASUS GU502LV) logged it on 2026-11-02.
+#     That is not T2-specific: the ASUS test laptop (GU502LV) logged it on 2026-11-02.
 #     Blacklist the ALSA PCM driver; the input pcspkr driver keeps the beeper.
 #     Written whenever an installed kernel ships BOTH drivers (as modules or
 #     built in); a kernel with only one of them cannot hit the collision.
@@ -81,7 +81,7 @@ MODEOF
 # ncz_ucsi_ccg_optin -- 0 when the operator opted in to the ucsi_ccg blacklist
 # with $NCZ_INSTALLER_META/UCSI_CCG_BLACKLIST = yes|on|1|force.
 #
-# WHY THERE IS NO AUTOMATIC RULE. The blacklist is right on a test machine (ASUS
+# WHY THERE IS NO AUTOMATIC RULE. The blacklist is right on the ASUS test laptop (ASUS
 # GU502LV, TU106): the dGPU exposes a USB Type-C UCSI function (01:00.3,
 # 10de:1adb) driven by i2c_nvidia_gpu, ucsi_ccg probes a CCGx controller at
 # 0x08 on that adapter, nothing answers, and the probe fails with -110 every

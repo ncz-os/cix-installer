@@ -1,17 +1,17 @@
-# /etc/nclawzero/agent-env
+# /etc/ncz/agent-env
 #
-# Shared environment file for nclawzero agents (zeroclaw, openclaw,
+# Shared environment file for NCZ agents (zeroclaw, openclaw,
 # hermes, nemoclaw) — each container's quadlet has EnvironmentFile=
-# pointing here. Mode 0640, group nclawzero (read-only for the
-# nclawzero group, no world read).
+# pointing here. Mode 0640, group ncz (read-only for the
+# NCZ group, no world read).
 #
 # Populate with the API keys for the LLM providers you've wired
-# up. nclawzero defaults: TOGETHER + OPENAI + GROQ + NVIDIA + PERPLEXITY
+# up. NCZ defaults: TOGETHER + OPENAI + GROQ + NVIDIA + PERPLEXITY
 # + XAI + GEMINI (7 providers). Anthropic is FORBIDDEN per
-# nclawzero project policy — do not add ANTHROPIC_API_KEY here.
+# NCZ project policy — do not add ANTHROPIC_API_KEY here.
 #
 # This is a SAMPLE file shipped by the recipe. The deployed file at
-# /etc/nclawzero/agent-env is created (empty) at install time with
+# /etc/ncz/agent-env is created (empty) at install time with
 # the correct mode/ownership; operators populate it post-deploy via
 # their secrets workflow (e.g. ansible-vault, or
 # ncz config secrets).
@@ -30,7 +30,7 @@ GEMINI_API_KEY=
 ZEROCLAW_DEFAULT_MODEL=together/MiniMaxAI/MiniMax-M1-80k
 
 # OpenClaw — same provider catalog. Default-model is set in
-# /var/lib/nclawzero/openclaw-home/openclaw.json (mounted into the
+# /var/lib/ncz/openclaw-home/openclaw.json (mounted into the
 # openclaw container's /home/node/.openclaw).
 
 # Hermes — same provider catalog. No Anthropic.

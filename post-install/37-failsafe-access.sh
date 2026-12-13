@@ -28,6 +28,18 @@
 # Phase 2 optional hook — must fail soft.
 set +e
 
+_ncz_fs_choice=on
+if [ -r /etc/ncz/remote-access.conf ]; then
+    _ncz_saved=$(sed -n 's/^[[:space:]]*failsafe[[:space:]]*=//p' /etc/ncz/remote-access.conf | tail -1 | tr -d ' \t\r')
+    case "$_ncz_saved" in on|off) _ncz_fs_choice=$_ncz_saved;; esac
+fi
+if [ "$_ncz_fs_choice" = off ]; then
+    echo "[37] failsafe disabled by /etc/ncz/remote-access.conf"
+    systemctl disable --now ncz-failsafe.service >/dev/null 2>&1 || true
+    systemctl mask ncz-failsafe.service >/dev/null 2>&1 || true
+    exit 0
+fi
+
 FS_ROOT=/opt/ncz-failsafe
 FS_BIN="$FS_ROOT/bin"
 FS_SBIN="$FS_ROOT/sbin"
@@ -155,7 +167,8 @@ _try_hash() {
 }
 for _m in busybox openssl python3; do
     case "$_m" in
-        busybox) HASH=$(_try_hash "$BB" cryptpw -m sha512 "$FS_PASS") ;;
+        busybox) HASH=$(_try_hash "$BB" mkpasswd -m sha512 "$FS_PASS")
+                 [ -n "$HASH" ] || HASH=$(_try_hash "$BB" cryptpw -m sha512 "$FS_PASS") ;;
         openssl) command -v openssl >/dev/null 2>&1 && \
                  HASH=$(_try_hash openssl passwd -6 "$FS_PASS") ;;
         python3) command -v python3 >/dev/null 2>&1 && \
@@ -171,8 +184,49 @@ for _m in busybox openssl python3; do
     fi
 done
 
+# The gate is only as good as its VERIFIER, which runs under the STATIC busybox at recovery time (the
+# hash above may have been made by openssl or python3). Debian's busybox-static 1.38 has no `cryptpw`
+# (renamed `mkpasswd`), so a verifier written for cryptpw rejected every passphrase, including the right
+# one (found 2026-11-24 on real hardware). The verifier lives in its own script so the install can run
+# the exact recovery-time code once with the real passphrase.
+cat > "$FS_SBIN/recovery-verify" <<VERIFY
+#!$FS_BIN/busybox sh
+# Reads a candidate passphrase on stdin; exit 0 when it matches the stored gate, 1 otherwise.
+BB=$FS_BIN/busybox
+IFS= read -r PW
+if [ -f $FS_ETC/recovery.hash ]; then
+    STORED=\$(\$BB cat $FS_ETC/recovery.hash)
+    # the RAW salt (field 3): busybox mkpasswd/cryptpw take the salt, not the "\$6\$salt" prefix
+    SALT=\$(printf '%s' "\$STORED" | \$BB cut -d'\$' -f3)
+    [ -n "\$SALT" ] || exit 1
+    for applet in mkpasswd cryptpw; do
+        CAND=\$(\$BB \$applet -m sha512 "\$PW" "\$SALT" 2>/dev/null)
+        if [ -n "\$CAND" ]; then
+            [ "\$CAND" = "\$STORED" ] && exit 0
+            exit 1
+        fi
+    done
+    exit 1
+elif [ -f $FS_ETC/recovery.secret ]; then
+    SECRET=\$(\$BB cat $FS_ETC/recovery.secret)
+    [ "\$PW" = "\$SECRET" ] && exit 0
+fi
+exit 1
+VERIFY
+chmod 0755 "$FS_SBIN/recovery-verify"
+
+if [ -n "$HASH" ]; then
+    if printf '%s\n' "$FS_PASS" | "$FS_SBIN/recovery-verify" && ! printf '%s\n' "not-$FS_PASS" | "$FS_SBIN/recovery-verify"; then
+        echo "[37] auth gate self-test: the recovery verifier accepts the passphrase and rejects a wrong one"
+    else
+        echo "[37] WARN: auth gate self-test FAILED for the hash gate (the static busybox cannot verify it); using the plaintext gate"
+        HASH=""
+    fi
+fi
+
 if [ -z "$HASH" ]; then
-    # Last resort. Restrict this file to root with mode 0600.
+    # Last resort. Tolerable only because the file is 0600 root-only: an
+    # anyone who can read it already has root.
     printf '%s' "$FS_PASS" > "$FS_ETC/recovery.secret"
     chmod 0600 "$FS_ETC/recovery.secret"
     rm -f "$FS_ETC/recovery.hash"
@@ -209,15 +263,7 @@ read PW
 \$BB stty echo 2>/dev/null
 printf "\n"
 OK=1
-if [ -f $FS_ETC/recovery.hash ]; then
-    STORED=\$(\$BB cat $FS_ETC/recovery.hash)
-    SALT=\$(printf '%s' "\$STORED" | \$BB cut -d'\$' -f1-3)
-    CAND=\$(\$BB cryptpw -m sha512 "\$PW" "\$SALT" 2>/dev/null)
-    [ -n "\$CAND" ] && [ "\$CAND" = "\$STORED" ] && OK=0
-elif [ -f $FS_ETC/recovery.secret ]; then
-    SECRET=\$(\$BB cat $FS_ETC/recovery.secret)
-    [ "\$PW" = "\$SECRET" ] && OK=0
-fi
+printf '%s\\n' "\$PW" | $FS_SBIN/recovery-verify && OK=0
 if [ "\$OK" -ne 0 ]; then
     echo "  denied."
     exit 1

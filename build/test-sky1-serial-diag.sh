@@ -22,9 +22,7 @@
 #   2. the amd64 installer entries are unchanged by this work (apart from the
 #      separate nouveau.runpm=0 workaround)
 #      and name none of those tokens nor ttyAMA;
-#   3. the installed arm64 cmdline (ncz-refind-refresh.sh) keeps
 #      console=ttyAMA0,115200 before console=tty0 and the same ACPI PCIe mode
-#      tokens the installer now uses; the amd64 refresh script has neither;
 #   4. 36-telemetry.sh enables serial-getty@ttyAMA0 only on arm64;
 #   5. diag-console.sh's serial block, run in a sandbox: on arm64 it starts a
 #      getty on ttyAMA0 and mirrors /dev/kmsg there; it does neither when d-i
@@ -42,11 +40,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 ESP_PY="$REPO/build/iso/build-refind-esp.py"
-REFRESH="$REPO/assets/refind/ncz-refind-refresh.sh"
-REFRESH_AMD64="$REPO/assets/refind/ncz-refind-refresh-amd64.sh"
 TELEMETRY="$REPO/post-install/36-telemetry.sh"
 DIAG="$REPO/preseed/diag-console.sh"
-for f in "$ESP_PY" "$REFRESH" "$REFRESH_AMD64" "$TELEMETRY" "$DIAG"; do
+for f in "$ESP_PY" "$TELEMETRY" "$DIAG"; do
     [ -r "$f" ] || { echo "FATAL: cannot read $f" >&2; exit 2; }
 done
 
@@ -83,7 +79,7 @@ for name in ("install", "expert"):
 check("console=ttyAMA0,115200" in arm["rescue"].split(), "arm64 rescue lost console=ttyAMA0,115200")
 # Rendered refind.conf: all three arm64 menu entries carry the token.
 conf = m.REFIND_CONF_TEXT_ARM64_TEMPLATE.format(
-    info_line="x", theme_include=m.theme_include_block(False),
+    info_line="x", icon=m.ENTRY_ICON, theme_include=m.theme_include_block(False),
     install_options=m.ARM64_INSTALL_OPTIONS,
     expert_options=m.ARM64_EXPERT_OPTIONS, rescue_options=m.ARM64_RESCUE_OPTIONS)
 opts_lines = [l for l in conf.splitlines() if l.strip().startswith("options ")]
@@ -130,20 +126,11 @@ PY
 if [ "$out" = OK ]; then ok "installer rEFInd entries: arm64 ACPI PCIe mode on all three, no UART console on screen entries, amd64 unchanged"
 else bad "installer rEFInd entries" "$out"; fi
 
-# ---- 3: installed boot entries ------------------------------------------------
-base=$(sed -n 's/^NEXT_CMDLINE_BASE="\(console=[^"]*\)"$/\1/p' "$REFRESH" | head -1)
-extra=$(sed -n 's/^NEXT_CMDLINE_EXTRA="\([^"]*\)"$/\1/p' "$REFRESH" | head -1)
-cons=$(printf '%s\n' $base | grep '^console=' | paste -sd' ' -)
-if [ "$cons" = "console=ttyAMA0,115200 console=tty0" ] \
-    && printf '%s\n' $extra | grep >/dev/null -x 'sky1_pcie_native=off' \
-    && printf '%s\n' $extra | grep >/dev/null -x 'pcie_pnp_en' \
-    && grep -q '^NEXT_CMDLINE_BASE="\$NEXT_CMDLINE_BASE \$NEXT_CMDLINE_EXTRA"$' "$REFRESH"; then
-    ok "installed arm64 cmdline: serial console with tty0 last, ACPI PCIe mode on every entry"
+if out=$(python3 "$REPO/build/test-esp-refresh.py" EspRefreshTests.test_arm64_default_options 2>&1); then
+    ok "installed arm64 menu keeps the serial console and ACPI PCIe flags"
 else
-    bad "installed arm64 cmdline" "base=$base extra=$extra"
+    bad "installed arm64 menu" "$out"
 fi
-if grep -qE 'fw_devlink|sky1_pcie_native|pcie_pnp_en' "$REFRESH_AMD64"; then bad "amd64 refresh script carries a Sky1 PCIe token"
-else ok "amd64 installed cmdline carries no Sky1 PCIe token"; fi
 
 # ---- 4: installed serial getty --------------------------------------------------
 if awk '/^if \[ "\$_ncz_arch" = "arm64" \]; then/{a=1} a&&/systemctl enable serial-getty@ttyAMA0.service/{print "y"; exit} /^else/{a=0}' "$TELEMETRY" | grep >/dev/null y; then

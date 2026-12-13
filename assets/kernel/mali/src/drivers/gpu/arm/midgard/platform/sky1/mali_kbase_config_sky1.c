@@ -139,11 +139,23 @@ static int sky1_gpu_attach_pd(struct kbase_device *kbdev)
   	kbdev->sky1_perf_dev = dev_pm_domain_attach_by_name(kbdev->dev, "perf");
 #endif
 
-	link = device_link_add(kbdev->dev, kbdev->sky1_perf_dev,
+	if (IS_ERR(kbdev->sky1_perf_dev)) {
+		/* The perf power domain is optional: firmware without the SCMI
+		 * perf protocol has none, and 7.4-rc5 reports that as an error
+		 * pointer (-EPROBE_DEFER, then -ETIMEDOUT) instead of NULL. Run
+		 * without devfreq scaling rather than oopsing or failing probe.
+		 */
+		dev_info(kbdev->dev, "no gpu perf pd (%ld), continuing without it\n",
+			 PTR_ERR(kbdev->sky1_perf_dev));
+		kbdev->sky1_perf_dev = NULL;
+	}
+	if (kbdev->sky1_perf_dev) {
+		link = device_link_add(kbdev->dev, kbdev->sky1_perf_dev,
 				DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME | DL_FLAG_RPM_ACTIVE);
-	if (!link) {
-		dev_err(kbdev->dev, "Failed to add device_link to gpu perf pd.\n");
-		return -EINVAL;
+		if (!link) {
+			dev_err(kbdev->dev, "Failed to add device_link to gpu perf pd.\n");
+			return -EINVAL;
+		}
 	}
 #endif
 
@@ -154,6 +166,10 @@ static int sky1_gpu_attach_pd(struct kbase_device *kbdev)
 			return -EINVAL;
 		}
 		power_dev = bus_find_device_by_fwnode(&platform_bus_type, fwnode);
+		if (!power_dev) {
+			fwnode_handle_put(fwnode);
+			return -EPROBE_DEFER;
+		}
 		pm_runtime_enable(power_dev);
 		dev_pm_domain_attach(power_dev, true);
 		fwnode_handle_put(fwnode);
@@ -161,6 +177,11 @@ static int sky1_gpu_attach_pd(struct kbase_device *kbdev)
 		power_dev = dev_pm_domain_attach_by_name(kbdev->dev, "pd_gpu");
 	}
 
+	if (IS_ERR_OR_NULL(power_dev)) {
+		int perr = power_dev ? PTR_ERR(power_dev) : -ENODEV;
+
+		return dev_err_probe(kbdev->dev, perr, "gpu power pd not ready\n");
+	}
 	kbdev->sky1_power_dev = power_dev;
 	link = device_link_add(kbdev->dev, kbdev->sky1_power_dev,
 				DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME | DL_FLAG_RPM_ACTIVE);
@@ -176,10 +197,12 @@ static int sky1_gpu_detach_pd(struct kbase_device *kbdev)
 	dev_info(kbdev->dev, "%s\n", __func__);
 
 #ifdef CONFIG_MALI_DEVFREQ
-	dev_pm_domain_detach(kbdev->sky1_perf_dev, "perf");
+	if (kbdev->sky1_perf_dev)
+		dev_pm_domain_detach(kbdev->sky1_perf_dev, "perf");
 #endif
 	if (!has_acpi_companion(kbdev->dev)) {
-		dev_pm_domain_detach(kbdev->sky1_power_dev, "pd_gpu");
+		if (kbdev->sky1_power_dev)
+			dev_pm_domain_detach(kbdev->sky1_power_dev, "pd_gpu");
 	} else if (kbdev->sky1_power_dev) {
 		/*
 		 * Undo what sky1_gpu_attach_pd() did to the ACPI power-supply

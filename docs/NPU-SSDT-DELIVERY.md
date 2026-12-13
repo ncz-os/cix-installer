@@ -134,7 +134,7 @@ adversarial O6N whose vendor string also matches the MS-R1 rule, the ACPI-signal
 branches, the operator override, byte-for-byte idempotency, and that both
 builders act only on an MS-R1 fixture.
 
-## Real-hardware validation (a test machine, 2026-10-18) — found and fixed a gap
+## Real-hardware validation (Orion MS-R1, 2026-10-18) — found and fixed a gap
 
 The archive format and the gate were proven by test, but the first real
 MS-R1 reboot showed the kernel was **not** consuming the table: a freshly
@@ -154,7 +154,7 @@ inspection" — step 3.5 just called `dracut --force` and stopped.
 mv ...`). Safe to repeat every run: both builders fully regenerate
 `$INITRD` from scratch each time, so this never double-prepends.
 
-**Confirmed working** on a test machine (MS-R1, kernel `7.3.0-rc7-sky1-ncz` r290),
+**Confirmed working** on an Orion MS-R1 (kernel `7.3.0-rc7-sky1-ncz` r290),
 after manually staging the dracut module + compiled `.aml`, rebuilding the
 initrd, applying the prepend fix, syncing to the ESP, and rebooting:
 

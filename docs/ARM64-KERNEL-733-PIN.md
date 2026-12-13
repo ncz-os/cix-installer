@@ -75,7 +75,7 @@ Following the pin-file list in docs/RC-DEFINITION.md:
 | `manifests/components.tsv` | regenerated (`build/gen-components-registry.py`) |
 | `manifests/determinism.pin` | ledger digest (`build/gen-base-pin.sh`) |
 
-With the patch applied (checked on a build host, 2026-11-07), all of the following pass:
+With the patch applied (checked on an arm64 build host, 2026-11-07), all of the following pass:
 test-kernel-lifecycle 32/32, test-kernel-default-policy 30/30,
 test-stage-amd64-kernel, test-amd64-freshness-gate, test-pin-coherence 78/78,
 test-kernel-revision-pin 47/47, test-build-image 213/213, test-host-ready 56/56,
@@ -91,10 +91,10 @@ The patch has one placeholder, `@O6N_BOOT_DATE@`. It appears in the commit
 message, the KERNEL-LIFECYCLE comments and `sky1-manifest.json` (note and
 `hardware_boot`), and never in `manifests/`. Substituting the date therefore
 changes no ledger and leaves `components.tsv` and `determinism.pin` valid; this
-was checked on a build host.
+was checked on an arm64 build host.
 
 ```bash
-git checkout -b rc4-arm64-kernel-733-promote <this branch>
+git checkout -b hv/rc4-arm64-kernel-733-promote <this branch>
 D=2026-MM-DD    # the date of the passing O6N boot test
 sed "s/@O6N_BOOT_DATE@/$D/g" docs/patches/arm64-kernel-733-pin.patch.in > arm64-kernel-733-pin.patch
 ! grep -n '@O6N_BOOT_DATE@' arm64-kernel-733-pin.patch

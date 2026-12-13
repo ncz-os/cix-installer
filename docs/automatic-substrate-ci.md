@@ -39,7 +39,7 @@ These are not hypotheticals — all five were found in the field on 2026-11-06 w
 
 ## 3. Pipeline topology
 
-Scheduled pipeline (GitLab CI canonical, runner on our build hosts — a build host amd64, a build host arm64),
+Scheduled pipeline (GitLab CI canonical, runner on our build hosts — an amd64 build host amd64, an arm64 build host arm64),
 never on a machine that is also doing interactive work. One build per host, busy marker
 `~/.config/hive-worker/busy.d/ncz-ci-<run>`, released in an `after_script` that also clears any
 half-mounted chroot.
@@ -49,8 +49,8 @@ half-mounted chroot.
  stage 1  resolve        candidate pins for every subsystem (parallel, read-only)
  stage 2  prove          coverage measurement per arch; cross-arch consistency
  stage 3  propose        branch + changelog + machine-readable delta report
- stage 4  build:amd64    rootfs + image on a build host, full gate suite
- stage 5  build:arm64    rootfs + image on a build host, full gate suite
+ stage 4  build:amd64    rootfs + image on an amd64 build host, full gate suite
+ stage 5  build:arm64    rootfs + image on an arm64 build host, full gate suite
  stage 6  gate           aggregate: KVM boot gate, static gates, modversions, driver binding
  stage 7  decide         auto-merge within delta, else MR; alert on expiry
  stage 8  retain         prune to last-validated + in-flight
@@ -112,7 +112,7 @@ readable `runs/substrate-delta-<date>.json` feeds stage 7.
 
 ### 4-6. Build and gate — the existing suite, unchanged
 
-amd64 on a build host, arm64 on a build host, in parallel, one build per host. Gates are the ones that exist today;
+amd64 on an amd64 build host, arm64 on an arm64 build host, in parallel, one build per host. Gates are the ones that exist today;
 the CI **calls** them and may not skip one:
 
 - `check-substrate-pin.sh`, `check-forky-provenance.sh`, `preflight-freshness-gate.sh`
@@ -158,7 +158,7 @@ privilege earned per subsystem.
   substrate caches are kept — they are what makes a degraded mirror survivable.
 - Alerts at `MAX_AGE - 4` days (warning) and `MAX_AGE - 1` day (urgent), including the exact resolver
   failure if resolution is blocked, so "pin is old" is never reported without the reason.
-- Outward pushes (GitHub, public forge) are **never** automatic. The CI stops at a local artifact store
+- Outward pushes (GitHub, public forge) are **never** automatic. The CI stops at a local/the build store
   branch plus a merge candidate for the orchestrator.
 
 ## 5. Test plan
@@ -194,7 +194,7 @@ network.
 
 ## 7. Open questions for the orchestrator
 
-1. **Runner placement**: GitLab CI on the build hosts as today's build hosts, or a dedicated runner?
+1. **Runner placement**: GitLab CI on an amd64 build host/an arm64 build host as today's build hosts, or a dedicated runner?
    (My default: reuse, one build per host, busy markers — no new hardware.)
 2. **Scheduling**: daily resolution, weekly full build? (Default: resolve daily, build on change only,
    full build weekly even if pins did not move — that is the drift detector.)

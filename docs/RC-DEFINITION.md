@@ -11,11 +11,12 @@ candidate complete, and how a new kernel gets into the next one.
 | rc1 | `096c74f4` | 7.3.0-t2-ncz (7.3.0-2) | 7.3.0-sky1-ncz (+r293) | superseded |
 | rc2 | `df719dc1` | 7.3.0-t2-ncz (7.3.0-2) | 7.3.0-sky1-ncz (+r293) | superseded |
 | rc3 | `ba74b7c7` | 7.3.0-t2-ncz (7.3.0-2) | 7.3.0-sky1-ncz (+r293) | **incorrect**: 7.3.0 was already retired for 7.3.1; desktop images built 2026-11-07 carry it (run metadata `kernel_kver 7.3.0-t2-ncz`) |
-| rc4 | the rc4 integration branch | **7.3.3-t2-ncz (7.3.3-r297)** | **7.3.3-sky1-ncz (+r298)** — pinned 2026-11-08 after the O6N boot test | both arches ready to build |
+| rc4 | branch `hv/ncz-rc4-integration-20261107` | **7.3.3-t2-ncz (7.3.3-r297)** | **7.3.3-sky1-ncz (+r298)** — pinned 2026-11-08 after the O6N boot test | both arches ready to build |
 
-rc4 is rc3 (via the image-CI branch, which sits on the determinism branch)
+rc4 is rc3 (via the image-CI branch `hv/magnetar-ci-20261107` @ `13520afc`,
+which sits on `hv/ncz-opus-determinism3-20261107` @ `5702cc38` on `ba74b7c7`)
 plus the kernel change and the lifecycle gate. The branch name says 731
-because the work started as a 7.3.1 repin; 7.3.3 passed the test machine boot test
+because the work started as a 7.3.1 repin; 7.3.3 passed the T2 test laptop boot test
 during the work and replaced it (operator rule below).
 
 ### rc4 amd64 kernel
@@ -27,12 +28,12 @@ during the work and replaced it (operator rule below).
 | pool dir | `kernel-staging/amd64-stable-7.3.3-t2-ncz-20261107` (`staging_pool_relative`) |
 | linux-image sha256 | `acd8182dad75de5e3429960c6201ce0cb5146d07d6d268fb233becff894ab48a` |
 | linux-headers sha256 | `1fff1b802ef110a4231fef83af3b88e3d19ca1e93d869b92f581f727a0389980` |
-| vmlinuz sha256 | `f0709e473fe9cc9fe3f9163307de3a097a0c3f6f3c108c87806efd1d96ff5854` (same as a test machine `/boot`) |
+| vmlinuz sha256 | `f0709e473fe9cc9fe3f9163307de3a097a0c3f6f3c108c87806efd1d96ff5854` (same as a T2 test laptop `/boot`) |
 | vmlinux build id | `6c0964025578f800beaca05e7c84b5c639025bd2` |
 | modules | 6890 `.ko`, none compressed, vermagic `7.3.3-t2-ncz SMP preempt mod_unload modversions` |
-| gates | KVM boot (port build's gate and a re-run on these bytes); a test machine hardware boot 2026-11-07, 31 min soak, PASS |
+| gates | KVM boot (port build's gate and a re-run on these bytes); a T2 test laptop hardware boot 2026-11-07, 31 min soak, PASS |
 
-Build evidence (provenance, BUILD-IDS.txt, a test machine logs) is in
+Build evidence (provenance, BUILD-IDS.txt, a T2 test laptop logs) is in
 `projects/t2-kernel-stage/7.3.3-r297/` on the artifact store; the manifest
 records it in `build_evidence`.
 
@@ -61,7 +62,7 @@ The historical note below records how the artifact came to exist.
 
 Update 2026-11-07: the missing artifact now exists. `7.3.3-sky1-ncz` r298
 (v7.3.3 `d50d994bffa3`, the 7.3.1 series unchanged) was built through the Sky1
-lane on a build host and staged as `kernel-staging/r298-7.3.3-sky1-ncz-20261107`. That
+lane on an arm64 build host and staged as `kernel-staging/r298-7.3.3-sky1-ncz-20261107`. That
 dir holds the Image, modules, config, headers, Module.symvers, six rebuilt
 overlays, the `linux-image-cixmini` / `linux-headers-cixmini` /
 `cixmini-boot` debs at `+r298`, O6N side-by-side debs, PROVENANCE, BUILD-IDS
@@ -107,7 +108,7 @@ change is the first promotion.
 
 A promotion flows like this:
 
-1. **Registry update.** The boot test passes (for amd64: a test machine). The registry
+1. **Registry update.** The boot test passes (for amd64: a T2 test laptop). The registry
    marks the build `current`, the old current `retired`.
 2. **Generated pin-bump branch.** The registry tool publishes the debs into the
    kernel-staging pool (`build/publish-amd64-kernel.sh`) and opens a branch that

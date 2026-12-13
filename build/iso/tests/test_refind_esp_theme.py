@@ -5,7 +5,7 @@ selection art, theme.conf with the `banner_scale fillscreen` design and the
 refind.conf.snippet include line -- but build/iso/build-refind-esp.py never
 referenced it. The installer ESP therefore booted stock, unbranded rEFInd
 while the INSTALLED system got the Cygnus theme from
-assets/refind/ncz-refind-refresh*.sh. This test pins the wiring:
+ncz-boot-refresh. This test pins the wiring:
 
   * NCZ_REFIND_THEME defaults to ON for this release, so a plain build gets
     the theme: themes/cygnus/ is written into BOTH SelfDir candidates
@@ -44,6 +44,11 @@ SPEC.loader.exec_module(MODULE)
 REPO_ROOT = SCRIPT.parents[2]
 THEME_DIR = REPO_ROOT / "assets" / "refind" / "cygnus"
 INCLUDE_LINE = "include themes/cygnus/theme.conf"
+ICON_NAME = "os_ncz.png"
+# Every generated installer menuentry must name this file (absolute from the
+# ESP root: rEFInd resolves a relative `icon` against SelfDir, and the theme
+# lives only under EFI/BOOT/ while refind.conf is written to BOTH SelfDirs).
+ENTRY_ICON = "/EFI/BOOT/themes/cygnus/os_ncz.png"
 
 # What the theme directory ships today; the ESP copy must be complete, not a
 # subset that would leave rEFInd pointing `banner` at a missing file.
@@ -194,12 +199,21 @@ class ThemeStagedOnBothArches(unittest.TestCase):
 
 
 class ThemeDisabledRestoresPriorOutput(unittest.TestCase):
-    def test_no_theme_files_when_disabled(self):
+    def test_no_theme_tree_when_disabled(self):
+        # NCZ_REFIND_THEME=0 still turns the Cygnus theme TREE off (no banner,
+        # selection art or include). The branded entry icon is NOT part of that
+        # switch: the installer entries name /EFI/BOOT/themes/cygnus/os_ncz.png
+        # in both modes, so exactly that one file stays staged (see
+        # EntryIconsBranded below -- an entry must never point at a missing file).
         for arch in ARCHES:
             with self.subTest(arch=arch):
                 t = build(arch, False)
-                themed = [p for p in t["files"] if "themes/" in p]
-                self.assertEqual(themed, [], t["inventory"])
+                themed = sorted(p for p in t["files"] if "themes/" in p)
+                self.assertEqual(
+                    themed,
+                    [f"EFI/BOOT/themes/cygnus/{ICON_NAME}"],
+                    t["inventory"],
+                )
 
     def test_no_include_and_no_theme_directives_when_disabled(self):
         for arch in ARCHES:
@@ -214,7 +228,11 @@ class ThemeDisabledRestoresPriorOutput(unittest.TestCase):
                         [ln for ln in directives if ln.startswith("include")],
                         conf,
                     )
-                    self.assertNotIn("themes/cygnus", conf)
+                    # Directive lines only: the entry `icon` lines are the
+                    # branded icon (and must stay), so assert on directives.
+                    self.assertNotIn("include themes/cygnus", conf)
+                    self.assertNotIn("banner ", conf)
+                    self.assertNotIn("selection_", conf)
                     # Turning the theme off must not change video policy either:
                     # amd64 keeps the graphics config (textonly would skip GOP
                     # SetMode and reintroduce the left-third bug), arm64 keeps
@@ -266,6 +284,78 @@ class ThemeDesignPreserved(unittest.TestCase):
             t["boot_conf"],
         )
         self.assertIn("resolution max", t["boot_conf"])
+
+
+def menuentries(conf: str):
+    """(title, body) for every `menuentry` in a refind.conf."""
+    return re.findall(r'(?m)^menuentry "([^"]+)" \{\n(.*?)^\}', conf, re.S)
+
+
+class EntryIconsBranded(unittest.TestCase):
+    """Operator 2026-11-25: rEFInd drew the stock OS-icon set -- the penguin --
+    because no NCZ menuentry named an `icon`, so rEFInd guessed the OS from the
+    loader path. Every bootable installer entry must name the branded file and
+    that file must exist on the ESP, at the path rEFInd resolves."""
+
+    def test_every_enabled_entry_carries_the_branded_icon(self):
+        for arch in ARCHES:
+            for theme in (True, False):
+                with self.subTest(arch=arch, theme=theme):
+                    t = build(arch, theme)
+                    for name in ("boot_conf", "installed_conf"):
+                        seen = 0
+                        for title, body in menuentries(t[name]):
+                            if re.search(r"(?m)^\s*disabled\s*$", body):
+                                continue
+                            icons = re.findall(r"(?m)^\s*icon\s+(\S+)\s*$", body)
+                            self.assertEqual(icons, [ENTRY_ICON], f"{arch} {name} {title}")
+                            seen += 1
+                            self.assertIn(ENTRY_ICON.lstrip("/"), t["files"],
+                                          f"{arch} {name} {title}: icon not on the ESP")
+                        self.assertEqual(seen, 3, f"{arch} {name}: expected three bootable entries")
+
+    def test_icon_file_is_the_tracked_branded_art_not_a_stock_icon(self):
+        for arch in ARCHES:
+            for theme in (True, False):
+                with self.subTest(arch=arch, theme=theme):
+                    t = build(arch, theme)
+                    rel = ENTRY_ICON.lstrip("/")
+                    self.assertEqual(t["files"][rel], (THEME_DIR / ICON_NAME).read_bytes())
+                    # The staged bytes are NOT a stock rEFInd icon (a copy of
+                    # icons/os_linux.png under the branded name would still be
+                    # the penguin).
+                    stock = REPO_ROOT / "assets" / "refind" / "icons" / "os_linux.png"
+                    self.assertNotEqual(t["files"][rel], stock.read_bytes())
+
+    def test_missing_branded_icon_is_fatal(self):
+        # A build that cannot stage the icon must fail, not emit a refind.conf
+        # naming a missing file (rEFInd would fall back to the penguin).
+        real = MODULE.theme_source_dir
+        MODULE.theme_source_dir = lambda: Path("/nonexistent/cygnus")
+        try:
+            with self.assertRaises(FileNotFoundError):
+                build("amd64", False)
+        finally:
+            MODULE.theme_source_dir = real
+
+    def test_theme_on_missing_only_the_icon_is_fatal(self):
+        # The realistic regression: someone deletes os_ncz.png but keeps the rest
+        # of the theme tree. With the theme on, entry_icon() is called during
+        # template formatting and must fail, so a build with a partial theme
+        # never emits entries that name an icon the ESP does not carry.
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            partial = Path(td)
+            for name in MODULE.THEME_REQUIRED_FILES:
+                if name != ICON_NAME:
+                    (partial / name).write_bytes(b"theme file " + name.encode())
+            real = MODULE.theme_source_dir
+            MODULE.theme_source_dir = lambda: partial
+            try:
+                with self.assertRaises(FileNotFoundError):
+                    build("amd64", True)
+            finally:
+                MODULE.theme_source_dir = real
 
 
 class ThemeFailClosed(unittest.TestCase):

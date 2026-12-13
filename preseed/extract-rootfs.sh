@@ -70,9 +70,42 @@ mount | grep -E "cdrom|hd-media|media|target|run/live" || true
 # loader) is staged to <media>/ncz-payload/sqtools by the image build. Preferred over the
 # rootfs.tar.zst path; falls through to the tarball if no base.squashfs present.
 SQFS_DIR=""
+MEDIUM_VARIANT=""
+PROFILE="desktop"
+PINFILE=""
+FETCHDIR=""
 for d in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
-    [ -f "$d/base.squashfs" ] && { SQFS_DIR="$d"; break; }
+    if [ -r "$d/MEDIUM_VARIANT" ]; then
+        IFS= read -r MEDIUM_VARIANT < "$d/MEDIUM_VARIANT" || :
+        if [ "$MEDIUM_VARIANT" = converged ]; then
+            PROFILE=$(cat /tmp/ncz-profile 2>/dev/null)
+            case "$PROFILE" in desktop|server) ;; *) PROFILE=desktop; printf '%s\n' desktop > /tmp/ncz-profile ;; esac
+            for _mf in "$d/profile-$PROFILE.tsv" "$d/$PROFILE.manifest" \
+                       "$d/ncz-profile-$PROFILE.manifest" "$d/profiles/$PROFILE.tsv"; do
+                [ -r "$_mf" ] && { PINFILE="$_mf"; break; }
+            done
+            [ -n "$PINFILE" ] || { msg "FATAL: selected profile pin file is unavailable"; exit 1; }
+            SQFS_DIR="$d"
+            if grep -q '^[^#].*[[:space:]]https\?://' "$PINFILE"; then
+                FETCHDIR=/target/ncz-online/ncz-payload
+                [ ! -L /target/ncz-online ] || exit 1
+                rm -rf "$FETCHDIR" || exit 1
+                mkdir -p "$FETCHDIR" || exit 1
+                ln -s "$d/sqtools" "$FETCHDIR/sqtools" || exit 1
+                [ ! -f "$d/base.squashfs" ] || cp "$d/base.squashfs" "$FETCHDIR/base.squashfs" || exit 1
+                SQFS_DIR="$FETCHDIR"
+            fi
+            NCZ_MEDIUM_VARIANT=converged NCZ_PROFILE="$PROFILE" NCZ_PROFILE_MANIFEST="$PINFILE" \
+                NCZ_PROFILE_PAYLOAD_ROOT="$SQFS_DIR" NCZ_PAYLOAD_DIR="$SQFS_DIR" sh "$d/ncz-fetch-payload.sh" || exit 1
+        fi
+        break
+    fi
 done
+if [ -z "$SQFS_DIR" ]; then
+    for d in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
+        [ -f "$d/base.squashfs" ] && { SQFS_DIR="$d"; break; }
+    done
+fi
 if [ -n "$SQFS_DIR" ]; then
     set +e
     SER=/dev/ttyAMA0
@@ -168,6 +201,10 @@ if [ -n "$SQFS_DIR" ]; then
             msg "component-selector: desktop toggle OFF — installing BASE ONLY (no desktop.squashfs overlay)"
         fi
     fi
+    if [ "$MEDIUM_VARIANT" = converged ]; then
+        ROLE="$PROFILE"
+        _applied_role="$PROFILE"
+    fi
     START=$(date +%s)
     msg "extracting base.squashfs -> /target"
     echo "[sqfs] unsquashfs base ..." > $SER 2>&1
@@ -188,7 +225,17 @@ if [ -n "$SQFS_DIR" ]; then
     # minimal belt-and-suspenders that closes the class regardless of which
     # side regresses. Unconditional, must fail loudly on chmod failure.
     chmod 0755 /target || { msg "FATAL: chmod 0755 /target failed"; exit 1; }
-    if [ "$ROLE" = "desktop" ] && [ -f "$SQFS_DIR/$ROLE.squashfs" ]; then
+    if [ "$ROLE" = "server" ]; then
+        OVERLAY_TAB=$(printf '\t')
+        while IFS="$OVERLAY_TAB" read -r _path _sha _size _url; do
+            case "$_path" in ''|\#*) continue ;; esac
+            case "$_path" in *ncz-assets-*.tar.gz|*ncz-pool-*.tar.gz) ;;
+                *) continue ;;
+            esac
+            [ -f "$SQFS_DIR/$_path" ] || { msg "FATAL: selected server payload is missing"; exit 1; }
+            tar -xzf "$SQFS_DIR/$_path" -C "${FETCHDIR:-/target}" || { msg "FATAL: could not extract selected server payload"; exit 1; }
+        done < "$PINFILE"
+    elif [ "$ROLE" = "desktop" ] && [ -f "$SQFS_DIR/$ROLE.squashfs" ]; then
         # Apply the complete overlay contract (0:0 whiteouts plus opaque
         # directories) before extracting the upperdir squashfs.
         OVERLAY_MANIFEST="$SQFS_DIR/$ROLE.overlay-manifest"
@@ -236,6 +283,12 @@ if [ -n "$SQFS_DIR" ]; then
         HOTFIX_IMAGE="$SQFS_DIR/$HOTFIX_ROLE.squashfs"
         HOTFIX_MANIFEST="$SQFS_DIR/$HOTFIX_ROLE.overlay-manifest"
         if [ -f "$HOTFIX_IMAGE" ]; then
+            if [ "$MEDIUM_VARIANT" = converged ]; then
+                awk -F '\t' '$1 == "desktop-hotfix.squashfs" {layer=1}
+                    $1 == "desktop-hotfix.overlay-manifest" {manifest=1}
+                    END {exit !(layer && manifest)}' "$PINFILE" || {
+                    msg "FATAL: desktop hotfix pair is missing its pins"; exit 1; }
+            fi
             if [ ! -s "$HOTFIX_MANIFEST" ]; then
                 msg "FATAL: missing $HOTFIX_ROLE overlay manifest"
                 exit 1
@@ -348,6 +401,19 @@ if [ -n "$SQFS_DIR" ]; then
     else
         msg "WARNING: component selection unavailable in /tmp and cdebconf — consumers will default to ALL components"
     fi
+
+    # Persist the selected install profile for target hooks.
+    _profile=$(cat /tmp/ncz-profile 2>/dev/null)
+    case "$_profile" in desktop|server)
+        for _d in /target/etc/cix-installer /target/usr/local/lib/cix-installer; do
+            mkdir -p "$_d" 2>/dev/null || continue
+            printf '%s\n' "$_profile" > "$_d/PROFILE" 2>/dev/null || true
+        done
+        [ -f /tmp/profile-state.sh ] && cp /tmp/profile-state.sh /target/usr/local/lib/cix-installer/profile-state.sh 2>/dev/null || true
+        msg "persisted install profile to target: $_profile"
+        ;;
+        *) msg "WARNING: install profile unavailable in /tmp; target hooks use their compatibility default" ;;
+    esac
     # r159: finish deferred dpkg config; purge pkgs that cannot configure in a
     # chroot (e.g. falkon needs a display) so d-i pkgsel's apt does not choke on a
     # half-configured package. Bind-mount for maintainer scripts, then unmount.
@@ -452,7 +518,7 @@ fi
 HOSTNAME_SETTLED=1   # set to 0 to keep the service enabled + retry the derive next boot
 _cur=$(cat /etc/hostname 2>/dev/null | tr -d '[:space:]')
 case "$_cur" in
-    ""|ncz-setup|mini|cixmini|localhost|localhost.localdomain|debian|ubuntu|nclawzero)
+    ""|ncz-setup|mini|cixmini|localhost|localhost.localdomain|debian|ubuntu|ncz)
         # Find the primary ethernet MAC. Two passes per attempt: first prefer an
         # iface with link (carrier=1), else the first eligible ethernet. Retry a
         # few seconds in case NIC enumeration lags this early oneshot.

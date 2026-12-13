@@ -97,6 +97,24 @@ printf 'LANG=%s\n' "$SEL" > /etc/locale.conf
 chmod 0644 /etc/locale.conf
 echo "[22]   /etc/default/locale + /etc/locale.conf -> LANG=$SEL"
 
+# The greeter session must receive that locale. greetd's PAM stack includes
+# common-session only, which never loads /etc/default/locale (login does, via
+# its own pam_env line), so the desktop session started with no LANG and every
+# app launched from the dock ran in the C locale. btop refuses to start there
+# ("No UTF-8 locale detected"). Mirror login: read /etc/default/locale in the
+# greetd session. Idempotent; test seam NCZ_PAM_GREETD.
+PAM_GREETD="${NCZ_PAM_GREETD:-/etc/pam.d/greetd}"
+if [ -f "$PAM_GREETD" ]; then
+    if ! grep -q 'pam_env.so.*envfile=/etc/default/locale' "$PAM_GREETD"; then
+        printf 'session    required   pam_env.so readenv=1 envfile=/etc/default/locale\n' >> "$PAM_GREETD"
+        echo "[22]   $PAM_GREETD now reads /etc/default/locale"
+    else
+        echo "[22]   $PAM_GREETD already reads /etc/default/locale"
+    fi
+else
+    echo "[22]   no $PAM_GREETD (greetd not installed): skipping the session locale"
+fi
+
 # ---------------------------------------------------------------------------
 # Input method, only when a CJK language was chosen.
 #

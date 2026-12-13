@@ -338,80 +338,356 @@ Description=Text login on tty1 when the graphical greeter cannot start
 Type=oneshot
 ExecStart=/usr/local/sbin/ncz-greeter-fallback
 FBUNIT
+
+# --- getty@tty1 must be GONE before greetd's session worker opens VT1 --------
+# O6N Sky1, 2026-11-25 (2 of 2 boots without a delay, 6 of 6 with a
+# 0.2 s delay): greetd's ExecStartPre stopped getty@tty1 with --no-block, so
+# systemd returned before the stop had completed. greetd's session worker then
+# opened the VT while the autovt getty was still going away and exited 1 within
+# ~0.2 s (a defunct child, no labwc, no /run/singularity/greeter-ready). greetd
+# has no restart of its own, so the screen stayed black on the splash frame
+# forever.
+#
+# EVERY step here is bounded, including the stop itself: a plain `systemctl
+# stop` waits out systemd's own stop timeout (90 s on a stuck getty) before the
+# script ever reaches its wait loop, so the stop job is wrapped in `timeout`
+# and the whole script has a hard wall-clock bound. The unit deliberately does
+# NOT carry Conflicts=/After=getty@tty1.service: Conflicts= would make systemd
+# STOP getty@tty1 as part of launching greetd (and After= would make greetd
+# queue behind that stop job), turning the very job this script bounds into an
+# unbounded precondition of greetd's start. The script's own bounded stop is
+# the single owner of the getty teardown.
+cat > /usr/local/sbin/ncz-greeter-wait-tty1 <<'WAITT'
+#!/bin/sh
+# ncz-greeter-wait-tty1 -- greetd ExecStartPre: make getty@tty1 inactive before
+# greetd's session worker opens VT1. EVERY step is bounded so a stuck getty
+# delays the greeter by seconds at most, never hangs the boot; the scanout gate
+# below judges whatever state greetd actually reached.
+#
+# Budget: bounded stop <= NCZ_GREETER_GETTY_STOP_TIMEOUT_S (4 s) + 1 s kill
+#         grace; settle wait <= 50 x 0.05 s (~2.5 s); the same again after the
+#         SIGKILL. ~10 s worst case.
+#
+# exit 0: getty@tty1 is inactive (or was never active).
+# exit 1: still active after the bound, even after a SIGKILL. That is a real
+#   failure, not a "carry on anyway": greetd's ExecStartPre is run with the '-'
+#   success prefix, so the greeter starts either way, but this status is logged
+#   for the audit and the scanout gate below judges (and repairs) the result.
+#   A getty still holding VT1 is exactly the 2026-11-25 race.
+unit=getty@tty1.service
+tries=${NCZ_GREETER_GETTY_WAIT_TRIES:-50}
+poll=${NCZ_GREETER_GETTY_POLL:-0.05}
+stop_timeout=${NCZ_GREETER_GETTY_STOP_TIMEOUT_S:-4}
+# The OS root that `systemd-analyze verify` inspects (default /). It is the root
+# of an operating-system tree, NOT a unit directory: --root expects a tree and
+# searches <root>/etc/systemd/system and <root>/usr/lib/systemd/system beneath
+# it, so passing a unit directory made it search
+# /usr/lib/systemd/system/etc/systemd/system, find nothing, and report a SOUND
+# ordering as uncheckable (a false cycle warning on every boot).
+root=${NCZ_ROOT:-/}
+
+# Some orderings would make the stop wait on a login whose getty itself waits
+# on the graphical target: a deadlock that would delay greetd by its full
+# TimeoutStartSec. The design keeps getty off the login path (it is not wanted
+# by graphical.target), so an ACTUAL cycle is the surprising case and is what
+# this warns about; it never changes the bounded stop below.
+#
+# `systemd-analyze verify`'s exit status alone cannot answer the question: it
+# exits 0 in some versions even for a cyclic After= (they report a cycle as a
+# warning and still succeed), and it exits nonzero for a tree it cannot
+# evaluate at all (a missing ExecStart, an unreadable root). Mapping "nonzero"
+# to "cycle" therefore warned on sound trees and missed real ones. The verdict
+# comes from the diagnostic instead, with recursive-errors left off so an
+# unrelated missing dependency cannot masquerade as an ordering problem:
+#   0 clean         verify succeeded (and its output names no cycle)
+#   1 cycle         the output names an ordering cycle
+#   2 uncheckable   systemd-analyze is absent, or the output says neither
+# The units are looked up BY NAME inside the tree: `--root` must point at an
+# operating-system tree and a path or a unit directory is not a root. A
+# misconfigured NCZ_ROOT is guarded against below: if $root names no unit
+# directory at all, the check is uncheckable, never clean. Only systemd's two
+# ordering-cycle phrases count as a cycle; a bare "cyclic" match is too broad
+# (it would fire on "acyclic" or a path).
+orders_cleanly() {  # orders_cleanly <unit-a> <unit-b> -> 0 clean / 1 cycle / 2 uncheckable
+    command -v systemd-analyze >/dev/null 2>&1 || return 2
+    # $root must be an OS tree root: it must contain at least one unit
+    # directory systemd-analyze searches (<root>/etc/systemd/system and
+    # <root>/usr/lib/systemd/system). A bare unit directory or an empty path
+    # is not a root.
+    [ -d "$root/etc/systemd/system" ] || [ -d "$root/usr/lib/systemd/system" ] \
+        || return 2
+    _oa=$(systemd-analyze verify --man=no --recursive-errors=no --root="$root" \
+        "$1" "$2" 2>&1); _orc=$?
+    case "$_oa" in
+        *"ordering cycle"*|*"may cycle"*) return 1 ;;
+    esac
+    [ "$_orc" -eq 0 ] && return 0
+    return 2
+}
+orders_cleanly getty@tty1.service greetd.service; _order=$?
+case "$_order" in
+    1) logger -t ncz-greeter-wait-tty1 "WARNING: getty@tty1 <-> greetd ordering may cycle; continuing (bounded wait)" 2>/dev/null || true ;;
+    2) logger -t ncz-greeter-wait-tty1 "WARNING: getty@tty1 <-> greetd ordering could not be checked; continuing (bounded wait)" 2>/dev/null || true ;;
+esac
+
+# Inactive covers "not loaded", "stopped" and "never started".
+inactive() {
+    case "$(systemctl is-active "$unit" 2>/dev/null)" in
+        inactive | failed | unknown | "") return 0 ;;
+    esac
+    return 1
+}
+wait_inactive() {
+    _i=0
+    while [ "$_i" -lt "$tries" ]; do
+        inactive && return 0
+        _i=$((_i + 1))
+        sleep "$poll"
+    done
+    return 1
+}
+# Bounded synchronous stop: `timeout` returns at stop_timeout whether or not the
+# stop job has completed, so a getty that does not answer SIGTERM cannot hold
+# the boot for systemd's own (90 s) stop timeout. If the unit did not exist the
+# stop is a no-op and is-active says so. (`timeout` is coreutils, present on
+# every systemd image; without it, fall back to the non-blocking stop, which is
+# itself bounded only by the wait_inactive loop below -- the boot is never
+# held past that loop, but the stop job itself is not capped.)
+if command -v timeout >/dev/null 2>&1; then
+    timeout -k 1 "$stop_timeout" systemctl stop "$unit" >/dev/null 2>&1 || true
+else
+    # No coreutils `timeout`: the stop is issued non-blocking, so the wait below
+    # (bounded by $tries x $poll) is the only bound on this branch.
+    systemctl stop --no-block "$unit" >/dev/null 2>&1 || true
+fi
+wait_inactive && exit 0
+# The bounded stop did not clear the getty (it ignores SIGTERM, or the job is
+# wedged). Kill it: a text login on VT1 cannot coexist with the greeter anyway,
+# and a dead getty is better than a session worker blocked on VT_WAITACTIVE.
+logger -t ncz-greetd-getty "$unit still active after a bounded stop; killing it before starting the greeter" 2>/dev/null || true
+systemctl kill -s SIGKILL "$unit" >/dev/null 2>&1 || true
+wait_inactive && exit 0
+# Still holding VT1: report it and let greetd start. The ExecStartPre is wired
+# with the '-' success prefix (see the drop-in below), so this status is logged
+# and audited, never a reason to abort greetd: a black screen with no greeter
+# and no text login is strictly worse than a greeter that tries anyway, and the
+# scanout gate that follows is what judges (and repairs) the result.
+logger -t ncz-greetd-getty "$unit is still active after the bound; starting the greeter anyway (the scanout gate judges the result)" 2>/dev/null || true
+exit 1
+WAITT
+chmod 0755 /usr/local/sbin/ncz-greeter-wait-tty1
+
 cat > /etc/systemd/system/greetd.service.d/12-ncz-console-fallback.conf <<'GREETDFB'
 [Unit]
 # If greetd gives up (the greeter exited without a session until the start
 # limit hit), hand tty1 to a text login: see ncz-greeter-fallback.
 OnFailure=ncz-greeter-fallback.service
+# Deliberately NO Conflicts=/After=getty@tty1.service. Conflicts= would ask
+# systemd to stop getty@tty1 as part of launching greetd and After= would make
+# greetd queue behind that stop job, so an unresponsive getty would hold
+# greetd's start for systemd's own stop timeout -- exactly the unbounded wait
+# the wait script exists to avoid. The getty stop is owned solely by
+# ncz-greeter-wait-tty1 (bounded stop + bounded SIGKILL), and the scanout gate
+# below judges the result.
 
 [Service]
 # A greeter that starts again (GPU fixed, restart, reboot) must not keep the
 # old "could not start" message on the next text login, nor share VT1 with the
 # text login the fallback started.
 ExecStartPre=-/bin/rm -f /etc/issue.d/90-ncz-greeter-failed.issue
-ExecStartPre=-/bin/systemctl --no-block stop getty@tty1.service
+# The stop of getty@tty1 lives in the wait script and NOWHERE else: one bounded
+# stop (timeout -k 1 4), a bounded wait, then a bounded SIGKILL if the getty
+# ignores SIGTERM. A `systemctl stop` here as well would race the script's own
+# stop for no benefit; Conflicts=/After=getty@tty1.service here would make
+# greetd queue behind an unbounded stop job instead.
+# The '-' prefix is deliberate: a getty that survives the bound must not fail
+# this unit. Aborting ExecStartPre would replace the 2026-11-25 race with a
+# guaranteed greetd start failure -- the worse of the two outcomes. The script
+# logs the survivor and the scanout gate below judges the result.
+ExecStartPre=-/usr/local/sbin/ncz-greeter-wait-tty1
+StandardError=journal
 GREETDFB
-echo "[55] greetd OnFailure -> ncz-greeter-fallback (text login on tty1 when the greeter cannot start)"
+echo "[55] greetd drop-in: bounded getty@tty1 stop (single-owner wait script, no Conflicts/After)"
 
-# --- scanout gate: a live greeter with a dead pipeline must not stay black ---
-# Same a test machine .70 evidence as the handoff drop-in above: seatd logged
-# "Could not make device fd drm master: Device or resource busy" 16 s before the
-# splash released DRM, the compositor came up with every plane crtc=(null) fb=0
-# (panel black for 16 h), and a manual restart lit the pipeline instantly
-# (crtc[54] pipe A enable=1 active=1, primary fb=115). The ordering contract
-# keeps the known race from recurring; this gate is the last-line check for any
-# other cause of a dead pipeline.
+# --- scanout gate: a REAL greeter on a scanning pipeline, not a splash frame -
+# Two failures share one symptom (panel black, login screen never appears) and
+# this gate has to judge both:
 #
-# Predicate: an ACTIVE CRTC on the card(s) the greeter may use. The kernel
-# debugfs drm state (/sys/kernel/debug/dri/card*/state) is the source the
-# diagnosis read -- a CRTC is active when its header line (crtc[N]) is
-# followed by an enable=1 active=1 line (a test machine .70 post-restart: "crtc[54]
-# pipe A enable=1 active=1, primary fb=115"; every plane crtc=(null), fb=0
-# while the pipeline was dead). debugfs is not packaged as an extra component
-# here -- the kernel ships with CONFIG_DEBUG_FS and the file is mounted at
-# the default path; /sys/class/drm card*-*/enabled (the connector sysfs attr
-# already relied on by ncz-has-drm-output) is the fallback when the file is
-# unreadable. The check is card-agnostic: the greeter's card is whichever one
-# has a connected output (card numbering is not stable; the live display has
-# been card1 on one board and card0 on the test machine), so any card with an active
-# connected scanout satisfies the gate.
+#  * Sky1 2026-11-25: greetd's session worker exited 1 within ~0.2 s of
+#    opening VT1 (it raced getty@tty1; the drop-in above now bounds that stop,
+#    this gate is the check that it worked and the report when it did not).
+#    The boot splash's frame was still on the CRTC, so the previous "some CRTC
+#    is active" predicate passed VACUOUSLY: no greeter, no login, a black
+#    screen that looks like a working pipeline.
+#  * a Dell test laptop 2026-10-27: the compositor ran with every plane crtc=(null),
+#    fb=0 for 16 h after losing the drmSetMaster race; a restart lit it.
 #
-# Outcomes (each at most once -- the gate is a oneshot, nothing re-triggers
-# it, so it cannot loop):
-#   greetd not active (skipped headless / condition failed / still starting)
-#       -> do nothing, exit 0.
-#   greeter active, an active CRTC appears within ~10 s
-#       -> gate passes, exit 0.
-#   greeter active, no active CRTC after 10 s
-#       -> log a diagnostic, restart greetd once, wait up to ~10 s more.
-#   still no active CRTC
-#       -> fall back to the existing text console path
-#          (ncz-greeter-fallback: message + getty@tty1).
+# The predicate is therefore the greeter itself: labwc, started by
+# ncz-singularity-greeter with the greeter config (-C /etc/greetd/...), and
+# /run/singularity/greeter-ready, both within ~12 s of greetd starting, with no
+# defunct greetd worker.
+#
+# Two more rules keep that predicate from misjudging the two cases the review
+# round found:
+#
+#  * a SUCCESSFUL LOGIN is not a failure. The greeter is "-S
+#    singularity-greeter": on authentication labwc exits and greetd starts the
+#    user's session, so "no greeter labwc, no defunct worker" also describes
+#    "the user is logging in". Walking to capture + greetd restart there would
+#    kill a healthy session (and could end at the text fallback). Before a
+#    failure is declared, an ESTABLISHED USER SESSION (a singularity shell or
+#    labwc owned by a non-system uid, a logind session whose seat is active)
+#    means the greeter did its job: pass, no restart.
+#  * a LIT BUT DEAD PIPELINE is a failure. After a restart that brought labwc
+#    and the marker back, the Dell test laptop case still has labwc running while every
+#    plane is crtc=(null)/fb=0 for 16 h: the panel is black. A gate that stops
+#    at "labwc + marker" calls that healthy. So the recovery also requires the
+#    pipeline to be actually scanning; only when the DRM state is UNKNOWN (no
+#    readable debugfs/sysfs at all, so nothing can be judged) does labwc + the
+#    marker stand alone.
+#
+# The CRTC is never proof on its own (the splash frame is lit too), and it is
+# never the whole predicate either (a lit-but-dead pipeline must fail).
+#
+# Outcomes (a oneshot, so nothing re-triggers it and it cannot loop):
+#   greetd active, real greeter within ~12 s                -> pass, exit 0.
+#   greetd active, no greeter, user session established      -> pass, exit 0.
+#   greetd not active (headless / condition skipped, even
+#       after the ~15 s settle)
+#       no CRTC scanning                                     -> text login on tty1.
+#       a CRTC still scanning (KVM splash/fbcon)              -> leave it.
+#   greetd active but no real greeter (no labwc / no
+#       greeter-ready / defunct worker) and no user session  -> capture
+#       diagnostics into /var/log/ncz-greeter-debug/, restart greetd (at most
+#       2 times), judge again (greeter OR user session); still dead -> the
+#       existing text console path.
 cat > /usr/local/sbin/ncz-greeter-scanout <<'SCANOUT'
 #!/bin/sh
-# ncz-greeter-scanout -- post-greetd scanout assertion. Run by
+# ncz-greeter-scanout -- post-greetd greeter assertion. Run by
 # ncz-greeter-scanout.service (After=greetd.service). See post-install/55-greeter.sh.
 set -u
 
-# predicate: 0 = an active CRTC is scanning on a connected card, 1 = not yet
+GREETER_READY=${NCZ_GREETER_READY:-/run/singularity/greeter-ready}
+GREETER_CONFIG=${NCZ_GREETER_CONFIG:-/etc/greetd/singularity-labwc}
+GREETER_WRAPPER=${NCZ_GREETER_WRAPPER:-ncz-singularity-greeter}
+GREETER_LABWC=${NCZ_GREETER_LABWC:-labwc}
+DEBUG_DIR=${NCZ_GREETER_DEBUG_DIR:-/var/log/ncz-greeter-debug}
+PROC_ROOT=${NCZ_GREETER_PROC_ROOT:-/proc}
+SYS_DRM=${NCZ_GREETER_SYS_DRM:-/sys/class/drm}
+SYS_DRM_STATE=${NCZ_GREETER_SYS_DRM_STATE:-/sys/kernel/debug/dri}
+SYS_TTY=${NCZ_GREETER_SYS_TTY:-/sys/class/tty}
+LOGINCTL=${NCZ_GREETER_LOGINCTL:-loginctl}
+# A "system" account (uid <= 999, root included, or >= 65534) never runs the
+# user's desktop: only a real user can prove a login succeeded.
+SYSTEM_UID_MAX=${NCZ_GREETER_UID_MAX:-999}
+# The daemons whose journal this gate reads when it has to explain a failure.
+GREETER_LOG=${NCZ_GREETER_LOG:-/var/log/singularity-greeter/greeter.log}
+JOURNAL_UNITS='-u greetd.service -u getty@tty1.service -u seatd.service -u ncz-greeter-scanout.service'
+RESTART_LOG=${NCZ_GREETER_RESTART_LOG:-/run/ncz-greeter-scanout.restarts}
+# budget: 12 s per attempt (48 x 0.25 s), at most 2 restarts.
+TRIES=${NCZ_GREETER_GATE_TRIES:-48}
+MAX_RESTARTS=${NCZ_GREETER_GATE_RESTARTS:-2}
+POLL=${NCZ_GREETER_GATE_POLL:-0.25}
+
+greetd_active() { systemctl is-active --quiet greetd.service 2>/dev/null; }
+
+# --- evidence predicates -----------------------------------------------------
+# A process whose command line contains every argument (in one line of
+# /proc/<pid>/cmdline, NUL -> space). Returns the pids on stdout.
+pids_matching() {
+    _out=""
+    for _d in "$PROC_ROOT"/[0-9]*; do
+        _pid=${_d#"$PROC_ROOT"/}
+        [ -r "$_d/cmdline" ] || continue
+        _cmd=$(tr '\0' ' ' < "$_d/cmdline" 2>/dev/null) || continue
+        _hit=1
+        for _want in "$@"; do
+            case "$_cmd" in
+                *"$_want"*) ;;
+                *) _hit=0; break ;;
+            esac
+        done
+        [ "$_hit" = 1 ] && _out="$_out $_pid"
+    done
+    [ -n "$_out" ] || return 1
+    printf '%s\n' "${_out# }"
+}
+
+# /proc/<pid>/stat field 3 is the state. A defunct worker is a Z: the process
+# exists, so a "labwc is running" grep that ignores state would lie.
+pid_state() { sed 's/.*) //' "$PROC_ROOT/$1/stat" 2>/dev/null | cut -d' ' -f1; }
+pid_ppid() { sed 's/.*) //' "$PROC_ROOT/$1/stat" 2>/dev/null | cut -d' ' -f2; }
+pid_cmd() { tr '\0' ' ' < "$PROC_ROOT/$1/cmdline" 2>/dev/null; }
+
+# 0 = the greeter's own labwc is running, none of it defunct.
+greeter_labwc() {
+    # 0 = a live (non-zombie) greeter compositor. The wrapper
+    # (ncz-singularity-greeter) execs "labwc -C $GREETER_CONFIG -S
+    # singularity-greeter", so that process carries the greeter config path in
+    # its argv and is running labwc. Any labwc launched with the greeter config
+    # counts, whoever started it -- what must not count is a labwc on someone
+    # else's config (a user session) or a defunct one.
+    for _pid in $(pids_matching "$GREETER_LABWC") $(pids_matching "$GREETER_WRAPPER"); do
+        _argv=$(pid_cmd "$_pid") || continue
+        case " $_argv " in
+            *" $GREETER_CONFIG "* | *"/etc/greetd/"*) ;;
+            *) continue ;;
+        esac
+        case "$_argv" in
+            *"$GREETER_LABWC"* | *"$GREETER_WRAPPER"*) ;;
+            *) continue ;;
+        esac
+        [ "$(pid_state "$_pid")" != Z ] && return 0
+    done
+    return 1
+}
+
+# The wrapper writes a timestamp token into the marker at the point labwc
+# takes over, and never writes it if the session worker dies first. Require the
+# file to exist AND be non-empty: an empty file (written before the exec) or an
+# unreadable one is not proof that this session reached labwc.
+greeter_ready() { [ -s "$GREETER_READY" ] && [ -r "$GREETER_READY" ]; }
+
+# The greetd session worker: a direct child of greetd. One worker is forked per
+# session start, so a child of greetd in state Z is the 2026-11-25 failure:
+# greetd started the session once, the worker exited, and greetd waits for a
+# session that will never come.
+defunct_worker() {
+    _g=$(pids_matching greetd) || return 1
+    for _pid in $(pids_matching "$GREETER_WRAPPER") $(pids_matching "$GREETER_LABWC"); do
+        [ "$(pid_state "$_pid")" = Z ] || continue
+        _pp=$(pid_ppid "$_pid")
+        case " $_g " in
+            *" $_pp "*) return 0 ;;
+        esac
+    done
+    # A worker whose argv does not name the greeter is still a child of greetd
+    # in Z (greetd's session worker runs the session command, so normally the
+    # first loop catches it; this covers a wrapper that could not exec).
+    for _pid in $_g; do
+        for pd in "$PROC_ROOT"/[0-9]*; do
+            c=${pd#"$PROC_ROOT"/}
+            [ -r "$pd/stat" ] || continue
+            [ "$(pid_ppid "$c")" = "$_pid" ] || continue
+            [ "$(pid_state "$c")" = Z ] && return 0
+        done
+    done
+    return 1
+}
+
+# fallback evidence ONLY: an active CRTC on a connected card (the Dell test laptop and
+# headless heuristics -- debugfs drm state, then the connector sysfs attrs).
 crtc_active() {
-    # An active CRTC: the state file has a crtc[N] header line followed by an
-    # enable=1 active=1 line. POSIX/dash-safe: a bare shell for-list glob is
-    # NOT word-split in dash (the pattern would stay literal and the file
-    # would never be checked), so each loop body re-tests its own expansion
-    # and falls through cleanly when nothing matched. No `find | while`
-    # pipeline either: the loop would run in a subshell and an exit/return
-    # inside it would not return from this function.
-    for st in /sys/kernel/debug/dri/card[0-9]*.state; do
+    for st in "$SYS_DRM_STATE"/card[0-9]*.state; do
+        # an unmatched glob leaves the literal pattern; skip it
+        case "$st" in *card[0-9]*.state) continue ;; esac
         [ -r "$st" ] || continue
         if grep -A1 -qE '^crtc\[[0-9]+\]' "$st" 2>/dev/null \
            && grep -qE '^[[:space:]]*enable=1[[:space:]]+active=1' "$st" 2>/dev/null; then
             return 0
         fi
     done
-    # the glob matched nothing (literal path remains): fall through to the
-    # connector sysfs fallback, which does not depend on the card number.
-    for e in /sys/class/drm/card[0-9]*-[0-9]/enabled; do
+    for e in "$SYS_DRM"/card[0-9]*-[0-9]/enabled; do
         [ -f "$e" ] || continue
         [ "$(cat "$e" 2>/dev/null)" = enabled ] \
             && [ "$(cat "${e%/enabled}/status" 2>/dev/null)" = connected ] \
@@ -420,21 +696,175 @@ crtc_active() {
     return 1
 }
 
-# wait: 0 = active CRTC seen, 1 = timeout
-wait_scanout() {
-    # return 0 (NOT exit 0): a CRTC that comes up inside the wait must let the
-    # CALLER continue its logic (the post-restart check), not terminate the
-    # whole gate script before it can log/act on the outcome.
-    _n=0
-    while [ "$_n" -lt 40 ]; do
-        crtc_active && return 0
-        _n=$((_n + 1))
-        sleep 0.25
+# Is there ANY drm state to judge? 0 = yes (debugfs state file readable or a
+# connector sysfs attr present). When nothing is readable the pipeline cannot
+# be judged either way, and greeter_up is the whole evidence.
+drm_state_readable() {
+    for st in "$SYS_DRM_STATE"/card[0-9]*.state; do
+        [ -r "$st" ] && return 0
+    done
+    for e in "$SYS_DRM"/card[0-9]*-[0-9]/enabled; do
+        [ -f "$e" ] && return 0
     done
     return 1
 }
 
-greetd_active() { systemctl is-active --quiet greetd.service 2>/dev/null; }
+# uid of a /proc/<pid> entry; /proc/<pid> is owned by the process's real uid.
+pid_uid() { stat -c %u "$PROC_ROOT/$1" 2>/dev/null; }
+is_user_uid() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    if [ "$1" -le "$SYSTEM_UID_MAX" ]; then return 1; fi
+    [ "$1" -lt 65534 ]
+}
+
+# A user session the greeter handed over to: greetd's session command is the
+# user's shell/session (not the greeter), so once authentication succeeds the
+# greeter labwc is GONE by design and starting a new greeter is wrong.
+#
+# 0 = established. Evidence, any one of:
+#  * a singularity session process (singularity / singularity-shell) owned by a
+#    real user uid -- the desktop of the logged-in user;
+#  * that user's labwc (no greeter config in its argv) -- the session
+#    compositor;
+#  * a logind session on an active seat of a user uid (covers a slower
+#    compositor start right after authentication).
+user_session_up() {
+    _pids=""
+    for _pid in $(pids_matching singularity) $(pids_matching "$GREETER_LABWC"); do
+        case " $_pids " in *" $_pid "*) continue ;; esac
+        _pids="$_pids $_pid"
+        _argv=$(pid_cmd "$_pid") || continue
+        # The greeter itself (its wrapper, its own labwc on the greeter
+        # config) is not a user session, whoever started it.
+        case "$_argv" in *"$GREETER_WRAPPER"*) continue ;; esac
+        case " $_argv " in *"/etc/greetd/"*) continue ;; esac
+        [ "$(pid_state "$_pid")" = Z ] && continue
+        is_user_uid "$(pid_uid "$_pid")" && return 0
+    done
+    # logind: a session of a user uid whose seat is active. Best effort --
+    # loginctl may be absent or unreadable, and that proves nothing either way.
+    _sess=$("$LOGINCTL" list-sessions --no-legend 2>/dev/null \
+            | awk -v max="$SYSTEM_UID_MAX" '$3 ~ /^[0-9]+$/ && $3 != 0 && $3 > max && $3 < 65534 {print $1}')
+    for _s in $_sess; do
+        [ "$("$LOGINCTL" show-session "$_s" -p Active --value 2>/dev/null)" = yes ] \
+            && return 0
+    done
+    return 1
+}
+
+# The real predicate: the greeter's own compositor AND its ready marker, with
+# no dead session worker behind greetd, AND -- once the DRM state can be read
+# at all -- a pipeline that is actually scanning. labwc on a crtc=(null)/
+# fb=0 pipeline is the Dell test laptop black screen, not a greeter.
+greeter_up() {
+    ! defunct_worker || return 1
+    greeter_labwc || return 1
+    greeter_ready || return 1
+    # A readable DRM state that reports no scanning CRTC is a black panel, not
+    # a greeter; an unreadable one can judge nothing, so labwc + the marker
+    # stand alone.
+    if drm_state_readable; then
+        crtc_active || return 1
+    fi
+    return 0
+}
+
+# The gate's pass condition: the greeter is up, or the user already logged in.
+greeter_ok() {
+    user_session_up && return 0
+    greeter_up
+}
+
+# wait: 0 = the greeter is up (or the user logged in), 1 = timeout. return,
+# never exit: the caller still has to judge the outcome.
+wait_greeter() {
+    _n=0
+    while [ "$_n" -lt "$TRIES" ]; do
+        greeter_ok && return 0
+        _n=$((_n + 1))
+        sleep "$POLL"
+    done
+    return 1
+}
+
+# --- diagnostics: a failure must be readable after the fact ------------------
+capture() {  # capture <tag>
+    d="$DEBUG_DIR"
+    { mkdir -p "$d" && [ -w "$d" ]; } 2>/dev/null || d=""
+    if [ -z "$d" ]; then
+        logger -t ncz-greeter-scanout "no writable $DEBUG_DIR; diagnostics go to the journal only" 2>/dev/null || true
+        {
+            echo "== ncz-greeter-scanout: capture $1 =="
+            echo "-- processes (ps --forest with wchan)"
+            ps -eo pid,ppid,user,state,wchan:32,etimes,args --forest 2>/dev/null \
+                || ps -eo pid,ppid,user,state,args 2>/dev/null || true
+            journalctl -b $JOURNAL_UNITS -n 120 --no-pager 2>/dev/null
+        } | logger -t ncz-greeter-scanout 2>/dev/null || true
+        return 0
+    fi
+    f="$d/$1.txt"
+    {
+        echo "== ncz-greeter-scanout diagnostics: $1 =="
+        date -Is 2>/dev/null || true
+        echo "-- boot / uptime"
+        cat "$PROC_ROOT/uptime" 2>/dev/null || true
+        echo "-- greetd.service state"
+        systemctl status greetd.service --no-pager -l 2>/dev/null || true
+        echo "-- processes (ps --forest with wchan)"
+        ps -eo pid,ppid,user,state,wchan:32,etimes,args --forest 2>/dev/null \
+            || ps -eo pid,ppid,user,state,args 2>/dev/null || true
+        echo "-- greetd session worker (child / zombie state)"
+        for pd in "$PROC_ROOT"/[0-9]*; do
+            p=${pd#"$PROC_ROOT"/}
+            c=$(pid_cmd "$p") || continue
+            case "$c" in *greetd* | *labwc* | *"$GREETER_WRAPPER"*)
+                echo "  pid=$p state=$(pid_state "$p") wchan=$(cat "$pd/wchan" 2>/dev/null) cmd=$c" ;;
+            esac
+        done
+        echo "-- greeter-ready: $GREETER_READY"
+        [ -e "$GREETER_READY" ] && echo "  present" || echo "  ABSENT"
+        echo "-- greeter wrapper output ($GREETER_LOG tail)"
+        tail -n 60 "$GREETER_LOG" 2>/dev/null || echo "  (missing)"
+        echo "-- logind sessions (a user session means the login succeeded)"
+        "$LOGINCTL" list-sessions --no-legend 2>/dev/null || echo "  (no loginctl)"
+        echo "-- tty1 holder (fuser /dev/tty1)"
+        fuser -v /dev/tty1 2>&1 || true
+        echo "-- active VT"
+        cat "$SYS_TTY/tty0/active" 2>/dev/null || echo "  (missing)"
+        echo "-- DRM connectors + CRTC state"
+        for s in "$SYS_DRM"/card[0-9]*-[0-9]/status; do
+            [ -f "$s" ] && echo "  ${s%/status}: $(cat "$s" 2>/dev/null) $(cat "${s%/status}/enabled" 2>/dev/null)"
+        done
+        for st in "$SYS_DRM_STATE"/card[0-9]*.state; do
+            [ -r "$st" ] && { echo "  == $st"; head -n 40 "$st" 2>/dev/null; }
+        done
+        echo "-- journal tail (greetd, greeter, getty@tty1, seatd, this gate)"
+        journalctl -b $JOURNAL_UNITS -n 200 --no-pager 2>/dev/null || true
+    } > "$f" 2>&1 || true
+    # keep the directory small: the last 5 captures only.
+    ls -1t "$d"/*.txt 2>/dev/null | tail -n +6 | while IFS= read -r old; do rm -f "$old"; done
+    logger -t ncz-greeter-scanout "diagnostics captured: $f" 2>/dev/null || true
+}
+
+fallback() {  # fallback <reason>
+    logger -t ncz-greeter-scanout "$1; falling back to the text login (ncz-greeter-fallback)" 2>/dev/null || true
+    # VT1 must belong to the text login: leave no greetd between the fallback
+    # and tty1 (the fallback starts getty@tty1, which greetd Conflicts= with).
+    systemctl stop greetd.service 2>/dev/null || true
+    systemctl start ncz-greeter-fallback.service 2>/dev/null && exit 0
+    systemctl unmask getty@tty1.service 2>/dev/null || true
+    if systemctl --no-block start getty@tty1.service 2>/dev/null; then
+        logger -t ncz-greeter-scanout "text login started on tty1 (getty@tty1 unmasked)" 2>/dev/null || true
+        exit 0
+    fi
+    systemctl unmask getty@tty2.service 2>/dev/null || true
+    if systemctl --no-block start getty@tty2.service 2>/dev/null; then
+        logger -t ncz-greeter-scanout "text login started on tty2 (tty1 unavailable)" 2>/dev/null || true
+        exit 0
+    fi
+    logger -t ncz-greeter-scanout "could not start a text login on tty1 or tty2" 2>/dev/null || true
+    exit 0
+}
 
 # (d) greetd not active: the boot may still be in the window between this
 # unit's After= ordering and greetd reaching active, so wait briefly before
@@ -456,60 +886,102 @@ if ! greetd_active; then
         exit 0
     fi
     logger -t ncz-greeter-scanout "greetd is not active and no CRTC is scanning; starting a text login on tty1" 2>/dev/null || true
-    # getty@tty1 can be masked or absent on a graphical image, so a bare
-    # `systemctl start` is not enough to rescue the console (arm64 KVM,
-    # 2026-10-28: greetd inactive AND getty-tty1 inactive, both starts failed).
-    # Unmask, then tty1, then tty2, logging which one actually came up.
-    systemctl start ncz-greeter-fallback.service 2>/dev/null && exit 0
-    systemctl unmask getty@tty1.service 2>/dev/null || true
-    if systemctl --no-block start getty@tty1.service 2>/dev/null; then
-        logger -t ncz-greeter-scanout "text login started on tty1 (getty@tty1 unmasked)" 2>/dev/null || true
+    fallback "greetd is not active"
+fi
+
+# (a) the greeter is actually up -- nothing to do.
+if wait_greeter; then
+    if user_session_up; then
+        logger -t ncz-greeter-scanout "user session established (login succeeded); scanout gate passed" 2>/dev/null || true
+    else
+        logger -t ncz-greeter-scanout "greeter up (greeter labwc + greeter-ready on a scanning pipeline); scanout gate passed" 2>/dev/null || true
+    fi
+    exit 0
+fi
+
+# (b) greetd is up but there is no greeter. A defunct worker is a failure on
+# its own (the 2026-11-25 signature), even if a stale CRTC or a leftover
+# marker would otherwise look healthy.
+#
+# Never here because a login SUCCEEDED: on authentication the greeter labwc
+# exits by design and greetd starts the user's session. user_session_up() is
+# judged first, and a real user session means the greeter did its job -- walk
+# away, no capture, no restart (a restart would tear that session down).
+if user_session_up; then
+    logger -t ncz-greeter-scanout "user session established after greeter exit (login succeeded); scanout gate passed" 2>/dev/null || true
+    exit 0
+fi
+_why="no greeter labwc + greeter-ready within 12s"
+defunct_worker && _why="greetd session worker is defunct (greeter exited without a session)"
+if greeter_labwc && greeter_ready && drm_state_readable && ! crtc_active; then
+    _why="greeter labwc is running but no CRTC is scanning (crtc=(null)/fb=0 pipeline)"
+fi
+logger -t ncz-greeter-scanout "greetd is active but $_why" 2>/dev/null || true
+capture 00-boot-failure
+
+# The restart budget is per BOOT, not per invocation: the gate hands VT1 to the
+# text login when it gives up, and the fallback getty would otherwise let a
+# stuck greeter bounce greetd forever. Persist the count in /run (cleared at
+# boot). A full budget already spent means greetd was restarted by someone
+# else in between; do not spend more.
+_done=0
+# Read the per-boot budget explicitly, never silently: a missing file is a
+# fresh boot (0), but an UNREADABLE file that already spent the budget must not
+# be treated as zero (that would let a broken-permission file spend the budget
+# twice). If it is present but unreadable, log it and keep 0 (the write below
+# will then fail loudly on its own `|| true`).
+if [ -f "$RESTART_LOG" ]; then
+    if [ ! -r "$RESTART_LOG" ]; then
+        logger -t ncz-greeter-scanout "$RESTART_LOG is unreadable; treating the restart budget as spent is impossible, using 0 and relying on the write failure below" 2>/dev/null || true
+    else
+        { read -r _done < "$RESTART_LOG"; } 2>/dev/null || _done=0
+    fi
+fi
+case "$_done" in ''|*[!0-9]*) _done=0 ;; esac
+logger -t ncz-greeter-scanout "restart budget: $_done of $MAX_RESTARTS used on this boot" 2>/dev/null || true
+while [ "$_done" -lt "$MAX_RESTARTS" ]; do
+    _done=$((_done + 1))
+    echo "$_done" > "$RESTART_LOG" 2>/dev/null || true
+    _attempt=$_done
+    logger -t ncz-greeter-scanout "restarting greetd (attempt $_attempt of $MAX_RESTARTS)" 2>/dev/null || true
+    # A failed restart is not a greeter: do not judge (and do not log a
+    # recovery) until systemd has actually started greetd again.
+    systemctl restart greetd.service 2>/dev/null \
+        || { logger -t ncz-greeter-scanout "greetd restart attempt $_attempt failed" 2>/dev/null || true
+             capture "0${_attempt}-restart-failed"
+             continue; }
+    if wait_greeter; then
+        if user_session_up; then
+            logger -t ncz-greeter-scanout "user session established after greetd restart $_attempt; scanout gate recovered" 2>/dev/null || true
+        else
+            logger -t ncz-greeter-scanout "greeter up after greetd restart $_attempt; scanout gate recovered" 2>/dev/null || true
+        fi
         exit 0
     fi
-    systemctl unmask getty@tty2.service 2>/dev/null || true
-    if systemctl --no-block start getty@tty2.service 2>/dev/null; then
-        logger -t ncz-greeter-scanout "text login started on tty2 (tty1 unavailable)" 2>/dev/null || true
-        exit 0
-    fi
-    logger -t ncz-greeter-scanout "could not start a text login on tty1 or tty2" 2>/dev/null || true
-    exit 0
-fi
+    logger -t ncz-greeter-scanout "still no greeter after restart $_attempt" 2>/dev/null || true
+    capture "0${_attempt}-after-restart"
+done
 
-# (a) the compositor already has a scanning pipeline -- nothing to do.
-if crtc_active; then
-    logger -t ncz-greeter-scanout "greeter active with an active CRTC; scanout gate passed" 2>/dev/null || true
-    exit 0
-fi
-
-# (b) greetd is up but the pipeline is dead (no CRTC scanning after ~10 s):
-# restart once. The known a test machine failure (lost drmSetMaster race) recovers on
-# this restart because the boot splash has already released DRM.
-logger -t ncz-greeter-scanout "greetd is active but no CRTC is scanning after 10s; restarting greetd once" 2>/dev/null || true
-systemctl restart greetd.service 2>/dev/null || logger -t ncz-greeter-scanout "greetd restart attempt failed" 2>/dev/null || true
-if wait_scanout; then
-    logger -t ncz-greeter-scanout "active CRTC after the single restart; scanout gate recovered" 2>/dev/null || true
-    exit 0
-fi
-
-# (c) the second check failed too: fall back to the existing text console path.
-logger -t ncz-greeter-scanout "no active CRTC even after one greetd restart; falling back to the text login (ncz-greeter-fallback)" 2>/dev/null || true
-systemctl start ncz-greeter-fallback.service 2>/dev/null \
-    || systemctl --no-block start getty@tty1.service 2>/dev/null || true
-exit 0
+# (c) still no greeter after the bounded restarts: hand VT1 to the text login.
+fallback "no real greeter after $_done greetd restart(s) this boot"
 SCANOUT
 chmod 0755 /usr/local/sbin/ncz-greeter-scanout
 cat > /etc/systemd/system/ncz-greeter-scanout.service <<'SCANUNIT'
 [Unit]
-Description=Assert the greeter pipeline is actually scanning after greetd starts
+Description=Assert the greeter (labwc + greeter-ready on a scanning pipeline) or a user session came up after greetd starts
 # After greetd so the gate judges a greeter that exists; no dependency BACK to
 # greetd is allowed (the gate may restart it), so there is no ordering cycle.
 After=greetd.service
 
 [Service]
 Type=oneshot
-# The script's own budget is ~20 s worst case (10 s wait + 10 s post-restart).
-TimeoutStartSec=45s
+# The script's own budget is ~55 s worst case (15 s inactive settle + 12 s
+# greeter wait + 2 x (restart + 12 s)), plus diagnostics.
+TimeoutStartSec=90s
 ExecStart=/usr/local/sbin/ncz-greeter-scanout
+# Run even on a greetd that failed: the diagnosis is exactly what a
+# start-limit-hit boot needs, and the fallback path is the same.
+ExecStartPre=-/bin/mkdir -p /var/log/ncz-greeter-debug
 
 [Install]
 WantedBy=graphical.target
@@ -517,7 +989,13 @@ SCANUNIT
 systemctl enable ncz-greeter-scanout.service 2>/dev/null || \
     ln -sf /etc/systemd/system/ncz-greeter-scanout.service \
         /etc/systemd/system/graphical.target.wants/ncz-greeter-scanout.service
-echo "[55] ncz-greeter-scanout gate installed (active-CRTC assertion, one restart, then text console)"
+# /var/log/ncz-greeter-debug holds one capture per failure, written by root at
+# boot time; 0700 root keeps the greeter-user log paths out of it.
+cat > /etc/tmpfiles.d/ncz-greeter-debug.conf <<'DEBUGTMPF'
+d /var/log/ncz-greeter-debug 0700 root root -
+DEBUGTMPF
+install -d -m0700 /var/log/ncz-greeter-debug
+echo "[55] ncz-greeter-scanout gate installed (real greeter labwc + greeter-ready on a scanning pipeline or a user session, diagnostics, 2 restarts, then text console)"
 
 # --- greeter labwc config: greeter is Labwc's session client -----------------
 install -d -m0755 /etc/greetd/singularity-labwc
@@ -607,10 +1085,25 @@ LABRC
 fi
 unset _ncz_rcxml_src
 
-cat > /etc/greetd/singularity-labwc/environment <<'LABENV'
+# Greeter pointer size: the SAME scale decision as the desktop session
+# (ncz-display-scale policy_scale -> cursor_size, docs/HIDPI-SCALING.md), so
+# the login screen's pointer is not a 24 px sliver on a HiDPI panel and then
+# 36 px at the password prompt a second later. Best effort: no wlr-randr (or
+# no helper) leaves the 1x baseline.
+_greeter_cursor=24
+if [ -x "${NCZ_DISPLAY_SCALE_HELPER:-/usr/local/bin/ncz-display-scale}" ]; then
+    _gc=$("${NCZ_DISPLAY_SCALE_HELPER:-/usr/local/bin/ncz-display-scale}" cursor \
+        </dev/null 2>/dev/null) || _gc=""
+    case "$_gc" in
+        ''|*[!0-9]*) ;;
+        *) _greeter_cursor=$_gc ;;
+    esac
+fi
+cat > /etc/greetd/singularity-labwc/environment <<LABENV
 XCURSOR_THEME=Adwaita
-XCURSOR_SIZE=24
+XCURSOR_SIZE=$_greeter_cursor
 LABENV
+unset _gc _greeter_cursor
 
 # --- _greetd-owned greeter log dir (tmpfiles + bake-time create) --------------
 # The wrapper redirects labwc output here; _greetd cannot mkdir under /var/log at

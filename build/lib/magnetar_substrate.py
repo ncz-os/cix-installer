@@ -91,7 +91,7 @@ FLAVOUR_MODULE_SUFFIX = "-di"
 # pre-existing partition layout on a reinstall).
 #
 # What IS provable with no boot at all: the non-server filesystem module sets.
-# The medium's only installed root is ext4 (a test machine recipe, partman-ext3) and
+# The medium's only installed root is ext4 (cixmini recipe, partman-ext3) and
 # the data partition is ext4; partman-xfs/partman-btrfs are preseed-excluded
 # and one-kernel policy removes any second kernel. xfs-modules and
 # jfs-modules therefore serve no udeb that main-menu can reach here.

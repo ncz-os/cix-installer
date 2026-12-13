@@ -357,7 +357,11 @@ NCZ_LOCAL_DEBS="
 ncz-singularity-desktop|$REPO/build/sinty-out/ncz-singularity-desktop_*_${ARCH}.deb|optional
 ncz-singularity-desktop|$REPO/assets/cix-debs/ncz-singularity-desktop_*_${ARCH}.deb|optional
 ncz-screensavers|$REPO/build/ncz-screensavers-out/ncz-screensavers_*_${ARCH}.deb|required
+ncz-boot-refresh|$REPO/build/ncz-boot-refresh-debs/ncz-boot-refresh_*_${ARCH}.deb|required
+ncz-boot-install|$REPO/build/ncz-boot-refresh-debs/ncz-boot-install_*_all.deb|required
 ncz-apt-policy|$REPO/build/ncz-apt-policy-deb/ncz-apt-policy_*_all.deb|required
+ncz-fixes|$REPO/build/ncz-fixes-deb/ncz-fixes_*_all.deb|required
+ncz-boot-fixes|$REPO/build/ncz-fixes-deb/ncz-boot-fixes_*_all.deb|required
 libdrm-common|$REPO/build/libdrm-debs/libdrm-common_2.4.134-3+ncz*_all.deb|required
 libdrm2|$REPO/build/libdrm-debs/libdrm2_2.4.134-3+ncz*_${ARCH}.deb|required
 libdrm-amdgpu1|$REPO/build/libdrm-debs/libdrm-amdgpu1_2.4.134-3+ncz*_${ARCH}.deb|required

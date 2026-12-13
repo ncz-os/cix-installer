@@ -101,8 +101,8 @@ grep -q 'MNEMOS_INTERNAL_AUDIT_TOKEN' "$HOOK" && ok "post-install generates MNEM
     || bad "post-install does NOT generate MNEMOS_INTERNAL_AUDIT_TOKEN"
 grep -q 'X-Mnemos-Audit-Token' "$HOOK" && ok "post-install uses X-Mnemos-Audit-Token for bootstrap" \
     || bad "post-install does NOT use X-Mnemos-Audit-Token"
-grep -q 'mnemos.env' "$HOOK" && ok "post-install writes /etc/nclawzero/mnemos.env" \
-    || bad "post-install does NOT write /etc/nclawzero/mnemos.env"
+grep -q 'mnemos.env' "$HOOK" && ok "post-install writes /etc/ncz/mnemos.env" \
+    || bad "post-install does NOT write /etc/ncz/mnemos.env"
 
 # Guard 5: IDEMPOTENCY markers in ncz_install_mnemos.
 grep -q 'image already present' "$HOOK" && ok "ncz install mnemos idempotent: skips pull when image exists" \

@@ -9,7 +9,7 @@ the build -- one_kernel inside the provenance gate (provenance.result carries
 or `ui=server` for a medium server image, which has no desktop UI to check) --
 they were just never copied into the summary written next to the image.
 
-Usage: receipt-gates.py RUN_DIR [--variant desktop|server] [--mode full|...]
+Usage: receipt-gates.py RUN_DIR [--variant desktop|server|converged] [--mode full|...]
 Writes JSON on stdout. Exit 0 whenever the summary could be produced; the
 verdict is `all_required_passed`, not the exit code, so a caller can always
 attach the file and let the gate itself fail the build.
@@ -22,11 +22,12 @@ RESULT_FILES = {
     "kvm": "kvm-gate.result",
     "provenance": "provenance.result",
     "secret_scan": "secret-scan.result",
+    "sbom": "sbom-gate.result",
     "provenance_inputs": "provenance-inputs.result",
     "layers_preflight": "layers-preflight.result",
     "layers_postcheck": "layers-postcheck.result",
 }
-REQUIRED = ("kvm", "one_kernel", "provenance", "secret_scan", "ui")
+REQUIRED = ("kvm", "one_kernel", "provenance", "secret_scan", "sbom", "ui")
 # ui values that mean "this variant has no desktop UI check to run"
 UI_NOT_APPLICABLE = ("server", "n/a", "na", "skip")
 
@@ -61,6 +62,10 @@ def summarize(run_dir, variant):
     gates["one_kernel"] = "PASS" if one == "PASS" else ("FAIL" if one else "not-run")
 
     kvm = read(run_dir, RESULT_FILES["kvm"])
+    if variant == "converged":
+        if (field(kvm, "variant") != variant or field(kvm, "profiles") != "desktop,server"
+                or any(field(kvm, profile) != "PASS" for profile in ("desktop", "server"))):
+            gates["kvm"] = "FAIL" if kvm else "not-run"
     ui = field(kvm, "ui")
     if ui.upper() == "PASS":
         gates["ui"] = "PASS"
@@ -71,7 +76,7 @@ def summarize(run_dir, variant):
     else:
         gates["ui"] = "not-run"
 
-    hard = [gates["kvm"], gates["provenance"], gates["one_kernel"], gates["secret_scan"]]
+    hard = [gates["kvm"], gates["provenance"], gates["one_kernel"], gates["secret_scan"], gates["sbom"]]
     ui_ok = gates["ui"] == "PASS" or (variant == "server" and gates["ui"] == "N/A")
     return {
         "schema": "ncz-image-gates/v1",
@@ -97,7 +102,7 @@ def main(argv):
             i += 2
         else:
             i += 1
-    if variant not in ("desktop", "server"):
+    if variant not in ("desktop", "server", "converged"):
         print(f"receipt-gates.py: unknown variant {variant!r}", file=sys.stderr)
         return 2
     json.dump(summarize(run_dir, variant), sys.stdout, indent=2, sort_keys=True)

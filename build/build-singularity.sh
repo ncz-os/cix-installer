@@ -64,8 +64,8 @@ case "$IMAGE" in
 esac
 CONTAINER_NETWORK="${SINGULARITY_CONTAINER_NETWORK:-host}"
 # UPSTREAM PINS (2026-10-06). Every upstream repository this build clones --
-# the singularity-desktop superproject, each of its submodules, vetro and the
-# boot splash -- is checked out at the exact commit in
+# the singularity-desktop superproject, each of its submodules, vetro, the
+# boot splash and iride -- is checked out at the exact commit in
 # assets/singularity/upstream-pins.tsv, through build/singularity-pins.sh.
 # Until then the superproject was taken from master and every submodule was
 # re-pinned to its tracked branch head on every run, so a stage-1 rebuild of
@@ -177,7 +177,7 @@ CE="$(command -v docker || command -v podman || true)"
 
 # The container is debian:<codename> for the HOST's architecture, and the payload is
 # built natively for it (no cross, no emulation). Both arches are supported: the
-# amd64 payload was first built on a build host on 2026-11-06 (10236/10236 targets), and
+# amd64 payload was first built on an amd64 build host on 2026-11-06 (10236/10236 targets), and
 # build-singularity-deb.sh takes NCZ_SINGULARITY_ARCH so the .deb always matches the
 # tarball it packages. The only requirement is that the payload arch equals the arch
 # of the image it is baked into -- a mismatched tarball is caught by the deb step and
@@ -214,6 +214,9 @@ echo "           $OUT/singularity-opt.tgz.sources (upstream commit of every repo
 BUILD_SCRIPT='
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+# The outer WORK_DIR is bind-mounted at /work; inside the container
+# that is its only name (the outer variable is not passed in).
+WORK_DIR=/work
 # Host-owned cache directories for Go toolchain (module cache, build cache,
 # XDG cache). Bound to /work/caches/* from the host before container launch.
 export GOPATH=/work/caches/go
@@ -256,6 +259,7 @@ bash /ncz-build/apt-sim-zero-removals.sh /work/tmp/apt-sim.log \
     libglib2.0-bin \
     valac meson ninja-build pkg-config gettext \
     libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev \
+    libgtk-4-1 xvfb xauth \
     libwayland-dev wayland-protocols \
     libvte-2.91-gtk4-dev libgtksourceview-5-dev \
     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
@@ -349,6 +353,38 @@ else
 fi
 ( cd vetro && go build -o /usr/local/bin/vetro . )
 vetro --version 2>/dev/null || true
+
+# iride animated-icon renderer (standalone upstream repo, pinned like vetro and
+# the boot splash). Built with the SAME zig 0.16 the libsingularity system core
+# uses, at -Dcpu=baseline so the payload carries no build-host CPU (AVX-512)
+# instructions. Installed to /usr so the iride icon compiler is on PATH and
+# libiride is discoverable when libsingularity / singularity-shell /
+# singularity-themes enable their iride meson options below. xvfb + xauth + the
+# GTK4 runtime (installed above) let iride render headless during the build.
+# The iride checkout lands in the container workspace (the /work bind of the
+# host $WORK_DIR), beside the superproject clone rather than wherever this
+# script was started.
+command -v zig >/dev/null 2>&1 || {
+    echo "ERROR: zig is required to build iride but is not on PATH" >&2; exit 1; }
+# iride renders its icons through a display; xvfb/xauth come from the
+# dependency install above, so name a missing one plainly instead of failing
+# deep inside zig with an X connection error.
+for _tool in xvfb-run Xvfb xauth; do
+    command -v "$_tool" >/dev/null 2>&1 || {
+        echo "ERROR: $_tool is required to build iride (headless X) but is not installed" >&2
+        exit 1
+    }
+done
+if [ "$NCZ_SINGULARITY_TRACK_HEAD" = 1 ]; then
+    git clone --depth 1 https://github.com/singularityos-lab/iride.git "$WORK_DIR/iride"
+else
+    bash /ncz-build/singularity-pins.sh clone iride "$WORK_DIR/iride"
+fi
+( cd "$WORK_DIR/iride" && zig build -Doptimize=ReleaseSafe -Dcpu=baseline --prefix /usr )
+[ -x /usr/bin/iride ] || {
+    echo "ERROR: iride build did not install /usr/bin/iride" >&2; exit 1; }
+[ -f /usr/include/libiride.h ] || {
+    echo "ERROR: iride build did not install /usr/include/libiride.h" >&2; exit 1; }
 
 # Singularity Desktop (recursive: bundled labwc/wlroots + subprojects).  The
 # local override is for reviewed NCZ commits that have not yet been published
@@ -603,22 +639,86 @@ fi
 # subproject (see /ncz-patches/singularity-shell/0014), so it is passed as a
 # subproject option; if the patch did not apply the option would not exist and
 # meson would fail loudly here, which is the intended failure mode.
+# iride animated icons (2026-11-25): the themes build compiles the iride/ icon
+# sources next to the installed SVGs through tools/iride-icons.py, which only
+# runs when the iride meson option is enabled. A source without its static SVG
+# next to it aborts the install ("has no SVG next to it"), so it also fails the
+# build here, naming the source. Counted again after install below.
+# A source is one iride/<context>/<name> entry (an iride.json plus its layers),
+# exactly what tools/iride-icons.py scans: it lists iride/ by context and
+# compiles each entry to one <name>.iride next to the installed SVG. The themes
+# pin 3fa9d2e8 ships sources in that layout and no .iride files at all, so the
+# old "*.iride under iride/" count read 0 and failed every build. The
+# pre-install count only needs to prove there is something to compile; the
+# post-install gate below compares it to the regular .iride files that landed.
+# _count_iride_sources <iride dir> counts the <context>/<name> entries.
+# _count_iride_files <dir> prints one plain decimal count, or nothing at all if
+# the walk itself failed, so a broken find can never read as "0 sources" and
+# pass for an empty tree.
+_count_iride_sources() {
+    [ -d "$1" ] || return 1
+    _cis_listing="$(find "$1" -mindepth 2 -maxdepth 2 -printf "x\n" 2>/dev/null)" || return 1
+    if [ -z "$_cis_listing" ]; then
+        printf "%d" 0
+    else
+        printf "%d" "$(printf "%s\n" "$_cis_listing" | wc -l)"
+    fi
+}
+_count_iride_files() {
+    [ -d "$1" ] || return 1
+    _cif_listing="$(find "$1" -name "*.iride" -type f -printf "x\n" 2>/dev/null)" || return 1
+    if [ -z "$_cif_listing" ]; then
+        printf "%d" 0
+    else
+        printf "%d" "$(printf "%s\n" "$_cif_listing" | wc -l)"
+    fi
+}
+_iride_count_or_die() {  # _iride_count_or_die <dir> <what> [sources|files]
+    if [ "${3:-files}" = sources ]; then _icod_n="$(_count_iride_sources "$1")"; else _icod_n="$(_count_iride_files "$1")"; fi || {
+        echo "ERROR: cannot count .iride files under $1 ($2)" >&2; exit 1; }
+    case "$_icod_n" in
+        ""|*[!0-9]*) echo "ERROR: .iride count for $1 ($2) is not a number: '"'"'$_icod_n'"'"'" >&2; exit 1 ;;
+    esac
+    printf "%s" "$_icod_n"
+}
+_iride_themes_srcs=0
+if [ -d subprojects/singularity-themes/iride ]; then
+    _iride_themes_srcs="$(_iride_count_or_die subprojects/singularity-themes/iride themes sources)"
+fi
+[ "$_iride_themes_srcs" -gt 0 ] || {
+    echo "ERROR: subprojects/singularity-themes/iride has no .iride sources" >&2; exit 1; }
+if ! grep -qF "option('"'"'iride'"'"'" subprojects/singularity-themes/meson_options.txt 2>/dev/null; then
+    echo "ERROR: singularity-themes has no iride meson option; cannot compile the animated icons" >&2; exit 1
+fi
 # lock_framesrc exists only when the fork queue patch 0014 applied (pinned
 # builds); a queue-less --sources latest head may not define it. Gate the flag
 # on the option existing so both build lines work; the loud failure mode for a
 # pinned build missing 0014 is preserved by the grep on the pinned tree.
+# singularity-shell dropped its own iride option (the motion moved to
+# libsingularity:iride; pin da25158 has none), and meson refuses an unknown
+# subproject option, so pass it only when the pinned shell still defines it.
+SHELL_IRIDE_OPT=""
+if grep -qw iride subprojects/singularity-shell/meson_options.txt 2>/dev/null; then
+    SHELL_IRIDE_OPT="-Dsingularity-shell:iride=enabled"
+fi
 if grep -q lock_framesrc subprojects/singularity-shell/meson_options.txt 2>/dev/null; then
 # Zig system core CPU (2026-11-18): libsingularity builds libsinty-system-core.so with Zig, and Zig targets the
-# native CPU of the BUILD HOST unless told otherwise. A payload built on a build host (Zen 4, AVX-512) therefore died with an
-# illegal instruction on every Intel T2 test host (no AVX-512), and one built on a build host (Apple M) would carry the
+# native CPU of the BUILD HOST unless told otherwise. A payload built on an amd64 build host (Zen 4, AVX-512) therefore died with an
+# illegal instruction on every Intel T2 test host (no AVX-512), and one built on an arm64 build host (Apple M) would carry the
 # features of that CPU onto the Sky1 boards. The baseline model is the generic x86_64 or aarch64 target, valid on every shipped board.
     meson setup build --prefix='"$PREFIX"' --libdir=lib --buildtype=release \
         -Dlibsingularity:zig-cpu=baseline \
+        -Dlibsingularity:iride=enabled \
+        ${SHELL_IRIDE_OPT:+"$SHELL_IRIDE_OPT"} \
+        -Dsingularity-themes:iride=enabled \
         -Dsingularity-shell:lock_framesrc=enabled
 else
     echo "    NOTE: singularity-shell has no lock_framesrc option (queue patch 0014 not applied); lock-saver plan inert"
     meson setup build --prefix='"$PREFIX"' --libdir=lib --buildtype=release \
-        -Dlibsingularity:zig-cpu=baseline
+        -Dlibsingularity:zig-cpu=baseline \
+        -Dlibsingularity:iride=enabled \
+        ${SHELL_IRIDE_OPT:+"$SHELL_IRIDE_OPT"} \
+        -Dsingularity-themes:iride=enabled
 fi
 # libmali / SceneFX (O6N black screen, 2026-10-10). The bundled SceneFX in
 # labwc is a meson [wrap-git] subproject, invisible to singularity-pins.sh and
@@ -631,6 +731,9 @@ if [ -f subprojects/labwc/subprojects/scenefx.wrap ]; then
         bash /ncz-build/patch-singularity-scenefx.sh subprojects/labwc
 fi
 # Bundled labwc/wlroots (labwc uses the wlroots-0.20 fallback wrap upstream ships).
+# iride renders its animated icons during the build and crashes without an X
+# display, so the compile and install steps run under xvfb-run (xvfb + xauth +
+# the GTK4 runtime are installed above). -a picks a free display number.
 if [ -f Makefile ] && grep -q LABWC_BUILD Makefile; then
     # Since 2026-10-07 the upstream `make compile` re-runs `meson configure` with
     # PREFIX_OPTIONS (-Dprefix=$(DEPLOY_PREFIX), default /opt/local, and
@@ -639,15 +742,15 @@ if [ -f Makefile ] && grep -q LABWC_BUILD Makefile; then
     # `meson install` put nothing at $PREFIX. Pass the payload prefix and the
     # relative localstatedir this payload has always used (state stays inside
     # $PREFIX; the tarball carries only $PREFIX).
-    make compile DEPLOY_PREFIX='"$PREFIX"' \
+    xvfb-run -a make compile DEPLOY_PREFIX='"$PREFIX"' \
         PREFIX_OPTIONS="-Dprefix='"$PREFIX"' -Dlibdir=lib -Dlocalstatedir=var"
 else
-    ninja -C build
+    xvfb-run -a ninja -C build
     # labwc subproject, if the tree carries it as a separate meson project
     if [ -d subprojects/labwc ]; then
         meson setup build-labwc subprojects/labwc --prefix='"$PREFIX"' \
             --buildtype=release -Dxwayland=enabled --force-fallback-for=wlroots-0.20
-        ninja -C build-labwc
+        xvfb-run -a ninja -C build-labwc
     fi
 fi
 
@@ -660,7 +763,7 @@ fi
 
 # Install into the DESTDIR stage.
 rm -rf /work/stage
-DESTDIR=/work/stage meson install -C build
+DESTDIR=/work/stage xvfb-run -a meson install -C build
 
 # labwc is a separate Meson project.  `make install` in the desktop tree is a
 # host-deployment helper and does not reliably honour DESTDIR, so it can leave
@@ -682,7 +785,7 @@ fi
 # build directory before installing: the payload must be self-contained under
 # PREFIX (the session launcher resolves labwc from there).
 meson configure "$LABWC_BUILD_DIR" --prefix='"$PREFIX"' >/dev/null
-DESTDIR=/work/stage meson install -C "$LABWC_BUILD_DIR"
+DESTDIR=/work/stage xvfb-run -a meson install -C "$LABWC_BUILD_DIR"
 
 # The upstream Meson install deliberately installs schema XML, but it does not
 # install a compiled GSettings database.  Raw XML is not usable by GSettings at
@@ -726,6 +829,8 @@ bash /ncz-build/check-singularity-shaders.sh "$STAGE_PREFIX/bin/labwc"
 # the /opt/singularity payload alongside the greeter/lock/splash, all on the same
 # loginui pixels. Replaces plymouth (which never covered Sky1s late KMS).
 cd /work
+command -v zig >/dev/null 2>&1 || {
+    echo "ERROR: zig is required to build iride but is not on PATH" >&2; exit 1; }
 if [ "$NCZ_SINGULARITY_TRACK_HEAD" = 1 ]; then
     git clone --depth 1 --recurse-submodules \
         https://github.com/singularityos-lab/singularity-boot-splash.git
@@ -796,6 +901,77 @@ done
     echo "ERROR: cannot reinstall libloginui.a: superproject build archive missing" >&2; exit 1; }
 install -m 644 /work/singularity-desktop/build/subprojects/singularity-loginui/libloginui.a "${_ncz_lib}/libloginui.a"
 
+# --- iride runtime + compiled animated icons (fail-closed) -------------------
+# libiride ships beside libsingularity so the fixed session LD_LIBRARY_PATH
+# (= $PREFIX/lib) resolves it. Copy the zig-installed shared objects into the
+# staged payload lib; the .deb packs the whole opt/singularity tree.
+[ -e /usr/lib/libiride.so ] || {
+    echo "ERROR: /usr/lib/libiride.so missing after the iride build" >&2; exit 1; }
+cp -a /usr/lib/libiride.so* "${_ncz_lib}/"
+
+# The iride icon compiler must have produced the animated icons: hold the staged
+# count against the build tree, fail-closed (a green compile that installed
+# nothing is exactly the silent miss this guards). No single named icon is
+# asserted: the themes rename and move icons between theme directories (pin
+# 3fa9d2e8 installs them under icons/Singularity, and the old
+# hicolor singularity-account-secure-mail icon no longer exists).
+# One installed .iride per iride/ source: compare the source count in the
+# themes tree beside the superproject clone with the .iride files meson install
+# left in $STAGE_PREFIX ($WORK_DIR is the /work bind, so either path names the
+# same tree). Both counts are printed whatever the outcome; a source whose
+# compile produced nothing, or a theme installed without its animated icons,
+# shows up as a shortfall.
+_iride_src_root="$WORK_DIR/singularity-desktop/subprojects/singularity-themes/iride"
+_iride_themes_root=subprojects/singularity-themes/iride
+[ -d "$_iride_themes_root" ] || _iride_themes_root="$_iride_src_root"
+# Both are plain decimal counts (see _iride_count_or_die), never a path list.
+_iride_src_count="$(_iride_count_or_die "$_iride_themes_root" themes sources)"
+_iride_staged_count="$(_iride_count_or_die "$STAGE_PREFIX" stage)"
+echo "    iride: iride/ .iride sources: $_iride_src_count ($_iride_themes_root), .iride files staged: $_iride_staged_count ($STAGE_PREFIX)"
+if [ "$_iride_src_count" -le 0 ]; then
+    echo "ERROR: no iride/ .iride sources under $_iride_themes_root; cannot verify the staged icons" >&2; exit 1
+fi
+[ "$_iride_staged_count" -ge "$_iride_src_count" ] || {
+    echo "ERROR: staged $_iride_staged_count .iride icons for $_iride_src_count iride/ sources" >&2; exit 1; }
+
+# AVX-512 gate (amd64): the baseline zig CPU must leave ZERO zmm / opmask
+# instructions in any staged ELF, or the payload SIGILLs on Intel hosts without
+# AVX-512 (the 2026-11-18 r2d incident). Only executables and shared objects are
+# candidates (libraries need not be executable, so *.so* is matched by name as
+# well), so icons and text files never reach objdump, and readelf settles
+# ELF-ness and the machine instead of a magic-byte peek.
+if [ "$(uname -m)" = x86_64 ]; then
+    command -v objdump >/dev/null 2>&1 || {
+        echo "ERROR: objdump (binutils) is required for the AVX-512 gate" >&2; exit 1; }
+    command -v readelf >/dev/null 2>&1 || {
+        echo "ERROR: readelf (binutils) is required for the AVX-512 gate" >&2; exit 1; }
+    # AVX-512 is a zmm register operand (%zmm0..%zmm31) or an opmask register in
+    # braces ({k1}..{k7}); objdump without -M intel prints operands AT&T-style,
+    # so every register carries a leading %. Kept in a variable so the pattern
+    # is not re-parsed by the shell.
+    _avx512_re="%zmm[0-9]+|[{]%k[1-7][}]"
+    _zmm_total=0
+    # Executables carry the execute bit; shared objects often do not (0755 is
+    # not required for a .so), so match their names too rather than trust the
+    # mode alone.
+    while IFS= read -r -d "" _elf; do
+        _eh="$(readelf -h "$_elf" 2>/dev/null)" || continue
+        case "$_eh" in
+            *"Machine:"*"X86-64"*) ;;
+            *) continue ;;
+        esac
+        # One instruction per disassembly line, and grep -o yields one match
+        # per AVX-512 operand on it (a zmm operand AND an opmask on the same
+        # line counts as two), so neither is under-counted.
+        _n="$(objdump -d "$_elf" 2>/dev/null | grep -Eo "$_avx512_re" | wc -l || true)"
+        case "$_n" in ""|*[!0-9]*) _n=0 ;; esac
+        _zmm_total=$((_zmm_total + _n))
+    done < <(find "$STAGE_PREFIX" -type f \( -perm -u+x -o -name "*.so" -o -name "*.so.*" \) -print0)
+    [ "$_zmm_total" -eq 0 ] || {
+        echo "ERROR: $_zmm_total AVX-512 (zmm/opmask) instructions in staged amd64 ELFs" >&2; exit 1; }
+    echo "    AVX-512 gate: 0 zmm/opmask instructions in staged amd64 ELFs"
+fi
+
 # Package. Paths are opt/singularity/... so `tar -C /` lands at /opt/singularity.
 cd /work/stage
 tar -czf /out/singularity-opt.tgz opt/singularity
@@ -812,7 +988,7 @@ _tgz_sha="$(sha256sum /out/singularity-opt.tgz | cut -d" " -f1)"
     if [ "$NCZ_SINGULARITY_TRACK_HEAD" = 1 ]; then echo "# mode track-head (NOT pinned)";
     elif [ -n "${SINGULARITY_SOURCE_DIR:-}" ]; then echo "# mode local-source-dir (NOT pinned)";
     else echo "# mode pinned"; fi
-    bash /ncz-build/singularity-pins.sh provenance /work/singularity-desktop /work/vetro /work/singularity-boot-splash
+    bash /ncz-build/singularity-pins.sh provenance /work/singularity-desktop /work/vetro /work/singularity-boot-splash /work/iride
 } > /out/singularity-opt.tgz.sources
 echo "== upstream sources =="; cat /out/singularity-opt.tgz.sources
 

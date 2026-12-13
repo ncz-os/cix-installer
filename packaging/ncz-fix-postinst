@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+[ "$1" = configure ] || exit 0
+root=${DPKG_ROOT:-}
+[ -f "$root/etc/ncz/enable-fixes" ] || exit 0
+exec "$root/usr/lib/@PACKAGE@/activate"

@@ -1,6 +1,6 @@
 #!/bin/bash
-# stage-accel-overlays.sh -- per-kernel step: build ALL FOUR Sky1 accelerator
-# overlays (mali, panthor, vpu, npu) against one Yocto kernel build, install
+# stage-accel-overlays.sh -- per-kernel step: build the Sky1 Mali, VPU, and NPU
+# overlays against one Yocto kernel build, install
 # them into assets/kernel/<drv>/<kver>/, and refuse to continue unless every
 # one of them matches that kernel and today's source.
 #
@@ -27,12 +27,13 @@
 # Environment: NCZ_YBUILD_DIR, NCZ_YOCTO_IMAGE (default ncz-yocto-y6:trixie).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd -P)"
 [ "$#" -eq 2 ] || { echo "usage: $0 <kernel-work-dir> <kver>" >&2; exit 2; }
 KDIR="$(cd "$1" && pwd)"; KVER="$2"
 YB="$(cd "${NCZ_YBUILD_DIR:-$HOME/ybuild}" && pwd)"
 IMAGE="${NCZ_YOCTO_IMAGE:-ncz-yocto-y6:trixie}"
-DRIVERS=(mali panthor vpu npu)
+DRIVERS=(mali vpu npu)
 
 die() { echo "stage-accel-overlays: FAIL: $*" >&2; exit 1; }
 
@@ -57,17 +58,23 @@ fi
 
 WORK="$ROOT/build/accel-overlays"
 OUT_REL="build/accel-overlays/$KVER"
-rm -rf "${WORK:?}/$KVER" "$WORK/tmp"
-mkdir -p "$WORK/tmp"
+JOB_TMP="${TMPDIR:-${NCZ_JOB_SCRATCH:-}}"
+[ -n "$JOB_TMP" ] && [ -d "$JOB_TMP" ] && [ -w "$JOB_TMP" ] \
+    || die "set TMPDIR to a writable job-workspace scratch directory"
+JOB_TMP="$(cd "$JOB_TMP" && pwd -P)"
+case "$JOB_TMP" in "$ROOT"/*) ;; *) die "TMPDIR must be inside the job workspace $ROOT" ;; esac
+JOB_TMP_FS="$(stat -f -c %T "$JOB_TMP")"
+case "$JOB_TMP_FS" in tmpfs|ramfs) die "TMPDIR is on $JOB_TMP_FS; job scratch must use workspace storage" ;; esac
+rm -rf "${WORK:?}/$KVER"
+mkdir -p "$WORK"
 
 echo "== building ${DRIVERS[*]} against $KVER ($KDIR)"
 podman run --rm --security-opt label=disable --userns=keep-id \
-    -v "$YB:/ybuild" -v "$ROOT:/repo" --entrypoint /bin/bash "$IMAGE" \
-    -c "set -e; export TMPDIR=/repo/build/accel-overlays/tmp PATH=$TC:/usr/bin:/bin:$NATIVE_BIN \
+    -v "$YB:/ybuild" -v "$ROOT:/repo" -v "$JOB_TMP:/worktmp" --entrypoint /bin/bash "$IMAGE" \
+    -c "set -e; export TMPDIR=/worktmp PATH=$TC:/usr/bin:/bin:$NATIVE_BIN \
        CROSS_COMPILE=aarch64-nclawzero-linux- ARCH=arm64; cd /repo && \
      bash build/build-accel-overlays.sh $CKDIR/build $KVER /repo/$OUT_REL ${DRIVERS[*]}" \
     || die "accelerator overlay build failed (logs: $ROOT/$OUT_REL/build-<drv>.log)"
-rm -rf "$WORK/tmp"
 
 for drv in "${DRIVERS[@]}"; do
     src="$ROOT/$OUT_REL/$drv/$KVER"

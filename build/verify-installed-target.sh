@@ -24,6 +24,10 @@
 # must equal the target's /etc/cix-installer/COMPONENTS; the desktop-layer
 # sections run only when that record has the desktop, and the (opt) section
 # checks the recovery console/container and the rescue marker against it.
+# The nspawn entry is judged apart from the other two recovery paths: the
+# ncz-boot-fixes package ships /etc/systemd/nspawn/ncz-recovery.nspawn as a
+# symlink into its own defaults in EVERY install, so its presence proves
+# nothing; only a real (non-package-default) entry is selection evidence.
 # COMMON sections run for both architectures; Sky1 (arm64) sections only for arm64; the amd64
 # section also proves no Sky1 policy leaked onto x86 (the cause of the T2 boot hangs). Every run
 # prints machine-readable '[fact] key=value' lines that build/verify-dual-arch-parity.sh compares.
@@ -43,7 +47,7 @@ case "$ARCH" in arm64|amd64) ;; *) echo "GATE FAIL: arch must be arm64 or amd64,
 [ -f "$EVIDENCE_ROOT" ] || { echo "GATE FAIL: $EVIDENCE_ROOT is not a regular file" >&2; exit 2; }
 [ -x "$DEBUGFS" ] || { echo "GATE FAIL: $DEBUGFS is not executable" >&2; exit 2; }
 
-TMP="$(mktemp -d -t verify-target.XXXXXX)"
+TMP="$(mktemp -d "$(dirname "$EVIDENCE_ROOT")/.verify-target.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 FAIL=0
@@ -61,6 +65,11 @@ BOM_PKGS="$HERE_VT/../manifests/firmware-$ARCH.pkgs"
 # marker; never on the absence of an error string.
 dfs() { "$DEBUGFS" -R "$1" "$EVIDENCE_ROOT" 2>&1; }
 exists() { dfs "stat $1" | grep >/dev/null '^Inode:'; }
+# Same, but with debugfs's own banner ("debugfs 1.47.2 (...)") and its
+# "File not found" note dropped, so a caller that reads the DATA of a path
+# (the target of a symlink) gets the data alone. The data always follows the
+# banner on stdout; the error note goes to stderr.
+dfs_out() { "$DEBUGFS" -R "$1" "$EVIDENCE_ROOT" 2>/dev/null | sed '1{/^debugfs [0-9]/d;}'; }
 # An unclean capture (guest never unmounted -- e.g. late.sh "refusing clean
 # reboot") leaves metadata_csum inconsistent and plain debugfs refuses the
 # whole image ("Filesystem not open"); every exists()/fetch() then reads as
@@ -82,6 +91,68 @@ fetch() {
 }
 # Names in a directory ("ls -p" fields: /inode/mode/uid/gid/name/size/).
 lsnames() { dfs "ls -p $1" | awk -F/ 'NF>=6 && $6!="." && $6!=".." {print $6}'; }
+# Is <path> in the image a SYMLINK? debugfs "stat" prints "Type: symlink"
+# for one and "Type: regular" for a regular file; the two are never mixed.
+is_symlink() { dfs_out "stat $1" | grep >/dev/null '^Inode:.*Type: symlink'; }
+# Is <path> in the image a REGULAR file? (a symlink is not: debugfs "stat"
+# reports the link itself, never the target).
+is_regular_file() { dfs_out "stat $1" | grep >/dev/null '^Inode:.*Type: regular'; }
+# The target of the symlink <path>, as stored in the image. debugfs prints it
+# either as the link's own data ("cat <path>" on a slow symlink) or as the
+# inode's "Fast link dest:" line (a fast symlink, whose target lives in the
+# inode and is therefore not readable with "cat"). Prints nothing when the
+# path is not a symlink.
+symlink_target() {
+    local t
+    t="$(dfs_out "cat $1" | tr -d '[:space:]')"
+    if [ -z "$t" ]; then
+        t="$(dfs_out "stat $1" | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p')"
+    fi
+    printf '%s' "$t"
+}
+# The symlink target of <path> as an ABSOLUTE path in the image: a relative
+# target is relative to the directory that holds the link. The link path is
+# always absolute here (the callers pass absolute image paths), so the result
+# is absolute too. "." and ".." segments are folded away, so the result names
+# the same file the kernel would resolve the link to.
+symlink_target_abs() {
+    local link="$1" t dir
+    t="$(symlink_target "$link")"
+    [ -n "$t" ] || return 0
+    case "$t" in
+        /*) : ;;
+        *)  dir="${link%/*}"
+            # "/a/b/c" -> "/a/b"; "/c" -> "/" (the link sits in the root).
+            [ "$dir" = "$link" ] && dir="/"
+            # Join without ever producing "//": the directory keeps its
+            # trailing slash when it is the root, and the target follows it.
+            case "$dir" in
+                /) t="/$t" ;;
+                *) t="$dir/$t" ;;
+            esac ;;
+    esac
+    # Fold "." and "..": /a/b/../c -> /a/c, /a/./b -> /a/b.
+    printf '%s' "$t" | awk '
+        BEGIN { n_out = 0 }
+        {
+            n = split($0, parts, "/")
+            for (i = 1; i <= n; i++) {
+                p = parts[i]
+                if (p == "" || p == ".") continue
+                if (p == "..") {
+                    if (n_out > 0) n_out--
+                    continue
+                }
+                out[++n_out] = p
+            }
+        }
+        END {
+            r = ""
+            for (i = 1; i <= n_out; i++) r = r "/" out[i]
+            if (r == "") r = "/"
+            print r
+        }'
+}
 
 # Decompress a dumped module in place by suffix; echo the resulting path.
 # Returns non-zero (and prints nothing) if the needed tool is missing.
@@ -116,13 +187,77 @@ fi
 echo "[verify-target]     record '${V_RECORD:-none recorded}': desktop=$V_DESKTOP mgmt-container=$V_MGMT rescue-partition=$V_RESCUE"
 # mgmt-container carries both recovery tiers: the nspawn container (38) and the
 # static console on :2323 (37). Both present with it, both absent without it.
-for _o in /etc/systemd/nspawn/ncz-recovery.nspawn /etc/systemd/system/ncz-failsafe.service /opt/ncz-failsafe/bin/busybox; do
+#
+# The nspawn entry needs its own rule, because its mere presence proves
+# nothing about the selection (2026-11-22, KVM gate 'norescue' on
+# boot-pkg-ledger-20261122 @ 710267db0):
+#   /etc/systemd/nspawn/ncz-recovery.nspawn is a SYMLINK into
+#   /usr/share/ncz-boot-fixes/defaults/systemd/nspawn/, and the
+#   ncz-boot-fixes package creates that link in EVERY install
+#   (packaging/ncz-boot-fixes/activate links each packaged default into
+#   /etc). Reading its existence as proof that mgmt-container was selected
+#   failed every install that did not select it.
+# So for this one path:
+#   - a PACKAGE DEFAULT (a symlink whose target is under
+#     /usr/share/ncz-boot-fixes/defaults/) means nothing: it is expected
+#     with and without the selection, and is not a miss either way;
+#   - a REAL entry (a regular file, or a symlink to anything else) is the
+#     selection evidence -- it must be absent without mgmt-container and
+#     present with it;
+#   - with mgmt-container SELECTED the entry must still resolve to a real
+#     file (a regular file, or a symlink whose target exists in the image).
+#     A missing entry, or a dangling symlink, still fails: the container
+#     would not boot.
+for _o in /etc/systemd/system/ncz-failsafe.service /opt/ncz-failsafe/bin/busybox; do
     if exists "$_o"; then
         [ "$V_MGMT" = 1 ] || gate_miss options "$_o is installed but mgmt-container was not selected"
     else
         [ "$V_MGMT" = 0 ] || gate_miss options "$_o is missing (mgmt-container selected; post-install/37-failsafe-access.sh, 38-recovery-container.sh)"
     fi
 done
+# The nspawn entry (see the comment above).
+V_NSPAWN=/etc/systemd/nspawn/ncz-recovery.nspawn
+V_NSPAWN_DEFAULTS=/usr/share/ncz-boot-fixes/defaults
+if exists "$V_NSPAWN"; then
+    _ns_target=""
+    is_symlink "$V_NSPAWN" && _ns_target="$(symlink_target_abs "$V_NSPAWN")"
+    # A link into the packaged defaults IS the package default: it is
+    # expected in every install and says nothing about the selection.
+    case "$_ns_target" in
+        "$V_NSPAWN_DEFAULTS"/*)
+        echo "[verify-target]     $V_NSPAWN is the ncz-boot-fixes package default (not a selection signal)"
+        if [ "$V_MGMT" = 1 ]; then
+            # Selected: the entry must still resolve to a real payload file.
+            if is_regular_file "$_ns_target"; then
+                echo "[verify-target]     $V_NSPAWN resolves to the packaged nspawn payload ($_ns_target)"
+            else
+                gate_miss options "$V_NSPAWN is the package default but its payload $_ns_target is missing or not a regular file (mgmt-container selected)"
+            fi
+        fi
+        ;;
+        *)
+        if [ "$V_MGMT" = 1 ]; then
+            # Selected: the entry must resolve (a regular file, or a symlink to
+            # something that exists). A dangling symlink is not a usable entry.
+            if is_regular_file "$V_NSPAWN"; then
+                echo "[verify-target]     $V_NSPAWN is a regular file (mgmt-container selected)"
+            elif [ -n "$_ns_target" ] && is_regular_file "$_ns_target"; then
+                echo "[verify-target]     $V_NSPAWN is a symlink to $_ns_target (mgmt-container selected)"
+            elif [ -n "$_ns_target" ]; then
+                gate_miss options "$V_NSPAWN is a dangling symlink to '$_ns_target' (mgmt-container selected; the container would not boot)"
+            else
+                gate_miss options "$V_NSPAWN is neither a regular file nor a symlink (mgmt-container selected)"
+            fi
+        else
+            # Not selected, but a REAL entry is there: that is the selection
+            # evidence the installer should not have produced.
+            gate_miss options "$V_NSPAWN is installed but mgmt-container was not selected"
+        fi
+        ;;
+    esac
+else
+    [ "$V_MGMT" = 0 ] || gate_miss options "$V_NSPAWN is missing (mgmt-container selected; post-install/38-recovery-container.sh, ncz-boot-fixes ncz-recovery-init.service)"
+fi
 # 72-rescue-partition.sh writes RESCUE_READY (PARTUUID=) only for a selected partition.
 if fetch /usr/local/lib/cix-installer/RESCUE_READY "$TMP/rescue_ready"; then
     grep -q '^PARTUUID=..*' "$TMP/rescue_ready" || gate_miss options "RESCUE_READY has no PARTUUID"
@@ -152,7 +287,17 @@ if fetch /usr/local/lib/cix-installer/RELEASE "$TMP/release" && grep -q '^NCZ_PR
 else
     gate_miss identity "/usr/local/lib/cix-installer/RELEASE does not identify NCZ-OS"
 fi
-if fetch /etc/issue "$TMP/issue" && grep -q '^NCZ-OS ' "$TMP/issue"; then :; else gate_miss identity "/etc/issue does not carry the NCZ-OS banner"; fi
+if fetch /usr/lib/ncz/ncz-issue-refresh "$TMP/issue-refresh"; then
+    if fetch /etc/os-release "$TMP/banner-os-release" || fetch /usr/lib/os-release "$TMP/banner-os-release"; then
+        NCZ_ISSUE_FILE="$TMP/issue" NCZ_OS_RELEASE="$TMP/banner-os-release" NCZ_HW_BRAND=/bin/true \
+            sh "$TMP/issue-refresh" --soc && grep -q 'NCZ-OS ' "$TMP/issue" ||
+            gate_miss identity "package did not render the NCZ-OS banner"
+    else
+        gate_miss identity "no os-release for the console banner"
+    fi
+elif ! fetch /etc/issue "$TMP/issue" || ! grep -q 'NCZ-OS ' "$TMP/issue"; then
+    gate_miss identity "NCZ-OS console banner missing"
+fi
 
 # --- (ld) the final ldconfig ran and first-boot ldconfig.service cannot race ---------------------------
 echo "[verify-target] (ld) ldconfig"
@@ -181,8 +326,8 @@ for _idf in /etc/issue /etc/issue.net; do
         esac
     fi
 done
-for _idd in /etc/issue.d; do
-    exists "$_idd" || continue
+if exists /etc/issue.d; then
+    _idd=/etc/issue.d
     for _idn in $(lsnames "$_idd" 2>/dev/null); do
         _idf="$_idd/$_idn"
         _id_checked=$((_id_checked + 1))
@@ -192,13 +337,13 @@ for _idd in /etc/issue.d; do
                 gate_miss identity "$_idf names a retired codename (release is Cygnus)" ;;
         esac
     done
-done
+fi
 echo "[verify-target]     $_id_checked console banner file(s) inspected, none names a retired codename"
 
 # --- (apt) NCZ-OS / Debian apt separation (r201), same on both architectures ---------------------------
 # The installed apt configuration must keep NCZ packages and Debian packages apart: the origin pin
 # file present and current, the kernel-purity pin present, exactly ONE NCZ repo enabled, a T2 repo
-# covered by its pin, and the ncz-apt-policy package installed (it keeps the pin current). The audit
+# covered by its pin, and the apt policy stamp package installed. The audit
 # itself is build/check-installed-apt-config.sh, run here on the files read out of the image.
 echo "[verify-target] (apt) NCZ/Debian apt separation"
 APTROOT="$TMP/aptroot"
@@ -220,7 +365,7 @@ if fetch /var/lib/dpkg/status "$TMP/apt-status" \
    && awk '/^Package:/ {p=$2} /^Status:/ {s=$0} /^$/ {if (p=="ncz-apt-policy" && s ~ /install ok installed/) f=1; p=""; s=""} END {if (p=="ncz-apt-policy" && s ~ /install ok installed/) f=1; exit !f}' "$TMP/apt-status"; then
     :
 else
-    gate_miss apt-separation "ncz-apt-policy is not installed (nothing keeps the pin current)"
+    gate_miss apt-separation "ncz-apt-policy is missing"
 fi
 
 # --- (net-fw) NIC / WiFi / Bluetooth firmware packages, arch-scoped ----------
@@ -296,13 +441,9 @@ done
 echo "[verify-target]     .fwb present: $n/16"
 
 # --- kernel version (newest Sky1 kernel in the image) --------------------
-# The kernel this image ships and boots is recorded in KVER_NEXT (the payload's
-# edge kernel). The rootfs can also carry an older/experimental Sky1 kernel from
-# the baked base layer (2026-09-29: 7.3.0-rc3 next to 7.2.8), so "newest
-# directory" would verify the wrong one. Fall back to newest only if KVER_NEXT
-# is unreadable.
-KVER=""
-if fetch /usr/local/lib/cix-installer/KVER_NEXT "$TMP/KVER_NEXT"; then
+# Prefer the kernel selected by the packaged refresh.
+KVER="$(dfs 'stat /boot/vmlinuz' | sed -nE 's/.*Fast link dest: "(.*\/)?vmlinuz-([^"]+)".*/\2/p')"
+if [ -z "$KVER" ] && fetch /usr/local/lib/cix-installer/KVER_NEXT "$TMP/KVER_NEXT"; then
     KVER="$(tr -d '[:space:]' < "$TMP/KVER_NEXT")"
     exists "/usr/lib/modules/$KVER" || { gate_miss kernel "KVER_NEXT names $KVER but /usr/lib/modules/$KVER is absent"; KVER=""; }
 fi
@@ -311,6 +452,22 @@ if [ -z "$KVER" ]; then
     gate_miss kernel "no *-sky1-ncz directory under /usr/lib/modules"
 else
     echo "[verify-target]     installed Sky1 kernel: $KVER"
+fi
+# Every Sky1 image carries both contract lines, regardless of the boot default.
+# Resolve them from this checkout's shared policy and inspect each target path.
+if [ "$ARCH" = arm64 ]; then
+    # shellcheck source=lib/kernel-lines.sh
+    . "$HERE_VT/lib/kernel-lines.sh"
+    for _line in stable next; do
+        _kv="$(ncz_kl_kver "$_line" arm64)" || { gate_miss kernel "cannot resolve Sky1 $_line KVER"; continue; }
+        if [ -z "$_kv" ]; then
+            gate_miss kernel "resolved Sky1 $_line KVER is empty"
+            continue
+        fi
+        exists "/usr/lib/modules/$_kv" || gate_miss kernel "missing module tree /usr/lib/modules/$_kv"
+        exists "/boot/vmlinuz-$_kv" || gate_miss kernel "missing kernel image /boot/vmlinuz-$_kv"
+        exists "/boot/initrd.img-$_kv" || gate_miss kernel "missing initramfs /boot/initrd.img-$_kv"
+    done
 fi
 MODDEP=""
 if [ -n "$KVER" ] && fetch "/usr/lib/modules/$KVER/modules.dep" "$TMP/modules.dep"; then
@@ -404,11 +561,18 @@ if [ -n "$AMVX_REL" ]; then
 elif [ -n "$MODDEP" ]; then
     gate_miss vpu "amvx module not registered in modules.dep for $KVER"
 fi
-# The /dev/video-cixdec0 symlink is created by the load-modules.sh helper.
-if fetch /usr/bin/load-modules.sh "$TMP/load-modules.sh" && grep -q 'video-cixdec0' "$TMP/load-modules.sh"; then
-    echo "[verify-target]     /usr/bin/load-modules.sh creates /dev/video-cixdec0"
+# The /dev/video-cixdec0 and -cixenc0 symlinks are created by the load-modules.sh helper that
+# load-modules.service actually runs: the ncz-boot-fixes loader when 81-vpu.sh's drop-in points
+# the unit at it (ExecStart=/usr/lib/ncz/load-modules.sh), else the legacy /usr/bin/load-modules.sh.
+LOADER=/usr/bin/load-modules.sh
+if fetch /etc/systemd/system/load-modules.service.d/10-ncz-loader.conf "$TMP/loader-dropin" \
+   && grep -qx 'ExecStart=/usr/lib/ncz/load-modules.sh' "$TMP/loader-dropin"; then
+    LOADER=/usr/lib/ncz/load-modules.sh
+fi
+if fetch "$LOADER" "$TMP/load-modules.sh" && grep -q 'video-cixdec0' "$TMP/load-modules.sh"; then
+    echo "[verify-target]     $LOADER creates /dev/video-cixdec0"
 else
-    gate_miss vpu "/usr/bin/load-modules.sh with the video-cixdec0 symlink logic"
+    gate_miss vpu "$LOADER (the loader load-modules.service runs) with the video-cixdec0 symlink logic"
 fi
 # ffmpeg + libavcodec carrying h264_v4l2m2m.
 #
@@ -447,23 +611,20 @@ else
 fi
 
 # --- (v-c) Sky1 serial login + installed boot cmdline ------------------------
-# 36-telemetry enables the ttyAMA0 login (the O6N's only remote way in when the
-# NIC does not come up). The installed rEFInd entries come from
-# /usr/local/sbin/ncz-refind-refresh: they must keep the serial console with
-# tty0 last, and the ACPI PCIe host mode (sky1_pcie_native=off pcie_pnp_en) the
-# installer entries now share (build/iso/build-refind-esp.py SKY1_PCIE_ACPI_MODE).
+# 36-telemetry enables the ttyAMA0 login. Check the published ESP menu
+# supplied by the install gate for the serial console and ACPI PCIe flags.
 echo "[verify-target] (v-c) Sky1 serial login + installed boot cmdline"
 if exists /etc/systemd/system/getty.target.wants/serial-getty@ttyAMA0.service; then
     echo "[verify-target]     serial-getty@ttyAMA0 enabled (getty.target.wants)"
 else
     gate_miss serial "serial-getty@ttyAMA0 not enabled under getty.target.wants"
 fi
-if fetch /usr/local/sbin/ncz-refind-refresh "$TMP/ncz-refind-refresh" \
-    && grep -q '^NEXT_CMDLINE_BASE="console=ttyAMA0,115200 console=tty0 ' "$TMP/ncz-refind-refresh" \
-    && grep -q '^NEXT_CMDLINE_EXTRA=".*sky1_pcie_native=off pcie_pnp_en' "$TMP/ncz-refind-refresh"; then
-    echo "[verify-target]     installed boot entries: console=ttyAMA0,115200 console=tty0 + sky1_pcie_native=off pcie_pnp_en"
-else
-    gate_miss serial "/usr/local/sbin/ncz-refind-refresh lacks console=ttyAMA0,115200 console=tty0 or sky1_pcie_native=off pcie_pnp_en"
+if [ -n "${VERIFY_REFIND_MENU:-}" ]; then
+    if grep -Eq '^[[:space:]]*options .*console=ttyAMA0,115200 console=tty0 .*sky1_pcie_native=off pcie_pnp_en' "$VERIFY_REFIND_MENU"; then
+        echo "[verify-target]     installed boot entries: console=ttyAMA0,115200 console=tty0 + sky1_pcie_native=off pcie_pnp_en"
+    else
+        gate_miss serial "installed rEFInd menu lacks the Sky1 serial console or ACPI PCIe flags"
+    fi
 fi
 
 else
@@ -478,22 +639,103 @@ else
     gate_miss kernel "no /usr/lib/modules/<kver> on the amd64 target"
 fi
 
+# Both versioned kernel package sets are part of every amd64 image. Resolve
+# releases and flavour policy only from KERNEL-LINES; the guest marker selects
+# the default after installation (desktop when reading old absent-marker roots
+# is intentionally not accepted by this verifier).
+. "$HERE_VT/lib/kernel-lines.sh"
+_flavour=""
+if fetch /etc/ncz/flavour "$TMP/flavour"; then
+    IFS= read -r _flavour < "$TMP/flavour" || true
+fi
+case "$_flavour" in
+    desktop|server) ;;
+    *) gate_miss kernel "/etc/ncz/flavour missing or invalid ('${_flavour:-missing}')"; _flavour="" ;;
+esac
+_stable="$(ncz_kl_kver stable amd64)" || exit 2
+_next="$(ncz_kl_kver next amd64)" || exit 2
+_expected_default=""
+if [ -n "$_flavour" ]; then
+    _expected_default="$(ncz_kl_default_kver "$_flavour" amd64)" || exit 2
+fi
+# The NVIDIA driver is NOT part of the install-time module set. 54-gpu-accel
+# installs it only for a detected NVIDIA GPU and only through the deferred
+# ncz-cuda-setup (status "pending:install"), so a GPU-less target (the QEMU
+# gate) and a pending install legitimately carry no nvidia.ko. Require the
+# module only once the driver is actually installed (/var/lib/dkms/nvidia);
+# otherwise require the status record to be a known non-failure value.
+_nv_mods=""
+if exists /var/lib/dkms/nvidia; then
+    _nv_mods="nvidia"
+elif fetch /var/lib/ncz/cuda-toolkit.status "$TMP/cuda-status" && [ -s "$TMP/cuda-status" ]; then
+    IFS= read -r _cuda_status < "$TMP/cuda-status" || true
+    case "$_cuda_status" in
+        skipped:*|pending:install) echo "[verify-target]     NVIDIA driver not installed at image time ($_cuda_status): nvidia DKMS not expected" ;;
+        *) gate_miss nvidia "CUDA/driver status is '$_cuda_status' and no nvidia DKMS tree exists" ;;
+    esac
+else
+    gate_miss nvidia "/var/lib/ncz/cuda-toolkit.status missing (54-gpu-accel did not record a status) and no nvidia DKMS tree exists"
+fi
+if fetch /var/lib/dpkg/status "$TMP/kernel-dpkg-status"; then
+    for _k in "$_stable" "$_next"; do
+        for _p in "linux-image-$_k" "linux-headers-$_k"; do
+            awk -v p="$_p" 'BEGIN{RS=""} $0 ~ "(^|\\n)Package: " p "(\\n|$)" && $0 ~ /(^|\n)Status: install ok installed(\n|$)/ {found=1} END{exit !found}' "$TMP/kernel-dpkg-status" \
+                || gate_miss kernel "$_p is not installed"
+        done
+        exists "/usr/lib/modules/$_k" || gate_miss kernel "/usr/lib/modules/$_k is missing"
+        exists "/boot/vmlinuz-$_k" || gate_miss kernel "/boot/vmlinuz-$_k is missing"
+        exists "/boot/initrd.img-$_k" || gate_miss kernel "/boot/initrd.img-$_k is missing"
+        for _mod in t2smc t2gmux $_nv_mods; do
+            if exists "/usr/lib/modules/$_k/updates/dkms/$_mod.ko" || \
+               exists "/usr/lib/modules/$_k/updates/dkms/$_mod.ko.xz" || \
+               exists "/usr/lib/modules/$_k/updates/dkms/$_mod.ko.zst"; then
+                echo "[verify-target]     $_mod DKMS module present for $_k"
+            else
+                gate_miss dkms "$_mod DKMS module missing for $_k"
+            fi
+        done
+    done
+    _actual_kernel_pkgs="$(awk 'BEGIN{RS=""} /(^|\n)Status: install ok installed(\n|$)/ { if (match($0, /(^|\n)Package: linux-(image|headers)-[^\n]+/)) { s=substr($0,RSTART,RLENGTH); sub(/^.*Package: /,"",s); print s } }' "$TMP/kernel-dpkg-status" | sort)"
+    _expected_kernel_pkgs="$(printf '%s\n' "linux-image-$_stable" "linux-headers-$_stable" "linux-image-$_next" "linux-headers-$_next" | sort)"
+    [ "$_actual_kernel_pkgs" = "$_expected_kernel_pkgs" ] \
+        || gate_miss kernel "installed image/header package set is not exactly the two contract pairs"
+    _actual_kernel_trees="$(lsnames /usr/lib/modules | sed 's#/$##' | grep -E '^[[:alnum:].+-]+$' | sort)"
+    _expected_kernel_trees="$(printf '%s\n' "$_stable" "$_next" | sort)"
+    [ "$_actual_kernel_trees" = "$_expected_kernel_trees" ] \
+        || gate_miss kernel "installed module trees are not exactly the two contract KVERs (have: $(printf '%s' "$_actual_kernel_trees" | tr '\n' ' '))"
+else
+    gate_miss kernel "cannot read installed dpkg status to verify both image/header package sets"
+fi
+. "$HERE_VT/lib/refind-entry.sh"
+if [ -n "${VERIFY_REFIND_MENU:-}" ] && [ -s "$VERIFY_REFIND_MENU" ]; then
+    for _k in "$_stable" "$_next"; do
+        ncz_refind_entry_ok "$VERIFY_REFIND_MENU" "$_k" "${VERIFY_ESP_LISTING:-}" \
+            || gate_miss boot "rEFInd config has no entry targeting $_k (loader+initrd under /ncz/$_k-<hash>-<hash>/ present on the ESP, or legacy vmlinuz-$_k)"
+    done
+    if [ -n "$_expected_default" ]; then
+        grep -Eq '^[[:space:]]*default_selection[[:space:]]+"[^"]*'"$_expected_default"'[^"]*"' "$VERIFY_REFIND_MENU" \
+            || gate_miss boot "rEFInd default does not select $_flavour KVER $_expected_default"
+    fi
+else
+    gate_miss boot "installed rEFInd config was not supplied; cannot verify both kernel entries and flavour default"
+fi
+
 # --- (amd64 NPU) Intel NPU stack ------------------------------------------
 # The amd64 desktop's accelerator is the Intel NPU (class-1200 PCI 8086:ad1d on
 # Arrow Lake / Core Ultra 200), not the CIX one -- the arm64 SSDT machinery
 # above has nothing to do with it. The only hardware that can prove it is
-# a test machine (.68, Core Ultra 7 265: driver bound, /dev/accel/accel0, the four
-# *-npu packages, Level Zero enumerating 2 drivers) and a build host (.61, same
-# device on a Proxmox host). the build hosts have no class-1200 device, so
+# an Intel test host (Core Ultra 7 265: driver bound, /dev/accel/accel0, the four
+# *-npu packages, Level Zero enumerating 2 drivers) and an amd64 test host (same
+# device on a Proxmox host). a build host/an amd64 build host/an arm64 build host have no class-1200 device, so
 # a KVM gate can never test the NPU itself. What it CAN test is that the image
 # carries the pieces, so a build cannot silently drop them:
 #   * the kernel's intel_vpu driver
 #   * the NPU firmware (intel/vpu/*.bin -- present even on hosts with no NPU,
-#     measured on a test machine .70, so its absence is unconditionally wrong)
+#     measured on a Dell test laptop, so its absence is unconditionally wrong)
 #   * the userspace delivery mechanism (helper + deferred timer), because NPU
 #     userspace is installed CONDITIONALLY on the target
 #   * the NVIDIA/CUDA payload, without which 54-gpu-accel records
-#     'failed:keyring-not-staged' and installs no driver at all (a build host .61)
+#     'failed:keyring-not-staged' and installs no driver at all (an amd64 test host)
 # NOTE: this section must not use KVER/MODDEP/mod_path -- those live in the
 # arm64 branch above and are unset on amd64 (first run of this check died with
 # 'mod_path: command not found' / 'KVER: unbound variable').
@@ -545,7 +787,7 @@ for _u in /usr/local/sbin/ncz-intel-accel-setup /etc/systemd/system/ncz-intel-ac
     exists "$_u" && echo "[verify-target]     present: $_u" || echo "[verify-target]     absent (expected on a host without Intel accelerators): $_u"
 done
 # NVIDIA/CUDA payload: it must be ON THE MEDIUM, or 54-gpu-accel stops at
-# 'failed:keyring-not-staged' and no driver is installed (a build host .61, RTX 5060).
+# 'failed:keyring-not-staged' and no driver is installed (an amd64 test host, RTX 5060).
 exists /usr/local/lib/cix-installer/assets/nvidia/cuda-keyring_1.1-1_all.deb \
     || gate_miss nvidia "/usr/local/lib/cix-installer/assets/nvidia/cuda-keyring_1.1-1_all.deb (without it 54-gpu-accel cannot add the CUDA repo)"
 exists /usr/local/lib/cix-installer/assets/nvidia/ncz-cuda-setup \
@@ -641,6 +883,216 @@ if fetch /var/lib/dpkg/status "$TMP/dpkg-status"; then
 else
     gate_miss browser "/var/lib/dpkg/status unreadable"
 fi
+# Animated Iride launcher icons (post-install/61-chromium-icon.sh). First amd64 hardware install (2026-11-24): the hook
+# was Sky1-only, so the amd64 desktop had none. Chrome's on every arch, NCZ Chromium's on Sky1.
+if [ "$V_DESKTOP" = 1 ]; then
+    _icons="google-chrome"; [ "$ARCH" = arm64 ] && _icons="$_icons chromium-ncz-sky1"
+    for _ic in $_icons; do
+        if exists "/usr/share/icons/hicolor/scalable/apps/$_ic.iride"; then
+            echo "[verify-target]     icon: $_ic.iride installed"
+        else
+            gate_miss browser "no animated icon /usr/share/icons/hicolor/scalable/apps/$_ic.iride (post-install/61-chromium-icon.sh)"
+        fi
+    done
+fi
+
+# --- (menu-gfx) the installed rEFInd menu is graphical, on both architectures ----------------------
+# First hardware install (2026-11-24): the installed ESP had no icons/ and no themes/, and the menu preamble had no
+# `resolution max` / `use_graphics_for`, so rEFInd forced text mode ("Icons directory doesn't exist; setting
+# textonly = TRUE!"). The gates only booted the default entry, so nothing noticed. rEFInd reads icons/ and themes/
+# next to refind.conf (EFI/BOOT); `resolution max` is the rule on a T2 Mac's single-mode GOP (a pinned W H breaks).
+echo "[verify-target] (menu-gfx) installed rEFInd menu is graphical"
+if [ -n "${VERIFY_REFIND_MENU:-}" ] && [ -s "$VERIFY_REFIND_MENU" ]; then
+    if grep -Eq '^[[:space:]]*textonly([[:space:]]|$)' "$VERIFY_REFIND_MENU"; then
+        gate_miss menu "the installed rEFInd menu carries 'textonly'"
+    fi
+    grep -Eqx '[[:space:]]*resolution[[:space:]]+max[[:space:]]*' "$VERIFY_REFIND_MENU" \
+        || gate_miss menu "the installed rEFInd menu lacks 'resolution max' (rEFInd keeps the firmware default mode)"
+    if grep -E '^[[:space:]]*resolution[[:space:]]+[0-9]' "$VERIFY_REFIND_MENU" >/dev/null; then
+        gate_miss menu "the installed rEFInd menu pins a resolution (breaks single-mode GOPs); use 'resolution max'"
+    fi
+    grep -Eq '^[[:space:]]*use_graphics_for[[:space:]].*\blinux\b' "$VERIFY_REFIND_MENU" \
+        || gate_miss menu "the installed rEFInd menu lacks 'use_graphics_for linux,...' (the GOP mode is lost at the kernel handoff)"
+    if [ -n "${VERIFY_ESP_LISTING:-}" ] && [ -s "$VERIFY_ESP_LISTING" ]; then
+        for _gf in efi/boot/icons/boot_linux.png efi/boot/themes/cygnus/theme.conf efi/boot/themes/cygnus/background-1920x1080.png; do
+            tr 'A-Z' 'a-z' < "$VERIFY_ESP_LISTING" | sed 's#^::/##' | grep -qx "$_gf" \
+                || gate_miss menu "the installed ESP lacks $_gf (rEFInd would force textonly / lose the theme)"
+        done
+    else
+        gate_miss menu "no ESP file listing supplied; cannot verify the icons/ and themes/ trees"
+    fi
+    if [ -n "${VERIFY_REFIND_POINTER:-}" ] && [ -s "$VERIFY_REFIND_POINTER" ]; then
+        grep -qx 'include themes/cygnus/theme.conf' "$VERIFY_REFIND_POINTER" \
+            || gate_miss menu "refind.conf does not include themes/cygnus/theme.conf"
+    fi
+fi
+
+
+# --- (menu-icon) every NCZ menuentry names the branded icon, and it is on the ESP ----------------
+# Operator 2026-11-25: the installed menu drew the stock OS-icon set (the penguin). No NCZ menuentry
+# named an `icon`, so rEFInd guessed the OS from the loader path and picked icons/os_linux.png.
+# assets/refind/cygnus/os_ncz.png was on the ESP but nothing referenced it. Every generated NCZ
+# entry must now name a branded file that is really on the ESP and is NOT one of the stock icons.
+# The parsing lives in build/lib/refind-icon-gate.sh so the static checks and this gate agree.
+echo "[verify-target] (menu-icon) every NCZ entry names the branded icon"
+if [ -n "${VERIFY_REFIND_MENU:-}" ] && [ -s "$VERIFY_REFIND_MENU" ]; then
+    if [ -z "${VERIFY_ESP_LISTING:-}" ] || [ ! -s "$VERIFY_ESP_LISTING" ]; then
+        gate_miss menu "no ESP file listing supplied; cannot verify the entry icons are on the ESP"
+    else
+        # shellcheck source=lib/refind-icon-gate.sh
+        . "$HERE_VT/lib/refind-icon-gate.sh"
+        _icon_misses="$(ncz_refind_icon_misses "$VERIFY_REFIND_MENU" "$VERIFY_ESP_LISTING")" \
+            || gate_miss menu "the rEFInd icon gate could not read its inputs"
+        if [ -n "$_icon_misses" ]; then
+            while IFS= read -r _im; do
+                [ -n "$_im" ] && gate_miss menu "$_im"
+            done <<< "$_icon_misses"
+        fi
+    fi
+fi
+
+
+# --- (rescue-kernel) Rescue and Rescue Partition boot the RECOVERY kernel ------------------------
+# Policy (assets/kernel/KERNEL-LINES RECOVERY_LINE = stable): the recovery kernel is the same on every flavour and arch. The
+# first hardware install (2026-11-24) booted the 7.4 DEFAULT pair from both rescue entries on a desktop while the rescue
+# partition carries the 7.3.5 module tree, and no gate booted or even read those entries.
+echo "[verify-target] (rescue-kernel) rescue entries name the recovery kernel"
+if [ -n "${VERIFY_REFIND_MENU:-}" ] && [ -s "$VERIFY_REFIND_MENU" ]; then
+    # shellcheck source=lib/kernel-lines.sh
+    . "$HERE_VT/lib/kernel-lines.sh"
+    _rec="$(ncz_kl_recovery_kver "$ARCH")" || _rec=""
+    if [ -z "$_rec" ]; then
+        gate_miss rescue "cannot resolve the recovery kernel for $ARCH from KERNEL-LINES"
+    else
+        _resc="$(awk '
+            /^[[:space:]]*menuentry[[:space:]]/ { t = $0; sub(/^[^"]*"/, "", t); sub(/".*$/, "", t); title = t; next }
+            /^[[:space:]]*loader[[:space:]]/ && title ~ /^NCZ-OS Rescue( Partition)?( \(Magnetar Server\))?$/ { print title "\t" $2 }
+        ' "$VERIFY_REFIND_MENU")"
+        if [ -z "$_resc" ]; then
+            gate_miss rescue "the installed menu has no 'NCZ-OS Rescue' / 'NCZ-OS Rescue Partition' entry"
+        else
+            while IFS="$(printf '\t')" read -r _rt _rl; do
+                _rk="$(printf '%s' "$_rl" | sed -nE 's#^/ncz/(.+)-[0-9a-f]{64}-[0-9a-f]{64}/.*#\1#p; s#.*/vmlinuz-([A-Za-z0-9._+-]+)$#\1#p' | head -1)"
+                if [ "$_rk" = "$_rec" ]; then
+                    echo "[verify-target]     '$_rt' boots the recovery kernel $_rec"
+                else
+                    gate_miss rescue "'$_rt' boots '${_rk:-$_rl}', not the recovery kernel $_rec (rescue-partition modules are $_rec's)"
+                fi
+            done <<RESC_EOF
+$_resc
+RESC_EOF
+        fi
+        # the kernel the rescue partition carries (72-rescue-partition.sh records it as KVER= in RESCUE_READY)
+        if fetch /usr/local/lib/cix-installer/RESCUE_READY "$TMP/rescue_ready2"; then
+            _pk="$(sed -n 's/^KVER=//p' "$TMP/rescue_ready2" | head -1)"
+            [ "$_pk" = "$_rec" ] \
+                && echo "[verify-target]     the rescue partition carries $_rec" \
+                || gate_miss rescue "the rescue partition carries '${_pk:-unknown}', not the recovery kernel $_rec"
+        fi
+    fi
+fi
+
+# --- (sinty) the Sinty scheduler service follows the default kernel ---------------------------
+# post-install/91-ncz-sinty-scheduler.sh wires sinty-schedd only on a Desktop target whose default kernel line
+# (KERNEL-LINES) is 7.4.x, carries sinty_scheduler AND actually staged the daemon; anywhere else it installs
+# nothing. Same rule as build/check-sinty-scheduler-image.sh (WIRED requires the daemon), read here from the
+# installed image. When the kernel/module condition holds but the daemon is missing, the hook failed to stage
+# the payload: report it as not wired, with a daemon-missing message, not as a bare missing-file failure.
+echo "[verify-target] (sinty) scheduler service"
+_sv_variant=desktop
+if fetch /usr/local/lib/cix-installer/BUILD_VARIANT "$TMP/sinty.variant"; then
+    _sv_variant="$(tr -d ' \t\r\n' < "$TMP/sinty.variant")"
+fi
+_sv_kver=""
+if fetch /usr/local/lib/cix-installer/assets/kernel/KERNEL-LINES "$TMP/sinty.lines"; then
+    _sv_line="$(sed -n "s/^DEFAULT_LINE_${_sv_variant}=//p" "$TMP/sinty.lines" | head -1 | tr -d ' \t\r\n')"
+    [ -z "$_sv_line" ] || _sv_kver="$(sed -n "s/^KVER_${_sv_line}_${ARCH}=//p" "$TMP/sinty.lines" | head -1 | tr -d ' \t\r\n')"
+fi
+_sv_module=0
+case "$_sv_kver" in
+    7.4.*)
+        if [ "$_sv_variant" = desktop ] && fetch "/usr/lib/modules/$_sv_kver/modules.dep" "$TMP/sinty.dep" \
+           && grep -Eq '(^|/)sinty_scheduler\.ko(\.[a-z0-9]+)?:' "$TMP/sinty.dep"; then
+            _sv_module=1
+        fi ;;
+esac
+_sv_wired=0
+[ "$_sv_module" = 1 ] && exists /usr/libexec/sinty-schedd && _sv_wired=1
+if [ "$_sv_wired" = 1 ]; then
+    for _sv_f in /usr/libexec/sinty-schedd /usr/lib/systemd/system/sinty-schedd.service \
+                 /usr/share/dbus-1/system-services/dev.sinty.Scheduler.service \
+                 /usr/share/dbus-1/system.d/dev.sinty.Scheduler.conf \
+                 /usr/share/polkit-1/actions/dev.sinty.scheduler.policy \
+                 /usr/share/sinty-scheduler/fsync-heavy.conf /usr/sbin/ncz-performance \
+                 /usr/lib/ncz/ncz-performance-conf.sh \
+                 /etc/ncz/performance.conf; do
+        exists "$_sv_f" || gate_miss sinty "$_sv_f (default kernel $_sv_kver carries sinty_scheduler)"
+    done
+    if fetch /etc/ncz/performance.conf "$TMP/sinty.conf" && grep -qx 'scheduler_service=disabled' "$TMP/sinty.conf"; then
+        echo "[verify-target]     scheduler service disabled by /etc/ncz/performance.conf"
+    else
+        exists /etc/systemd/system/graphical.target.wants/sinty-schedd.service \
+            || gate_miss sinty "graphical.target does not want sinty-schedd.service"
+    fi
+    echo "[verify-target]     wired for default kernel $_sv_kver"
+else
+    if [ "$_sv_module" = 1 ] && ! exists /usr/libexec/sinty-schedd; then
+        gate_miss sinty "default kernel $_sv_kver carries sinty_scheduler, but /usr/libexec/sinty-schedd is missing (the hook ran without staging the daemon)"
+    fi
+    if exists /usr/libexec/sinty-schedd; then
+        gate_miss sinty "/usr/libexec/sinty-schedd is installed, but variant=$_sv_variant default kernel=${_sv_kver:-unknown} must not carry it"
+    fi
+    echo "[verify-target]     not wired (variant=$_sv_variant, default kernel ${_sv_kver:-unknown})"
+fi
+
+# --- (iv-a) a regular account exists, unlocked, and the greeter will list it ----------------
+# First hardware install (2026-11-24): the default username "ncz" collided with a system group of the image, adduser
+# refused, d-i went on, and the greeter showed the literal "user" (it lists getpwent() rows with 1000 <= uid < 65000
+# and a shell that is not nologin/false). No gate looked, so every gate was green. Same filter here.
+# VERIFY_EXPECT_USER / VERIFY_EXPECT_PASSWORD (set by the KVM gate from the answers it installed with) tighten it:
+# that exact account, and its shadow hash really verifies the password (glibc crypt through perl; yescrypt ok).
+# VERIFY_EXPECT_LOCKED=1: the install chose no password, so a locked hash is the expected state.
+echo "[verify-target] (iv-a) regular account"
+if fetch /etc/passwd "$TMP/passwd"; then
+    ACCT="$(awk -F: '$3 >= 1000 && $3 < 65000 && $7 !~ /nologin|\/false/ {print $1; exit}' "$TMP/passwd")"
+    if [ -z "$ACCT" ]; then
+        gate_miss account "no regular account in /etc/passwd (uid 1000..64999 with a login shell): the greeter would list nobody and show the literal 'user'"
+    else
+        echo "[verify-target]     regular account: $ACCT"
+        _want="${VERIFY_EXPECT_USER:-$ACCT}"
+        if ! awk -F: -v u="$_want" '$1 == u && $3 >= 1000 && $3 < 65000 && $7 !~ /nologin|\/false/ {f = 1} END {exit !f}' "$TMP/passwd"; then
+            gate_miss account "expected account '$_want' is missing or not a login account (accounts: $(awk -F: '$3 >= 1000 && $3 < 65000 {printf "%s ", $1}' "$TMP/passwd"))"
+        elif fetch /etc/shadow "$TMP/shadow"; then
+            _hash="$(awk -F: -v u="$_want" '$1 == u {print $2; exit}' "$TMP/shadow")"
+            case "$_hash" in
+                ''|'!'*|'*'*)
+                    if [ "${VERIFY_EXPECT_LOCKED:-0}" = 1 ]; then
+                        echo "[verify-target]     $_want is locked, as expected (no password was chosen)"
+                    else
+                        gate_miss account "$_want has no usable password hash in /etc/shadow (locked: ${_hash:-empty}); nobody can log in"
+                    fi ;;
+                *)
+                    echo "[verify-target]     $_want password hash scheme: ${_hash%"${_hash#\$*\$}"}"
+                    if [ -n "${VERIFY_EXPECT_PASSWORD:-}" ]; then
+                        if command -v perl >/dev/null 2>&1; then
+                            _calc="$(VERIFY_PW="$VERIFY_EXPECT_PASSWORD" perl -e 'print crypt($ENV{VERIFY_PW}, $ARGV[0])' "$_hash" 2>/dev/null)"
+                            if [ "$_calc" = "$_hash" ]; then
+                                echo "[verify-target]     $_want: the installed password verifies against the shadow hash"
+                            else
+                                gate_miss account "$_want: the password the install was given does NOT verify against its /etc/shadow hash"
+                            fi
+                        else
+                            echo "[verify-target]     (perl absent on this host: password verification skipped)"
+                        fi
+                    fi ;;
+            esac
+        else
+            gate_miss account "cannot read /etc/shadow to check the password of $_want"
+        fi
+    fi
+else
+    gate_miss account "cannot read /etc/passwd"
+fi
 
 # --- (iv-b) first user has working sudo ------------------------------------------------
 # user-setup runs `apt-get install sudo` in the target; when the media index could not
@@ -727,9 +1179,9 @@ if [ "$ARCH" = arm64 ] && [ "$V_DESKTOP" = 1 ]; then
 # stock Google Chrome on arm64 has no such patches. mpv follows what is installed.
 echo "[verify-target] (v) media stack (V4L2 on the VPU; VA-API optional)"
 if [ -s "$TMP/load-modules.sh" ] && grep -q 'video-cixenc0' "$TMP/load-modules.sh"; then
-    echo "[verify-target]     /usr/bin/load-modules.sh also creates /dev/video-cixenc0"
+    echo "[verify-target]     $LOADER also creates /dev/video-cixenc0"
 else
-    gate_miss vpu "/usr/bin/load-modules.sh with the video-cixenc0 symlink logic (encode node)"
+    gate_miss vpu "$LOADER with the video-cixenc0 symlink logic (encode node)"
 fi
 if fetch /etc/mpv/mpv.conf "$TMP/mpv.conf" && grep -q '^hwdec=' "$TMP/mpv.conf"; then
     HW="$(grep -m1 '^hwdec=' "$TMP/mpv.conf")"

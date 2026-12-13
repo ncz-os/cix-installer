@@ -28,7 +28,6 @@ trap 'rm -rf "$W"' EXIT
 PASS=0; FAIL=0
 ok()  { echo "  PASS  $1"; PASS=$((PASS + 1)); }
 nok() { echo "  FAIL  $1"; FAIL=$((FAIL + 1)); }
-extract_between() { awk -v b="$2" -v e="$3" '$0 ~ b {f=1; next} $0 ~ e {f=0} f' "$1"; }
 
 echo "=== 1. installer rEFInd entries (amd64 has nouveau.runpm=0, arm64 not) ==="
 if (cd "$ROOT/build/iso/tests" && python3 test_refind_nouveau_runpm.py > "$W/py.log" 2>&1); then
@@ -37,39 +36,13 @@ else
     nok "build-refind-esp.py entry test failed:"; sed 's/^/        /' "$W/py.log"
 fi
 
-echo "=== 2. installed system rEFInd cmdline ==="
-SRC="$ROOT/assets/refind/ncz-refind-refresh-amd64.sh"
-extract_between "$SRC" 'NCZ-NOUVEAU-RUNPM-BEGIN' 'NCZ-NOUVEAU-RUNPM-END' > "$W/nv.sh"
-extract_between "$SRC" 'NCZ-DEFAULT-OPTIONS-BEGIN' 'NCZ-DEFAULT-OPTIONS-END' > "$W/region.sh"
-if [ -s "$W/nv.sh" ] && [ -s "$W/region.sh" ]; then
-    # shellcheck disable=SC2034  # inputs of the sourced option-assembly region
-    out=$(
-        STABLE_AVAILABLE=1 ROOT_OPTS="root=PARTUUID=x rw" SPLASH="quiet" RESCUEPART_PARTUUID=y
-        ncz_is_t2_hardware() { return 1; }
-        STABLE_CMDLINE_BASE="console=ttyS0,115200 console=tty0 systemd.condition_first_boot=false audit_backlog_limit=8192"
-        . "$W/nv.sh"; . "$W/nv.sh"; . "$W/nv.sh"   # idempotent
-        . "$W/region.sh"
-        printf 'S=%s\nC=%s\nR=%s\n' "$STABLE_OPTIONS" "$STABLE_CONSOLE_OPTIONS" "$RESCUE_OPTIONS"
-    )
-    s=$(printf '%s\n' "$out" | sed -n 's/^S=//p'); c=$(printf '%s\n' "$out" | sed -n 's/^C=//p')
-    r=$(printf '%s\n' "$out" | sed -n 's/^R=//p')
-    n=$(printf '%s\n' "$s" | tr ' ' '\n' | grep -cx 'nouveau.runpm=0')
-    [ "$n" = 1 ] && ok "default entry carries nouveau.runpm=0 exactly once after 3 refreshes" || nok "default entry has it $n times: $s"
-    n=$(printf '%s\n' "$c" | tr ' ' '\n' | grep -cx 'nouveau.runpm=0')
-    [ "$n" = 1 ] && ok "console entry carries nouveau.runpm=0 exactly once" || nok "console entry has it $n times: $c"
-    case " $r " in *" module_blacklist="*nouveau*) ok "rescue entry blacklists nouveau outright" ;; *) nok "rescue entry lost its nouveau blacklist: $r" ;; esac
-    # the block runs before any entry is assembled
-    nl=$(grep -n 'NCZ-NOUVEAU-RUNPM-BEGIN' "$SRC" | head -1 | cut -d: -f1)
-    ol=$(grep -n 'NCZ-DEFAULT-OPTIONS-BEGIN' "$SRC" | head -1 | cut -d: -f1)
-    [ "$nl" -lt "$ol" ] && ok "cmdline block precedes option assembly" || nok "cmdline block after option assembly ($nl >= $ol)"
+if python3 "$ROOT/build/test-esp-refresh.py" EspRefreshTests.test_amd64_hardware_boot_options > "$W/refresh.log" 2>&1; then
+    ok "packaged writer sets nouveau.runpm=0 for normal amd64 boot"
 else
-    nok "ncz-refind-refresh-amd64.sh: NCZ-NOUVEAU-RUNPM or NCZ-DEFAULT-OPTIONS markers missing"
+    nok "packaged writer option test failed"; cat "$W/refresh.log"
 fi
-if grep -q 'nouveau' "$ROOT/assets/refind/ncz-refind-refresh.sh"; then
-    nok "arm64 refresh script mentions nouveau"
-else
-    ok "arm64 refresh script (ncz-refind-refresh.sh) never carries nouveau options"
-fi
+
+extract_between() { awk -v b="$2" -v e="$3" '$0 ~ b {f=1; next} $0 ~ e {f=0} f' "$1"; }
 
 echo "=== 3. late.sh writes the modprobe.d file on amd64 only, before run-all ==="
 LATE="$ROOT/preseed/late.sh"

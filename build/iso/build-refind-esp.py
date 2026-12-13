@@ -124,8 +124,8 @@ def image_variant() -> str:
     """NCZ_VARIANT of this image build (build/build-installer-image.sh exports it;
     unset = desktop, the historical default)."""
     v = os.environ.get("NCZ_VARIANT", "desktop").strip().lower() or "desktop"
-    if v not in ("desktop", "server"):
-        raise SystemExit(f"NCZ_VARIANT must be desktop or server, got {v!r}")
+    if v not in ("desktop", "server", "converged"):
+        raise SystemExit(f"NCZ_VARIANT must be desktop, server or converged, got {v!r}")
     return v
 
 
@@ -377,8 +377,7 @@ AMD64_RESCUE_OPTIONS = f"{_PC_RESCUE_OPTIONS} {AMD64_NOUVEAU_OPTIONS}"
 # lookup, which the supplier check honours regardless of fw_devlink.  The real
 # fix is a kernel rebuild (meta-cix fix/sky1-pcie-reg-fixed-defer-20261006).
 # Until then the installer uses the installed system's own PCIe mode
-# (assets/refind/ncz-refind-refresh.sh NEXT_CMDLINE_EXTRA, the mode the 7.2.6
-# installed boots with a working NIC used): with sky1_pcie_native=off the
+# from ncz-boot-refresh. With sky1_pcie_native=off the
 # native Sky1 PCIe platform devices are not created, so the firmware-created
 # links have nothing to hold back and the standard ACPI PCIe host path takes
 # over.  EXPERIMENT, unproven on 7.3.0-rc6 metal: confirm on the O6N.
@@ -454,18 +453,21 @@ menuentry "{info_line}" {{
 menuentry "NCZ-OS Installer -- Install" {{
     loader /linux
     initrd /initrd.gz
+    icon {icon}
     options "{install_options}"
 }}
 
 menuentry "NCZ-OS Installer -- Install (expert)" {{
     loader /linux
     initrd /initrd.gz
+    icon {icon}
     options "{expert_options}"
 }}
 
 menuentry "NCZ-OS Installer -- Rescue mode" {{
     loader /linux
     initrd /initrd.gz
+    icon {icon}
     options "{rescue_options}"
 }}
 
@@ -478,8 +480,7 @@ menuentry "NCZ-OS Installer -- Reinstall (preserve installed system)" {{
 # arm64 netboot: same layout as amd64, EXCEPT the serial console. Sky1
 # real hardware (O6N) exposes its debug UART as ttyAMA0 (PL011), not the
 # 8250-style ttyS0 that amd64/T2 hardware uses -- confirmed both by the
-# working post-install rEFInd generator (assets/refind/ncz-refind-refresh.sh,
-# which already correctly emits console=ttyAMA0,115200 for arm64) and by a
+# ncz-boot-refresh package and by a
 # real O6N boot test on 2026-09-25: REFIND_CONF_TEXT_ARM64_TEMPLATE used to
 # be a bare alias of the amd64 template (console=ttyS0,115200n8), so ttyS0
 # never bound as a console on real Sky1 hardware -- the kernel booted fine
@@ -533,8 +534,7 @@ REFIND_CONF_TEXT_AMD64_FULL_TEMPLATE = REFIND_CONF_TEXT_TEMPLATE
 # (single 3584x2240 mode) it selects that one mode; on a PC it selects the
 # largest mode the firmware GOP reports. It still explicitly programs a real
 # GOP mode before the kernel, which is what keeps the d-i framebuffer stride-
-# consistent (the HP OmniDesk left-third fix). This also matches the installed-
-# system generator (assets/refind/ncz-refind-refresh-amd64.sh) and
+# consistent (the HP OmniDesk left-third fix). ncz-boot-refresh and
 # docs/REFIND-THEME.md, which already use `resolution max` and explicitly
 # reject pinning a resolution.
 #
@@ -589,18 +589,21 @@ menuentry "{info_line}" {{
 menuentry "NCZ-OS Installer -- Install" {{
     loader /linux
     initrd /initrd.gz
+    icon {icon}
     options "{install_options}"
 }}
 
 menuentry "NCZ-OS Installer -- Install (expert)" {{
     loader /linux
     initrd /initrd.gz
+    icon {icon}
     options "{expert_options}"
 }}
 
 menuentry "NCZ-OS Installer -- Rescue mode" {{
     loader /linux
     initrd /initrd.gz
+    icon {icon}
     options "{rescue_options}"
 }}
 
@@ -663,9 +666,35 @@ THEME_REQUIRED_FILES = (
 # relative to its own directory (SelfDir), exactly like refind.conf itself,
 # so the themes/cygnus/ tree MUST be written next to refind.conf at BOTH
 # SelfDir candidates -- EFI/BOOT/ for the El Torito fallback launch and
-# EFI/REFIND/ for the installed path. The installed-system refresh scripts
-# (assets/refind/ncz-refind-refresh*.sh) use the same relative layout.
+# EFI/REFIND/ for the installed path.
 THEME_ESP_DIR = Path("themes") / "cygnus"
+
+
+# The branded entry icon every installer menuentry names. rEFInd's `icon` is
+# resolved from the rEFInd install directory (SelfDir) unless the value starts
+# with a slash, in which case it is absolute from the ESP root
+# (docs/refind/configfile.html, the `icon` keyword; refind/main.c
+# TokenizePath()). The absolute form is what this layout needs: the same
+# refind.conf is written under BOTH SelfDir candidates (EFI/BOOT/ and
+# EFI/REFIND/) but the theme -- and so os_ncz.png -- is only staged under
+# EFI/BOOT/, so the relative "themes/cygnus/os_ncz.png" would resolve under
+# EFI/REFIND/ to a file that does not exist and rEFInd would fall back to
+# guessing the stock OS icon. The icon lives inside the theme tree, the same
+# place the installed-system refresh keeps it (ncz-boot-refresh), so there is
+# exactly one branded icon file on the ESP.
+ENTRY_ICON = "/EFI/BOOT/" + THEME_ESP_DIR.as_posix() + "/os_ncz.png"
+
+
+def entry_icon() -> str:
+    """The `icon` value for the installer entries; fails closed when the
+    tracked art is gone, so a build can never emit a refind.conf that names a
+    file the ESP will not carry."""
+    source = theme_source_dir() / "os_ncz.png"
+    if not source.is_file():
+        raise FileNotFoundError(
+            f"installer entries need the branded rEFInd icon; missing: {source}"
+        )
+    return ENTRY_ICON
 
 
 # OVMF's startup.nsh. When the firmware boots the EFI Internal Shell from
@@ -736,6 +765,7 @@ def build_esp_dir(esp_root: Path, refind_src: Path, arch: str,
         # REFIND_CONF_TEXT_AMD64_GRAPHICS_TEMPLATE for the HP OmniDesk rationale.
         conf_text = REFIND_CONF_TEXT_AMD64_GRAPHICS_TEMPLATE.format(
             info_line=info_line,
+            icon=entry_icon(),
             theme_include=theme_include_block(theme),
             install_options=options_with_build_id(AMD64_INSTALL_OPTIONS, build_id),
             expert_options=options_with_build_id(AMD64_EXPERT_OPTIONS, build_id),
@@ -748,6 +778,7 @@ def build_esp_dir(esp_root: Path, refind_src: Path, arch: str,
         refind_loader = "refind_aa64.efi"
         conf_text = REFIND_CONF_TEXT_ARM64_TEMPLATE.format(
             info_line=info_line,
+            icon=entry_icon(),
             theme_include=theme_include_block(theme),
             install_options=options_with_build_id(ARM64_INSTALL_OPTIONS, build_id),
             expert_options=options_with_build_id(ARM64_EXPERT_OPTIONS, build_id),
@@ -827,12 +858,28 @@ def build_esp_dir(esp_root: Path, refind_src: Path, arch: str,
                 shutil.rmtree(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(str(theme_src), str(dest))
-        # theme.conf's os_ncz.png is the same entry icon the installed-system
-        # refresh installs as ncz.png (assets/refind/ncz-refind-refresh*.sh);
-        # the installer entries carry no `icon` line, so nothing points at it
-        # here -- it ships because it is part of the theme directory the
-        # refresh contract describes, and because a later icon line then has
-        # the art already present.
+            # Fail closed if the copy did not land: without the icon file the
+            # generated entries would name a path that is not on the ESP, and
+            # rEFInd would fall back to the stock penguin.
+            if not (dest / "os_ncz.png").is_file():
+                raise FileNotFoundError(
+                    f"the branded rEFInd icon was not copied into {dest}; "
+                    "refusing to ship a refind.conf that names a missing file"
+                )
+    else:
+        # The entries name the branded icon (ENTRY_ICON) in BOTH theme modes,
+        # so with the theme tree off only that one file is staged -- at exactly
+        # the path the `icon` lines resolve to. A refind.conf that names a file
+        # the ESP does not carry would silently fall back to the stock penguin,
+        # which is the defect this stage exists to prevent.
+        icon_src = theme_source_dir() / "os_ncz.png"
+        if not icon_src.is_file():
+            raise FileNotFoundError(
+                f"installer entries need the branded rEFInd icon; missing: {icon_src}"
+            )
+        icon_dest_dir = boot_dir / THEME_ESP_DIR
+        icon_dest_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(icon_src), str(icon_dest_dir / "os_ncz.png"))
 
     if arch == "amd64":
         # rEFInd silently forces text-only mode when it cannot find an icons

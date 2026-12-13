@@ -89,6 +89,15 @@ mkdir -p "$STAGE/DEBIAN"
 tar -C "$STAGE" -xzf "$TGZ"
 test -x "$STAGE/opt/singularity/bin/singularity-desktop"
 test -x "$STAGE/opt/singularity/bin/singularity-labwc-session"
+# iride animated-icon runtime: build-singularity.sh stages /usr/lib/libiride.so*
+# into opt/singularity/lib. The .deb must carry it, or the desktop cannot render
+# its animated icons. Fail closed rather than package a payload without it.
+_iride_libs=()
+for _lib in "$STAGE/opt/singularity/lib/"libiride.so*; do
+    [ -e "$_lib" ] && _iride_libs+=("$_lib")
+done
+[ "${#_iride_libs[@]}" -gt 0 ] || {
+    echo "ERROR: payload is missing libiride.so* (iride animated icons not staged)" >&2; exit 1; }
 
 # Depends: is derived from THIS payload's ELF closure on every build, never a
 # hand-kept list. The old literal list (18 entries) omitted libraries the

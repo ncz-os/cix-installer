@@ -48,7 +48,7 @@ done
 [ "$FAIL" != 0 ] && { printf 'RESULT: PASS=%d FAIL=%d\n' "$PASS" "$FAIL"; exit 1; }
 
 binds_for() { ncz_container_mounts_for_stage "$1"; }
-# NOTE: never `binds_for ... | grep -q` here.  With `set -o pipefail`, grep -q
+# NOTE: never `binds_for ... | grep >/dev/null` here.  With `set -o pipefail`, grep -q
 # exits as soon as it matches and closes the pipe, so the writer dies of
 # SIGPIPE (exit 141) in a race -- a flaky FAIL on multi-line bind lists.
 # Capture first, then grep the captured text via a herestring (no pipe).
@@ -95,7 +95,7 @@ if grep -q 'ncz_container_mounts_for_stage' <<<"$T2_RUN"; then
 else
     bad "ncz_container_run does not use ncz_container_mounts_for_stage (two mount lists would drift)"
 fi
-if grep -n '\-v /dev:/dev' "$BIN" | grep -vq 'ncz_container_dev_bind_for_stage\|test-build-image-dev-bind'; then
+if grep -n '\-v /dev:/dev' "$BIN" | grep >/dev/null -v 'ncz_container_dev_bind_for_stage\|test-build-image-dev-bind'; then
     bad "a raw '-v /dev:/dev' survives outside ncz_container_dev_bind_for_stage"
 else
     ok "no raw '-v /dev:/dev' outside the single gate function"

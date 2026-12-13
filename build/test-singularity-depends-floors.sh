@@ -25,8 +25,14 @@ PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  PASS  $1"; }
 bad() { FAIL=$((FAIL+1)); echo "  FAIL  $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/        /'; }
 
-mkdir -p "$T/p/opt/singularity/bin"
+mkdir -p "$T/p/opt/singularity/bin" "$T/p/opt/singularity/lib"
 for b in singularity-desktop singularity-labwc-session; do printf '#!/bin/sh\nexit 0\n' > "$T/p/opt/singularity/bin/$b"; chmod 0755 "$T/p/opt/singularity/bin/$b"; done
+# iride runtime: build-singularity-deb.sh fail-closes when opt/singularity/lib
+# lacks libiride.so*, so the fixture payload must stage a plausible shared
+# object (build-singularity.sh copies the zig-built /usr/lib/libiride.so*).
+printf '\x7fELF\x02\x01\x01' > "$T/p/opt/singularity/lib/libiride.so.0.9.0"
+cp "$T/p/opt/singularity/lib/libiride.so.0.9.0" "$T/p/opt/singularity/lib/libiride.so"
+chmod 0755 "$T/p/opt/singularity/lib/libiride.so" "$T/p/opt/singularity/lib/libiride.so.0.9.0"
 tar -C "$T/p" -czf "$T/singularity-opt.tgz" opt
 SHA="$(sha256sum "$T/singularity-opt.tgz" | cut -d' ' -f1)"
 

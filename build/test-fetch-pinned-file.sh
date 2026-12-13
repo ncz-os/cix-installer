@@ -127,7 +127,7 @@ if [ "$rc" -ne 0 ] && [ "$(cat "$SENTINEL")" = "sentinel" ]; then
 else
     bad "download failure mishandled: rc=$rc" "$out"
 fi
-if find "$T/c6" -mindepth 1 | grep -q .; then
+if find "$T/c6" -mindepth 1 | grep >/dev/null .; then
     bad "leftover files in cache dir: $(find "$T/c6" -mindepth 1)"
 else
     ok "  no temp files left in the cache dir"

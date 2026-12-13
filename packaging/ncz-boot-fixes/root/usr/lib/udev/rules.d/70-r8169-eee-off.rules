@@ -1,0 +1,3 @@
+# RTL8125 2.5G link flaps Up<->Down with EEE enabled; disable EEE when an
+# r8169-driven NIC appears.
+ACTION=="add", SUBSYSTEM=="net", DRIVERS=="r8169", RUN+="/usr/lib/ncz/ncz-nic-eee-off %k"

@@ -1,0 +1,99 @@
+#!/bin/bash
+# ncz-performance-mode {on|off} — forces CPU out of deep idle states + performance
+# governor, and pins the GPU power domain always-on, while the Singularity
+# desktop session is active. Reversible.
+ACTION="$1"
+# Test hooks (defaults are the real values): NCZ_PERF_SYSFS relocates /sys,
+# NCZ_GPU_PIN_WAIT_SEC bounds the wait for the GPU nodes, NCZ_GPU_PIN_POLL_SEC
+# is the poll interval.
+SYS="${NCZ_PERF_SYSFS:-/sys}"
+GPU_WAIT="${NCZ_GPU_PIN_WAIT_SEC:-30}"
+GPU_POLL="${NCZ_GPU_PIN_POLL_SEC:-0.5}"
+write_if_writable() {
+  [ -w "$1" ] || return 0
+  printf '%s\n' "$2" > "$1"
+}
+# GPU pin (CIXH5000 only). The nodes do not exist until mali_kbase has bound,
+# and ncz-gpu-switcher (re)loads it well after sysinit, so the old
+# write-if-writable silently skipped on a fresh boot and the GPU stayed on
+# simple_ondemand at 72 MHz. Wait (bounded) for the driver and all three nodes,
+# write, READ BACK, and fail loud. NEVER touch CIXH4000 (the NPU): a
+# non-default devfreq governor write there panics the SoC. Only `performance`
+# is ever written to the GPU; simple_ondemand never.
+gpu_pin() {
+  local plat="$SYS/bus/platform/devices/CIXH5000:00"
+  local gov="$SYS/class/devfreq/CIXH5000:00/governor"
+  local genpd="$SYS/devices/genpd:0:CIXH5000:00/power/control"
+  local pctl="$SYS/devices/platform/CIXH5000:00/power/control"
+  local deadline=$((SECONDS + GPU_WAIT)) node bad="" got
+  if [ ! -e "$plat" ]; then
+    logger -t ncz-performance-mode "no CIXH5000 GPU platform device; GPU pin skipped"
+    return 0
+  fi
+  until [ -e "$plat/driver" ] && [ -e "$gov" ] && [ -e "$genpd" ] && [ -e "$pctl" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      logger -p daemon.err -t ncz-performance-mode "GPU pin FAILED: after ${GPU_WAIT}s driver_bound=$([ -e "$plat/driver" ] && echo yes || echo no) devfreq_governor=$([ -e "$gov" ] && echo present || echo absent) genpd_control=$([ -e "$genpd" ] && echo present || echo absent) platform_control=$([ -e "$pctl" ] && echo present || echo absent)"
+      echo "ncz-performance-mode: GPU nodes did not appear within ${GPU_WAIT}s" >&2
+      return 1
+    fi
+    sleep "$GPU_POLL"
+  done
+  for node in "$genpd:on" "$pctl:on" "$gov:performance"; do
+    { printf '%s\n' "${node##*:}" > "${node%:*}"; } 2>/dev/null
+    got=$(cat "${node%:*}" 2>/dev/null)
+    [ "$got" = "${node##*:}" ] || bad="$bad ${node%:*}(want ${node##*:}, got '${got}')"
+  done
+  if [ -n "$bad" ]; then
+    logger -p daemon.err -t ncz-performance-mode "GPU pin FAILED, readback mismatch:$bad"
+    echo "ncz-performance-mode: GPU pin readback mismatch:$bad" >&2
+    return 1
+  fi
+  logger -t ncz-performance-mode "GPU pinned and verified: devfreq governor=performance, genpd power/control=on, platform power/control=on"
+}
+if [ "$ACTION" = "on" ]; then
+  for c in "$SYS"/devices/system/cpu/cpu*/cpuidle/state2/disable; do
+    write_if_writable "$c" 1
+  done
+  for c in "$SYS"/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+    write_if_writable "$c" 1
+  done
+  for g in "$SYS"/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    write_if_writable "$g" performance
+  done
+  logger -t ncz-performance-mode "enabled: LPI-1/LPI-2 disabled, CPU governor=performance"
+  # Follow-up (not done): re-apply the GPU pin after resume from suspend, via a
+  # system-sleep hook like post-install/67-ncz-resume-modeset.sh.
+  gpu_pin || exit 1
+elif [ "$ACTION" = "off" ]; then
+  for c in "$SYS"/devices/system/cpu/cpu*/cpuidle/state2/disable; do
+    write_if_writable "$c" 0
+  done
+  for c in "$SYS"/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+    write_if_writable "$c" 0
+  done
+  for g in "$SYS"/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    write_if_writable "$g" schedutil
+  done
+  # THE GPU IS DELIBERATELY NOT RESTORED HERE (2026-08-11). This block used to
+  # write `simple_ondemand` to CIXH5000's devfreq and set both genpd
+  # power/control back to `auto`. All three are hazards:
+  #
+  #   1. devfreq governor write -- the same clk_round_rate NULL-deref class
+  #      documented above for CIXH4000 is also tracked in mali_kbase's OWN
+  #      devfreq path (mali-70012 port, "Crash #2"). This
+  #      ran on every logout, so a latent panic path shipped in the `off`
+  #      action of the very script written to avoid that panic elsewhere.
+  #   2. even when it does not crash, simple_ondemand is measurably broken on
+  #      this GPU: it stays pinned at 72 MHz of 1000 MHz (13.9x) even under a
+  #      sustained Vulkan workload. That is a severe performance regression
+  #      sold as a power saving.
+  #   3. re-enabling genpd gating re-arms part of the ORIGINAL input-stall root
+  #      cause -- see the 500-1200ms note at the top of this file. The pin is a
+  #      latency fix, not merely an idle-power choice.
+  #
+  # CPU policy is dynamic now (ncz-perf-activity); the GPU stays pinned.
+  logger -t ncz-performance-mode "disabled: CPU idle states + schedutil restored; GPU left pinned on purpose (devfreq/genpd hazards)"
+else
+  echo "usage: ncz-performance-mode {on|off}" >&2
+  exit 1
+fi

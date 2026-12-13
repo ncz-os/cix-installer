@@ -467,7 +467,12 @@ def cmd_check(ctx, args):
         if ib and ib != "manifest":
             for tok in installer_tokens(ib):
                 p = ctx.resolve(tok)
-                if not p.exists():
+                # a glob (manifests/installer-base*.pkgs) counts as present
+                # when at least one file matches it
+                present = p.exists() or (
+                    any(c in tok for c in "*?[")
+                    and any(p.parent.glob(p.name)))
+                if not present:
                     add("error", "row-installer",
                         f"row {name!r}: installed_by {tok!r} does not exist "
                         f"in the repo")

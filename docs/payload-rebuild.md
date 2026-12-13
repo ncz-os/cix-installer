@@ -69,4 +69,4 @@ the version traceable to `assets/singularity/upstream-pins.tsv`.
 
 - Build on a release host with the toolchain, not on STUDIO.
 - One build at a time per host; set a busy marker (`~/.config/hive-worker/busy.d/`).
-- Artifacts stay local / on the artifact store until the orchestrator publishes; no outward push.
+- Artifacts stay local / on the build store until the orchestrator publishes; no outward push.

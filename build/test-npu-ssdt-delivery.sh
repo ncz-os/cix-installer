@@ -591,26 +591,13 @@ else
 fi
 
 # --- T14: the ESP copy is what boots ------------------------------------
-echo "T14 rEFInd boots the ESP initrd: the sync must be wired for dracut"
-# MEASURED on the MS-R1 2026-10-28: a rebuilt /boot/initrd.img carrying the
-# SSDT had no effect because rEFInd's stanza points at /initrd.img-<ver> on
-# the ESP, which still held the install-day copy. 58-boot-hygiene.sh only
-# installed an initramfs-tools post-update hook, and this image uses dracut.
-BH="$REPO/post-install/58-boot-hygiene.sh"
-if grep -q 'ncz-sync-initrd-to-esp' "$BH"; then
-    ok "58-boot-hygiene installs ncz-sync-initrd-to-esp"
-else
-    no "58-boot-hygiene does not install the ESP initrd sync (dracut rebuilds never reach the bootloader)"
-fi
-grep -q 'etc/kernel/postinst.d/zz-ncz-refind-esp-sync' "$BH" \
-    && ok "kernel upgrades re-sync the ESP (postinst hook)" \
-    || no "no /etc/kernel/postinst.d hook: a kernel upgrade leaves the ESP stale"
-grep -q 'ncz-esp-initrd-sync.path' "$BH" \
-    && ok "rebuilds that bypass postinst are caught by the path unit" \
-    || no "no path unit: dracut -f / DKMS rebuilds leave the ESP stale"
-grep -q 'ESP copy' "$REPO/post-install/80-npu.sh" \
-    && ok "80-npu.sh verifies the ESP copy carries the SSDT" \
-    || no "80-npu.sh does not verify the ESP copy (it would pass while the board boots an old initrd)"
+echo "T14 rEFInd stages the initrd through the boot package"
+grep -Fq 'dpkg-trigger ncz-boot-refresh' "$REPO/packaging/ncz-boot-refresh/queue" \
+    && ok "the package queues ESP refreshes during kernel and initramfs transactions" \
+    || no "the package does not queue ESP refreshes"
+grep -Fq 'apt-get install -y ncz-boot-install' "$REPO/post-install/70-bootloader.sh" \
+    && ok "installer finalization installs boot setup after the NPU initrd rebuild" \
+    || no "boot setup missing from installer finalization"
 
 # --- summary ------------------------------------------------------------
 echo ""

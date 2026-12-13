@@ -100,8 +100,18 @@ EXTRA_SEED="${EXTRA_SEED:-$REPO/manifests/install-extra.pkgs}"
 } | sort -u > "$SEED"
 echo "  explicit seed: $(wc -l < "$SEED") packages"
 
+fix_debs="$TMP/fix-debs"
+NCZ_FIXES_OUT="$fix_debs" bash "$REPO/build/build-ncz-fixes-debs.sh"
+NCZ_BOOT_REFRESH_OUT="$fix_debs" bash "$REPO/build/build-ncz-boot-refresh-debs.sh" "$ARCH"
+if [ "$ARCH" = arm64 ]; then
+    NCZ_USB_RECOVERY_OUT="$fix_debs" bash "$REPO/build/build-usb-recovery-deb.sh"
+fi
+local_names="$TMP/local-names"
+for deb in "$fix_debs"/*.deb; do dpkg-deb -f "$deb" Package; done | sort > "$local_names"
+comm -23 "$SEED" "$local_names" > "$SEED.remote"
+
 SIMLOG="$TMP/sim.log"
-if ! apt-get "${APTOPTS[@]}" install -s -y $(tr '\n' ' ' < "$SEED") > "$SIMLOG" 2>&1; then
+if ! apt-get "${APTOPTS[@]}" install -s -y $(tr '\n' ' ' < "$SEED.remote") "$fix_debs"/*.deb > "$SIMLOG" 2>&1; then
     echo "ERROR: profile package set is not installable as one closure" >&2
     grep -E 'Depends:|Conflicts:|Breaks:|not installable|Unable to correct|held broken' "$SIMLOG" >&2 || tail -80 "$SIMLOG" >&2
     echo "  independently uninstallable seeds:" >&2
@@ -136,8 +146,10 @@ done < <(apt-get "${APTOPTS[@]}" indextargets \
     echo "ERROR: could not preserve local $SUITE/$ARCH publication indices" >&2
     exit 1
 }
+cp "$fix_debs"/*.deb "$OUT/pool/main/"
+comm -23 "$CLOSURE" "$local_names" > "$CLOSURE.remote"
 echo "  downloading exact closure"
-if ! (cd "$OUT/pool/main" && xargs -r apt-get "${APTOPTS[@]}" download < "$CLOSURE"); then
+if ! (cd "$OUT/pool/main" && xargs -r apt-get "${APTOPTS[@]}" download < "$CLOSURE.remote"); then
     echo "ERROR: failed to download complete closure; output is intentionally not indexed" >&2
     exit 1
 fi

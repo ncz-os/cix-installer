@@ -43,6 +43,9 @@ mirror/udeb/components
 mirror/udeb/suite
 netcfg/choose_interface
 netcfg/dhcp_failed
+ncz_telnet
+ncz_ssh
+ncz_failsafe
 netcfg/dhcp_timeout
 netcfg/dhcpv6_timeout
 netcfg/disable_autoconfig
@@ -53,9 +56,12 @@ netcfg/hostname
 netcfg/link_detection_timeout
 netcfg/link_wait_timeout
 netcfg/no_default_route
+ncz/partition                  # advanced/manual or guided partitioning choice
 network-console/password
 network-console/password-again
 network-console/start
+ncz/profile  # profile-chooser.sh records the selected install profile
+ncz_unsafe_io  # preseed/install-unsafe-io.sh disables install-only dpkg unsafe I/O
 nobootloader/confirmation_common
 partman-auto/choose_recipe
 partman-auto/expert_recipe

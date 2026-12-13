@@ -185,9 +185,16 @@ mkbase() { # dir: a base layer as the installer delivers ncz-apt-policy (install
     echo pin > "$b/etc/apt/preferences.d/00-ncz-kernel-purity.pref"
     cp "$ROOT/post-install/lib/apt-separation.sh" "$b/$IP/post-install/lib/"; cp "$ROOT/post-install/24-apt-sources.sh" "$b/$IP/post-install/"
     cp "$ROOT/manifests/install-extra.pkgs" "$b/$IP/manifests/"
+    # Exercise the supported install-time path even though current images preinstall it.
+    printf "\nncz-apt-policy\n" >> "$b/$IP/manifests/install-extra.pkgs"
 }
+for manifest in installer-base.pkgs installer-base-amd64.pkgs; do
+    grep -qx ncz-apt-policy "$ROOT/manifests/$manifest" \
+        && ok "$manifest includes the preinstalled apt policy" \
+        || bad "$manifest omits the preinstalled apt policy"
+done
 B="$T/base"; mkbase "$B"
-tsv="$(lc "$B" --layer base)"; want "$tsv" content-assertions PASS "base as shipped (install-time policy + kernel-purity pin): PASS"
+tsv="$(lc "$B" --layer base)"; want "$tsv" content-assertions PASS "base with install-time policy + kernel-purity pin: PASS"
 for rmf in etc/apt/preferences.d/00-ncz-kernel-purity.pref $IP/post-install/lib/apt-separation.sh $IP/post-install/24-apt-sources.sh; do
     mkbase "$B"; rm -f "$B/$rmf"; tsv="$(lc "$B" --layer base)"; want "$tsv" content-assertions FAIL "base without $rmf: FAIL"
 done
@@ -437,7 +444,7 @@ bash -c ". '$FN12'; ncz_initramfs_tools_reproducible '$R12'" >/dev/null 2>&1; rc
 D12="$R12/etc/initramfs-tools/conf.d/05-ncz-reproducible"
 [ "$rc" = 0 ] && [ -f "$D12" ] && ok "drop-in written (rc 0)" || bad "drop-in missing (rc=$rc)"
 # mkinitramfs only sources conf.d names matching its own filter
-basename "$D12" | grep '^[[:alnum:]][[:alnum:]\._-]*$' | grep -qv '\.dpkg-.*$' \
+basename "$D12" | grep '^[[:alnum:]][[:alnum:]\._-]*$' | grep >/dev/null -v '\.dpkg-.*$' \
     && ok "drop-in name passes mkinitramfs maybe_add_conf" || bad "mkinitramfs would ignore $(basename "$D12")"
 # sourced the way mkinitramfs does (plain sh, set -e): an explicit
 # SOURCE_DATE_EPOCH wins; without one it comes from the packaged mkinitramfs

@@ -7,7 +7,7 @@
 # regex is therefore a shape gate: if it does not match what the producer emits,
 # every build fails closed with "unknown origin" and the package can never ship.
 #
-# That is exactly what happened (measured on a build host, cycle 482): both rows required
+# That is exactly what happened (measured on an amd64 build host, cycle 482): both rows required
 # ^<ts>+bk0+tgz<hex>$ while build/build-singularity-deb.sh sets GIT_TAG to
 # "git<sha8>" when building from a git tree, and the --sources pinned path ships
 # the prebuilt ...+bk0+git6427e9c4.  The pinned build could never pass the gate on

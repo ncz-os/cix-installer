@@ -45,7 +45,7 @@ python3 "$TOOL" --dir "$T/p1" >/dev/null 2>&1
 out="$(python3 "$TOOL" --dir "$T/p1" --apply 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "--apply without --yes-really exits 2" || bad "--apply without --yes-really exited $rc"
 [ "$(count "$T/p1")" = "$before" ] && ok "the refused --apply deleted nothing" || bad "the refused --apply deleted files"
-printf '%s' "$(echo "$out")" | grep -q 'nothing deleted' && ok "the refusal says nothing was deleted" || bad "the refusal is unclear" "$out"
+printf '%s' "$(echo "$out")" | grep >/dev/null 'nothing deleted' && ok "the refusal says nothing was deleted" || bad "the refusal is unclear" "$out"
 
 # 3. --apply --yes-really deletes exactly the plan
 mkpool "$T/p2"

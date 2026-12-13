@@ -23,19 +23,20 @@
 #                         the 13-minute mirror, so a bad input fails in minutes.
 #   30 refresh-sources    resolve+freeze the singularity payload sources, build its deb
 #   40 offline-mirror     build the offline apt closure (stage 0)
-#   50 provenance-inputs  PROVENANCE + one-kernel check on the INPUTS (fail fast)
+#   50 provenance-inputs  PROVENANCE + two-line kernel contract on the INPUTS
 #   55 static-gates       MANDATORY static gate suites (cuda gates on amd64,
 #                         greeter console-fallback on every arch); abort the
 #                         build before any layer or image work
 #   60 layers             build the squashfs layers (stage 1)
 #   70 image              assemble the raw GPT image + receipt (stage 2)
-#   75 provenance-gate    forky provenance + one-kernel over the finished image
+#   75 provenance-gate    forky provenance over the finished image
 #   80 secret-scan        scan EVERY shipped byte for credentials (MANDATORY)
 #
 # provenance-gate runs BEFORE secret-scan (BUILD-STABILITY M11): the gate is
 # cheap (48 s vs 409 s on amd64 in A2) and nothing in it reads the secret-scan's
 # output, so a provenance-doomed image fails before paying for the credential
 # scan.  Both stages stay mandatory.
+#   85 sbom-gate          SPDX inventory + fixable package review
 #   90 kvm-gate           install + boot the image in KVM + installer UI check
 #   95 receipt            write the run metadata (NOT hashed) + gate summary
 #   99 archive            copy to the image archive ONLY if every gate PASSed
@@ -92,16 +93,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/build/lib/priv.sh"
 . "$ROOT/build/lib/ncz-site.sh"
 . "$ROOT/build/lib/pin-coherence-gate.sh"
+. "$ROOT/build/lib/kernel-lines.sh"
 LAYERPLAN_PY="$ROOT/build/lib/layerplan.py"
 
 # ---------------------------------------------------------------------------
 # argparse
 # ---------------------------------------------------------------------------
-ARCH="" RESUME_FROM="" RUN_DIR="" DRY_RUN=0 OFFLINE=0
+ARCH="" RESUME_FROM="" RUN_DIR="" DRY_RUN=0 OFFLINE=0 PREFLIGHT_ONLY=0
 USE_CONTAINER="${NCZ_BUILD_CONTAINER:-1}"
-NO_ARCHIVE=0
 IMAGE_ARG=""
-KEEP_GOING=0
 KERNEL_FROM_MANIFESTS=0   # 1 = --kernel-from-manifests (committed pins, never a retired one)
 SCOPE=""              # full|respin|rebuild-base|rebuild-desktop|rebuild-hotfix|components|only-image
 COMPONENTS=""         # comma list (scope=components)
@@ -115,7 +115,6 @@ KEEP_WORK=0
 CLEAN=0
 CONTAINER_TAG=""
 LAYERS_CHECK_ONLY=""  # standalone: run the per-layer post-checks on existing layers
-ORIG_ARGS=("$@")      # for the both-arch re-dispatch
 FORWARD=()            # child args (everything except --arch/--run-dir)
 
 set_scope() {
@@ -140,7 +139,7 @@ STAGES (fixed order; provenance runs on the INPUTS before layers, and again on
 the finished image BEFORE the KVM gate -- never waste hours on a doomed build)
   preflight  refresh-substrate  stage-inputs  provenance-predict  refresh-sources
   offline-mirror  provenance-inputs  static-gates  layers  image
-  provenance-gate  secret-scan  kvm-gate  receipt  archive
+  provenance-gate  secret-scan  sbom-gate  kvm-gate  receipt  archive
 
   provenance-gate runs BEFORE secret-scan (BUILD-STABILITY M11): the
   provenance gate is cheap and does not read the credential scan's output,
@@ -179,10 +178,14 @@ OPTIONS
   --arch amd64|arm64|both   REQUIRED. 'both' builds the two arches in parallel on
                             their hosts (NCZ_AMD64_HOST, NCZ_ARM64_HOST)
   --no-publish              build + gates, never copy to the image archive
+  --preflight-only          run every gate that needs no build, with these exact flags, then stop:
+                            stage 00 preflight, stage static-gates, and the image rule's lints
+                            (lint-platform.sh, check-no-ubuntu.sh, tools/check-release-links.sh).
+                            rc 0 = the build would get past them; 3 = it would not
   --kernel-from-manifests   build with the committed kernel pins instead of the
                             kernel-ci registry's current kernel (still refuses a
                             kernel the registry lists as retired)
-  --gates kvm,provenance    run only these gates (REQUIRES --no-publish)
+  --gates kvm,provenance,sbom run only these selectable gates (REQUIRES --no-publish)
   --substrate refresh|pinned  substrate policy (refresh is the --full default)
   --sources latest|pinned   singularity payload source pins: 'latest' resolves
                             the current upstream heads of every singularity
@@ -257,11 +260,12 @@ while [ $# -gt 0 ]; do
         --keep-work) KEEP_WORK=1; FORWARD+=("--keep-work"); shift ;;
         --clean) CLEAN=1; FORWARD+=("--clean"); shift ;;
         --dry-run) DRY_RUN=1; shift ;;
+        --preflight-only) PREFLIGHT_ONLY=1; FORWARD+=("--preflight-only"); shift ;;
         --layers-check-only) LAYERS_CHECK_ONLY="${2:?--layers-check-only needs a dir or layer path}"; shift 2 ;;
         --offline) OFFLINE=1; FORWARD+=("--offline"); shift ;;
         --no-container) USE_CONTAINER=0; FORWARD+=("--no-container"); shift ;;
-        --no-archive) NO_ARCHIVE=1; FORWARD+=("--no-archive"); shift ;;
-        --keep-going) KEEP_GOING=1; FORWARD+=("--keep-going"); shift ;;
+        --no-archive) FORWARD+=("--no-archive"); shift ;;
+        --keep-going) FORWARD+=("--keep-going"); shift ;;
         --kernel-from-manifests) KERNEL_FROM_MANIFESTS=1; shift ;;
         -h|--help) usage 0 ;;
         --) shift; break ;;
@@ -308,6 +312,25 @@ if [ -n "$LAYERS_CHECK_ONLY" ]; then
 fi
 
 : "${SCOPE:=full}"
+NCZ_VARIANT="${NCZ_VARIANT:-desktop}"
+case "$NCZ_VARIANT" in
+    desktop|server) ;;
+    converged)
+        # A release prefix is an operator input. The two architectures publish
+        # different bytes under identical layer names, including base.squashfs.
+        if [ "$ARCH" = both ]; then
+            NCZ_CONVERGED_BASE_URL_AMD64="$(python3 -I "$ROOT/build/converged-manifest.py" check-prefix "${NCZ_CONVERGED_BASE_URL_AMD64:-}")" || exit 2
+            NCZ_CONVERGED_BASE_URL_ARM64="$(python3 -I "$ROOT/build/converged-manifest.py" check-prefix "${NCZ_CONVERGED_BASE_URL_ARM64:-}")" || exit 2
+            [ "$NCZ_CONVERGED_BASE_URL_AMD64" != "$NCZ_CONVERGED_BASE_URL_ARM64" ] || die2 "use distinct published payload prefixes for amd64 and arm64"
+        else
+            NCZ_DESKTOP_PAYLOAD_BASE_URL="$(python3 -I "$ROOT/build/converged-manifest.py" check-prefix "${NCZ_DESKTOP_PAYLOAD_BASE_URL:-}")" || exit 2
+            export NCZ_DESKTOP_PAYLOAD_BASE_URL
+        fi
+        export NCZ_DESKTOP_PAYLOAD=online
+        NO_PUBLISH=1
+        ;;
+    *) die2 "NCZ_VARIANT must be desktop, server or converged, got '$NCZ_VARIANT'" ;;
+esac
 case "$SCOPE" in
     respin) SCOPE=respin ;;
 esac
@@ -331,9 +354,9 @@ if [ -n "$GATES" ]; then
     [ "$NO_PUBLISH" = 1 ] || die2 "--gates may only be used together with --no-publish (a build that skips a gate can never be published)"
     for g in ${GATES//,/ }; do
         case "$g" in
-            kvm|provenance) ;;
+            kvm|provenance|sbom) ;;
             ui) die2 "'ui' is a sub-check of the kvm gate; select 'kvm' (it runs the installer-UI check)" ;;
-            *) die2 "unknown gate '$g' (known: kvm,provenance)" ;;
+            *) die2 "unknown gate '$g' (known: kvm,provenance,sbom)" ;;
         esac
     done
 fi
@@ -525,6 +548,14 @@ run_arch_remote() {
     local arch="$1" host="$2" base_run="$3" log="$4"; shift 4
     local run_dir="$base_run/$arch"
     mkdir -p "$base_run"
+    local remote_env=""
+    if [ "$NCZ_VARIANT" = converged ]; then
+        case "$arch" in
+            amd64) export NCZ_DESKTOP_PAYLOAD_BASE_URL="$NCZ_CONVERGED_BASE_URL_AMD64" ;;
+            arm64) export NCZ_DESKTOP_PAYLOAD_BASE_URL="$NCZ_CONVERGED_BASE_URL_ARM64" ;;
+        esac
+        printf -v remote_env 'NCZ_VARIANT=converged NCZ_DESKTOP_PAYLOAD_BASE_URL=%q ' "$NCZ_DESKTOP_PAYLOAD_BASE_URL"
+    fi
     if [ -n "${NCZ_ORCH_CMD:-}" ]; then
         local cmd="$NCZ_ORCH_CMD"
         cmd="${cmd//\{arch\}/$arch}"; cmd="${cmd//\{host\}/$host}"
@@ -536,12 +567,14 @@ run_arch_remote() {
     local remote_root="${NCZ_REMOTE_ROOT:-$ROOT}"
     local child="--arch $arch --run-dir '$run_dir' $*"
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" \
-        "cd '$remote_root' && bash build/build-image.sh $child" >>"$log" 2>&1
+        "cd '$remote_root' && ${remote_env}bash build/build-image.sh $child" >>"$log" 2>&1
     return $?
 }
 
 run_both() {
-    local base_run="${RUN_DIR:-$HOME/Projects/ncz-build-runs/both-$(date -u +%Y%m%d)}"
+    local suffix=""
+    [ "$NCZ_VARIANT" = converged ] && suffix=-converged
+    local base_run="${RUN_DIR:-$HOME/Projects/ncz-build-runs/both-$(date -u +%Y%m%d)$suffix}"
     # Hosts are [user@]host ssh targets: NCZ_AMD64_HOST / NCZ_ARM64_HOST or
     # ~/.config/ncz/{amd64,arm64}-build-host (build/lib/ncz-site.sh).
     local h64 hA
@@ -592,43 +625,13 @@ fi
 # (NCZ_YOCTO_SHARED_DIR/kernel-staging).  A link left by an older tree that
 # uses another host's mount spelling is still resolved through the pool
 # alternate (the bind mount in preflight).
-ncz_resolve_kver() {
-    local arch="$1" k t
-    # The kernel-ci registry's current kernel (exported below by
-    # build/resolve-kernel-from-registry.py) wins over every committed pin.
-    if [ -n "${NCZ_KERNEL_KVER:-}" ]; then printf '%s\n' "$NCZ_KERNEL_KVER"; return 0; fi
-    # Single source of truth for the default kernel, both arches (operator
-    # 2026-11-12 01:35Z): assets/kernel/default-kernel.json. The per-arch pin
-    # files below remain as fallbacks and must equal this file (enforced by
-    # build/check-default-kernel.sh and build/check-kernel-lifecycle.py).
-    # NCZ_KERNEL_KVER is an explicit runtime operator override, not a pin; the
-    # committed pins are this file and must equal it (check-default-kernel.sh,
-    # check-kernel-lifecycle.py). Hard-fail when it is missing or unreadable --
-    # never silently fall back to a per-arch pin that could drift.
-    if [ ! -s "$ROOT/assets/kernel/default-kernel.json" ]; then
-        echo "build-image.sh: assets/kernel/default-kernel.json missing/empty -- refusing to guess the default kernel" >&2
-        return 1
-    fi
-    k="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]]['kver'])" \
-         "$ROOT/assets/kernel/default-kernel.json" "$arch" 2>/dev/null || true)"
-    if [ -z "$k" ]; then
-        echo "build-image.sh: default-kernel.json has no kver for arch $arch -- refusing to fall back" >&2
-        return 1
-    fi
-    printf '%s\n' "$k"; return 0
-    if [ "$arch" = "amd64" ]; then
-        k="$(tr -d '[:space:]' < "$ROOT/assets/kernel/amd64-stable/KVER" 2>/dev/null || true)"
-        [ -n "$k" ] && { printf '%s\n' "$k"; return 0; }
-    fi
-    if [ -f "$ROOT/assets/kernel/mainline/KVER" ]; then
-        tr -d '[:space:]' < "$ROOT/assets/kernel/mainline/KVER"; printf '\n'; return 0
-    fi
-    t="$(readlink "$ROOT/assets/kernel/mainline" 2>/dev/null || true)"
-    [ -n "$t" ] || t="$(sed 's/#.*//' "$ROOT/assets/kernel/mainline.release" 2>/dev/null | tr -d '[:space:]')"
-    [ -n "$t" ] && { basename "$t" | sed -E 's/^r[0-9]+-(.+)-sky1-ncz-[0-9]+$/\1/'; return 0; }
-    return 1
-}
-
+#
+# ncz_kernel_staging_dir prints the pool root that assets/kernel/mainline points
+# into (empty when the link is absent).  It is used by ncz_container_run (the
+# container bind of that root) and by the preflight visibility check; the
+# KERNEL-LINES two-line resolution below no longer reads assets/kernel/mainline
+# for version data, but the pool root is still needed for the bind mount and
+# for the arm64 offline-mirror path.
 ncz_kernel_staging_dir() {
     local target
     target="$(readlink "$ROOT/assets/kernel/mainline" 2>/dev/null || true)"
@@ -640,7 +643,7 @@ ncz_kernel_staging_dir() {
 # ---------------------------------------------------------------------------
 STAGES=(preflight refresh-substrate stage-inputs provenance-predict \
         refresh-sources offline-mirror \
-        provenance-inputs static-gates layers image provenance-gate secret-scan \
+        provenance-inputs static-gates layers image provenance-gate secret-scan sbom-gate \
         kvm-gate receipt archive)
 stage_index() {
     local want="$1" i=0 s
@@ -672,7 +675,9 @@ if [ -z "$SUBSTRATE_SHA" ]; then
     exit 4
 fi
 BUILD_DATE="$(date -u +%Y%m%d)"
-: "${RUN_DIR:=$HOME/Projects/ncz-build-runs/${ARCH}-${BUILD_DATE}-${GIT_SHA}}"
+run_suffix=""
+[ "$NCZ_VARIANT" = converged ] && run_suffix="-converged"
+: "${RUN_DIR:=$HOME/Projects/ncz-build-runs/${ARCH}-${BUILD_DATE}-${GIT_SHA}${run_suffix}}"
 RUN_DIR="$(cd "$RUN_DIR" 2>/dev/null && pwd || { mkdir -p "$RUN_DIR" && cd "$RUN_DIR" && pwd; })"
 # Hand privileged output back to the invoking user.  ncz_container_run() and
 # ncz_sudo_bash() both install an EXIT trap from these; the trap fires at the end
@@ -687,13 +692,6 @@ export NCZ_CHOWN_BACK_PATHS="$ROOT:$RUN_DIR"
 NCZ_ONE_KERNEL="${NCZ_ONE_KERNEL:-1}"; export NCZ_ONE_KERNEL
 LOGS="$RUN_DIR/logs"
 mkdir -p "$LOGS" "$RUN_DIR/tmp"
-# Image variant: desktop (default) or server (Magnetar). Only the image stage
-# and the gates after it read it; every earlier stage is identical.
-NCZ_VARIANT="${NCZ_VARIANT:-desktop}"
-case "$NCZ_VARIANT" in
-    desktop|server) ;;
-    *) echo "build-image.sh: NCZ_VARIANT must be desktop or server, got '$NCZ_VARIANT'" >&2; exit 2 ;;
-esac
 # Magnetar payload (base.squashfs + the asset bundle) the server medium pins:
 # kept in the run dir for the secret scan, provenance and the KVM gate's
 # local payload server; never uploaded by this script.
@@ -732,22 +730,43 @@ if [ "$DRY_RUN" != 1 ]; then
 fi
 
 RUN_PIN="$RUN_DIR/run.pin"
-# Kernel: the kernel-ci promotion registry's current pointer for this arch
-# (fleet-ops gitops/fleet/kernel-ci). A promotion changes the next build with no
-# commit here; a missing, unverifiable or retired kernel stops the build.
-_kres=(--arch "$ARCH"); [ "$KERNEL_FROM_MANIFESTS" = 1 ] && _kres+=(--allow-committed-manifests)
-if ! KERNEL_RESOLVED="$(python3 "$ROOT/build/resolve-kernel-from-registry.py" "${_kres[@]}")"; then
-    echo "build-image.sh: kernel resolution refused (see above)" >&2
-    exit 4
-fi
-while IFS='=' read -r _k _v; do
-    case "$_k" in NCZ_KERNEL_[A-Z_]*) export "$_k=$_v" ;; esac
-done <<<"$KERNEL_RESOLVED"
-echo "build-image.sh: kernel $NCZ_KERNEL_BUILD (source: $NCZ_KERNEL_SOURCE)"
-# generate the build-local assets/kernel/mainline link before anything reads it
-MAINLINE_LINK_MSG="$(bash "$ROOT/build/link-kernel-mainline.sh" 2>&1)"; MAINLINE_LINK_RC=$?
-KVER="$(ncz_resolve_kver "$ARCH" || true)"
+# NCZ_KL_STRICT is inherited from the caller and exported so that
+# build/stage-amd64-kernel.sh (run in stage-inputs) sees the same mode; the
+# build-image default is 0, so an unset NCZ_KL_STRICT never tightens a child
+# script that was invoked with its own stricter default.
+NCZ_KL_STRICT="${NCZ_KL_STRICT:-0}"; export NCZ_KL_STRICT
+if [ "$NCZ_KL_STRICT" = 1 ]; then ncz_kl_validate --strict || exit 4; else ncz_kl_validate || exit 4; fi
+if [ "$KERNEL_FROM_MANIFESTS" = 1 ]; then echo "build-image.sh: kernel source is the committed KERNEL-LINES contract"; fi
+# KERNEL-LINES is the single source of both kernel lines. build-image.sh runs
+# under `set -uo pipefail` (no -e), so every ncz_kl_* assignment must check its
+# return code explicitly: a lookup failure must abort with exit 4, never
+# proceed with an empty NCZ_KVER_*.
+NCZ_KVER_STABLE="$(ncz_kl_kver stable "$ARCH")" || { echo "build-image.sh: KERNEL-LINES: ncz_kl_kver stable $ARCH failed" >&2; exit 4; }
+NCZ_KVER_NEXT="$(ncz_kl_kver next "$ARCH")" || { echo "build-image.sh: KERNEL-LINES: ncz_kl_kver next $ARCH failed" >&2; exit 4; }
+kernel_profile="$NCZ_VARIANT"
+[ "$kernel_profile" = converged ] && kernel_profile=desktop
+NCZ_KVER_DEFAULT="$(ncz_kl_default_kver "$kernel_profile" "$ARCH")" || { echo "build-image.sh: KERNEL-LINES: ncz_kl_default_kver $kernel_profile $ARCH failed" >&2; exit 4; }
+NCZ_KVER_INSTALLER="$(ncz_kl_installer_kver "$ARCH")" || { echo "build-image.sh: KERNEL-LINES: ncz_kl_installer_kver $ARCH failed" >&2; exit 4; }
+NCZ_KVER_RECOVERY="$(ncz_kl_recovery_kver "$ARCH")" || { echo "build-image.sh: KERNEL-LINES: ncz_kl_recovery_kver $ARCH failed" >&2; exit 4; }
+for _k in "$NCZ_KVER_STABLE" "$NCZ_KVER_NEXT" "$NCZ_KVER_DEFAULT" "$NCZ_KVER_INSTALLER" "$NCZ_KVER_RECOVERY"; do
+    [ -n "$_k" ] || { echo "build-image.sh: KERNEL-LINES resolved an empty KVER (stable='$NCZ_KVER_STABLE' next='$NCZ_KVER_NEXT' default='$NCZ_KVER_DEFAULT' installer='$NCZ_KVER_INSTALLER' recovery='$NCZ_KVER_RECOVERY')" >&2; exit 4; }
+done
+export NCZ_KVER_STABLE NCZ_KVER_NEXT NCZ_KVER_DEFAULT NCZ_KVER_INSTALLER NCZ_KVER_RECOVERY
+KVER="$NCZ_KVER_DEFAULT"
+echo "build-image.sh: kernels stable=$NCZ_KVER_STABLE next=$NCZ_KVER_NEXT default=$NCZ_KVER_DEFAULT installer=$NCZ_KVER_INSTALLER recovery=$NCZ_KVER_RECOVERY"
 ncz_pin_arch_file "$RUN_PIN" "$ARCH" "$SUBSTRATE_SHA" "" "$KVER" "" || exit 4
+# arm64 only: generate the build-local assets/kernel/mainline link before
+# anything reads it (the amd64 two-line contract lives in KERNEL-LINES and is
+# staged by build/stage-amd64-kernel.sh; arm64 keeps its single-kernel Sky1
+# offline-mirror path until P3b). MAINLINE_LINK_RC is still consumed by the
+# preflight visibility check below.
+MAINLINE_LINK_MSG=""; MAINLINE_LINK_RC=0
+if [ "$ARCH" = arm64 ]; then
+    # both line links (stable + mainline), each verified against the KERNEL-LINES pin: a fresh clone has neither
+    MAINLINE_LINK_MSG="$(bash "$ROOT/build/link-sky1-kernels.sh" --root "$ROOT" 2>&1)"; MAINLINE_LINK_RC=$?
+else
+    MAINLINE_LINK_MSG="not used: amd64 stages both lines via build/stage-amd64-kernel.sh (KERNEL-LINES)"
+fi
 
 export SOURCE_DATE_EPOCH
 export NCZ_IMAGEBUILD_TAG="${CONTAINER_TAG:-${NCZ_IMAGEBUILD_TAG:-localhost/ncz-imagebuild:trixie}}"
@@ -776,7 +795,6 @@ export NCZ_JOBS="${JOBS:-}"
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
-RUN_START="$(date -u +%s)"
 STAGE_TIMES="$RUN_DIR/stages.tsv"
 : > "$STAGE_TIMES"
 
@@ -825,8 +843,6 @@ ncz_container_run() {
     # twice and log line numbers meant nothing. The only caller-side job here is to run
     # the command; run_stage is the single writer of the stage log.
     local line="$1"
-    local -a mk=()
-    [ -n "$JOBS" ] && mk=(-j "$JOBS")
     if [ "$USE_CONTAINER" != "1" ]; then
         ( cd "$ROOT" && for kv in "${NCZ_CRUN_HOSTENV[@]}"; do export "${kv?}"; done
           bash -lc "$line" ) 2>&1
@@ -880,8 +896,21 @@ ncz_container_run() {
         # container never sees the caller's choice, falls back to 'online' and
         # pins the gate alias -- which the no-LAN-URL rule then refuses, so the
         # build fails with FATAL instead of shipping a medium that installs
-        # nowhere (exactly the build host failure this rule exists to prevent).
+        # nowhere (exactly the amd64 test host failure this rule exists to prevent).
         -e NCZ_SERVER_PAYLOAD="${NCZ_SERVER_PAYLOAD:-online}"
+        # How a DESKTOP medium obtains its root layers. 'medium' (the default)
+        # is byte-identical to every self-contained desktop build before this
+        # line existed; 'online' pins the published layers in
+        # ncz-fetch-payload.manifest instead. Without this forward the writer
+        # inside the container never sees the caller's choice and silently
+        # falls back to the default mode.
+        -e NCZ_DESKTOP_PAYLOAD="${NCZ_DESKTOP_PAYLOAD:-medium}"
+        -e NCZ_DESKTOP_PAYLOAD_BASE_URL="${NCZ_DESKTOP_PAYLOAD_BASE_URL:-}"
+        -e NCZ_BASE_URL="${NCZ_BASE_URL:-}"
+        -e NCZ_DESKTOP_URL="${NCZ_DESKTOP_URL:-}"
+        -e NCZ_DESKTOP_MANIFEST_URL="${NCZ_DESKTOP_MANIFEST_URL:-}"
+        -e NCZ_DESKTOP_HOTFIX_URL="${NCZ_DESKTOP_HOTFIX_URL:-}"
+        -e NCZ_DESKTOP_HOTFIX_MANIFEST_URL="${NCZ_DESKTOP_HOTFIX_MANIFEST_URL:-}"
         # M10: the in-container helpers chown their own output back to this uid,
         # which is the invoking (host) user -- not uid 0 inside the container.
         -e NCZ_CHOWN_BACK="${NCZ_CHOWN_BACK:-}"
@@ -943,6 +972,13 @@ run_stage() {
         rerun)
             ncz_log "RERUN [$name] (mandatory suite re-run before --resume-from ${RESUME_FROM})" ;;
     esac
+    if [ "$NCZ_VARIANT" = converged ]; then
+        # Do not leave a previous PASS consumable if a retry fails or stops.
+        case "$name" in
+            provenance-gate) rm -f "$RUN_DIR/provenance.result" || return 1 ;;
+            secret-scan|sbom-gate|kvm-gate) rm -f "$RUN_DIR/$name.result" || return 1 ;;
+        esac
+    fi
     local t0; t0="$(date -u +%s)"
     # A stage log is a RESULT, not a history.  The stage body is piped through
     # `tee -a`, so a re-run in the same --run-dir used to append to the previous
@@ -973,7 +1009,7 @@ run_stage() {
         # reached layers" stays an honest assertion about stage order.
         if [ -n "${NCZ_TEST_STAGE_SKIP:-}" ] && [[ ",${NCZ_TEST_STAGE_SKIP}," = *",${name},"* ]]; then
             case "$name" in
-                layers|image|secret-scan|provenance-gate|kvm-gate|receipt|archive)
+                layers|image|secret-scan|provenance-gate|sbom-gate|kvm-gate|receipt|archive)
                     echo "[$name] test skip (NCZ_TEST_STAGE_SKIP) -- body not executed" | tee -a "$log"
                     rc=0 ;;
                 *) ( set -o pipefail; "$fn" "$log" ) 2>&1 | tee -a "$log"; rc="${PIPESTATUS[0]}" ;;
@@ -1278,16 +1314,75 @@ stage_stage_inputs() {
     ( cd "$ROOT" && bash build/stage-build-inputs.sh --arch "$ARCH" )
     local rc="${PIPESTATUS[0]}"
     [ "$rc" = 0 ] || return "$rc"
-    # amd64 installer kernel: staged from the shared kernel-staging pool
-    # by build/stage-amd64-kernel.sh (pin: assets/kernel/amd64-stable/KVER). The
-    # pipeline never ran it, so a fresh clone aborted at the image stage with
-    # "set KERNEL_DEB to the amd64 installer kernel package" (r203 failure #2).
-    # arm64 builds its Sky1 kernel during offline-mirror, so this is amd64-only.
-    if [ "$ARCH" = amd64 ]; then
-        ( cd "$ROOT" && bash build/stage-amd64-kernel.sh )
-        rc="${PIPESTATUS[0]}"
-        [ "$rc" = 0 ] || return "$rc"
-    fi
+    ncz_stage_sky1_kernels() {
+        # P3b hook: the arm64 offline mirror (build/build-vendor-mirror.sh)
+        # publishes every .deb in $KERNEL_DEBS (default build/kernel-debs) into
+        # the vendor pool, and post-install/10-our-kernel.sh installs BOTH
+        # versioned Sky1 image/header pairs from it. The pairs are local build
+        # artifacts (build/build-kernel-debs.sh / make kernel-debs); there is no
+        # network fetch at this stage. Verify both pairs against the KERNEL-LINES
+        # PKG_* pins and the package ledger, and FAIL CLOSED when any is absent
+        # or drifted: the old stub returned 0 unconditionally, so a pool missing
+        # a line silently shipped a single-kernel image (the amd64 side already
+        # refuses an unstaged pool in build/stage-amd64-kernel.sh).
+        local line kind kver pkgver pool manifest deb want got
+        pool="${KERNEL_DEBS:-$ROOT/build/kernel-debs}"
+        manifest="${NCZ_SKY1_MANIFEST:-$ROOT/manifests/ncz-packages.tsv}"
+        [ -r "$manifest" ] || { echo "[stage-inputs] ERROR: Sky1 package ledger $manifest is missing; cannot verify the kernel pairs" >&2; return 1; }
+        # A fresh clone has no build/kernel-debs: take the reviewed debs from the sky1-kernel-stage pool by
+        # name and ledger sha (they cannot be rebuilt reproducibly). Whatever is already staged and matches is kept.
+        NCZ_SKY1_MANIFEST="$manifest" bash "$ROOT/build/stage-sky1-kernel-debs.sh" --root "$ROOT" --out "$pool" \
+            || { echo "[stage-inputs] ERROR: the reviewed Sky1 kernel debs could not be staged from the sky1-kernel-stage pool" >&2; return 1; }
+        for line in stable next; do
+            kver="$(ncz_kl_kver "$line" arm64)" || { echo "[stage-inputs] ERROR: KERNEL-LINES: cannot read KVER for $line/arm64" >&2; return 1; }
+            pkgver="$(ncz_kl_pkg "$line" arm64)" || { echo "[stage-inputs] ERROR: KERNEL-LINES: cannot read PKG for $line/arm64" >&2; return 1; }
+            if [ "$pkgver" = PENDING ]; then
+                echo "[stage-inputs] ERROR: PKG_${line}_arm64 is PENDING (no real package pinned yet); cannot stage the Sky1 $line pair" >&2
+                return 1
+            fi
+            for kind in linux-image linux-headers; do
+                deb="$pool/${kind}-${kver}_${pkgver}_arm64.deb"
+                if [ ! -f "$deb" ]; then
+                    echo "[stage-inputs] ERROR: pinned Sky1 $line deb missing: $deb" >&2
+                    echo "               build it first: make kernel-debs ARCH=arm64 (build/build-kernel-debs.sh); the offline mirror publishes $pool" >&2
+                    return 1
+                fi
+                # Ledger rows are keyed by (name, version, arch); identical
+                # duplicate rows collapse, conflicting hashes fail closed
+                # (same contract as build/stage-amd64-kernel.sh).
+                want="$(awk -F '\t' -v p="${kind}-${kver}" -v v="$pkgver" '$1==p && $2==v && $3=="arm64" {h[$4]=1} END {for (s in h) print s}' "$manifest")"
+                got="$(sha256sum "$deb" | cut -d' ' -f1)"
+                case "$want" in
+                    *$'\n'*) echo "[stage-inputs] ERROR: conflicting ledger sha256s for ${kind}-${kver} $pkgver arm64; refusing to stage" >&2; return 1 ;;
+                esac
+                if [ -z "$want" ] || [ "$got" != "$want" ]; then
+                    echo "[stage-inputs] ERROR: sha256 mismatch for $(basename "$deb"): got $got expected ${want:-<missing ledger row>}" >&2
+                    return 1
+                fi
+            done
+        done
+        echo "[stage-inputs] Sky1 kernel pairs verified in $pool (stable + next, image + headers; KERNEL-LINES + ledger pinned)"
+        return 0
+    }
+    # amd64 kernel lines: both stable (the installer/recovery kernel) and next
+    # (the desktop default) are staged from the shared kernel-staging pool by
+    # build/stage-amd64-kernel.sh into assets/kernel/amd64-stable/ and
+    # assets/kernel/amd64-next/ (pins: the KVER/PKGVERSION sidecars written by
+    # that script, driven by KERNEL-LINES). The pipeline never ran it, so a
+    # fresh clone aborted at the image stage with "set KERNEL_DEB to the amd64
+    # installer kernel package" (r203 failure #2). arm64 builds its Sky1 kernel
+    # during offline-mirror, so this is amd64-only.
+    ncz_stage_arch_kernels() {
+        if [ "$ARCH" = amd64 ]; then
+            ( cd "$ROOT" && bash build/stage-amd64-kernel.sh all )
+        elif [ "$ARCH" = arm64 ]; then
+            # Sky1 payload ownership is P3b; invoke its hook before later stages.
+            ncz_stage_sky1_kernels
+        fi
+    }
+    ncz_stage_arch_kernels
+    rc=$?
+    [ "$rc" = 0 ] || return "$rc"
     # arm64: materialize the pinned sky1-firmware + cix-debs groups from the two
     # tarballs stage-build-inputs just fetched (they are gitignored and were not
     # pinned before; r203 failure #3).
@@ -1389,8 +1484,8 @@ stage_provenance_inputs() {
         bad "no staged .deb directory found (refresh-sources/offline-mirror did not stage inputs)"
     fi
 
-    # 3. one-kernel INPUT rule: no Debian kernel/modules package in the pool,
-    #    exactly one staged NCZ kernel version for this arch
+    # 3. Two NCZ kernel lines must be resolvable for this arch. The separate
+    #    no-Debian-kernel guard below still excludes distribution kernels.
     if [ -x "$ROOT/build/verify-no-debian-kernel.sh" ] && [ -d "$mirror/pool" ]; then
         if bash "$ROOT/build/verify-no-debian-kernel.sh" --root "$mirror/pool" \
                  --arch "$ARCH" --quiet >>"$log" 2>&1; then
@@ -1399,11 +1494,12 @@ stage_provenance_inputs() {
             bad "a Debian kernel/modules package is present in the offline pool (one-kernel policy)"
         fi
     fi
-    local kv; kv="$(ncz_resolve_kver "$ARCH" || true)"
-    if [ -n "$kv" ] && [ -n "$KVER" ] && [ "$kv" = "$KVER" ]; then
-        say "one-kernel input rule: one staged NCZ kernel version ($kv)"
+    local stable next
+    stable="$(ncz_kl_kver stable "$ARCH")"; next="$(ncz_kl_kver next "$ARCH")"
+    if [ -n "$stable" ] && [ -n "$next" ]; then
+        say "two-kernel input contract: stable=$stable next=$next; installer=$NCZ_KVER_INSTALLER recovery=$NCZ_KVER_RECOVERY"
     else
-        bad "could not resolve exactly one NCZ kernel version for $ARCH (kver='${kv:-}' expected='${KVER:-}')"
+        bad "could not resolve both kernel lines for $ARCH"
     fi
 
     # 4. SceneFX static shader gate on the staged payload deb (the O6N black
@@ -1498,7 +1594,7 @@ stage_provenance_predict() {
     # by skipping it.  This stage runs before refresh-sources writes the run
     # receipt, yet assets/cix-debs is gitignored: a clone that already ran
     # refresh-sources (a CI re-run) still holds the pinned payload deb here.
-    # Measured on a build host 2026-11-07 (arm64 re-run): that deb, sha256 equal to the
+    # Measured on an arm64 build host 2026-11-07 (arm64 re-run): that deb, sha256 equal to the
     # pin, failed "not recorded in the image receipt".  Read the reviewed pin row
     # (exact name+version+arch+sha256), plus this run's receipt on a resume.
     if [ -f "$ROOT/manifests/singularity-payload.tsv" ]; then
@@ -1574,10 +1670,10 @@ stage_refresh_sources() {
     if [ -n "$deb" ] && [ -f "$deb" ]; then
         echo "[refresh-sources] pinned: using committed prebuilt $(basename "$deb")"
     elif [ -s "$marker" ] && [ "$(cat "$marker")" = "$pins_sha" ] && \
-         [ -n "$(ls -1 "$sdir_out"/ncz-singularity-desktop_"*"_"$ARCH".deb 2>/dev/null)" ]; then
+         [ -n "$(ls -1 "$sdir_out"/ncz-singularity-desktop_*_"$ARCH".deb 2>/dev/null)" ]; then
         # idempotent reuse: a deb already built from THESE exact resolved pins
         # (lets a `--resume-from refresh-sources` / retry avoid a full rebuild).
-        deb="$(ls -1 "$sdir_out"/ncz-singularity-desktop_"*"_"$ARCH".deb 2>/dev/null | sort -V | tail -1)"
+        deb="$(ls -1 "$sdir_out"/ncz-singularity-desktop_*_"$ARCH".deb 2>/dev/null | sort -V | tail -1)"
         echo "[refresh-sources] reusing the deb built from these exact pins: $(basename "$deb")"
     else
         echo "[refresh-sources] building ncz-singularity-desktop ($ARCH) from $SOURCES sources"
@@ -1714,6 +1810,7 @@ stage_static_gates() {
 
     local -a suites=()
     [ "$ARCH" = amd64 ] && suites+=("$(_sg_suite "$ROOT/build/test-amd64-cuda-gates.sh")")
+    [ "$ARCH" = amd64 ] && suites+=("$(_sg_suite "$ROOT/build/test-t2-dkms-for-kernels.sh")")
     # 2026-10-28 MS-R1 NPU release blocker: neither suite below was wired into
     # any stage, so nothing enforced NPU SSDT delivery and two images shipped
     # with "only 0 of 3 NPU cores usable". They run on arm64 only (the NPU is
@@ -1866,6 +1963,10 @@ stage_layers() {
     local prev="" l
     for l in base desktop desktop-hotfix; do
         local sq="$LAYERS_DIR/$l.squashfs"
+        if [ "$NCZ_VARIANT" = converged ] && [ "$l" != desktop-hotfix ] && [ ! -s "$sq" ]; then
+            ncz_err "[layers] missing required converged layer $sq"
+            return 1
+        fi
         [ -e "$sq" ] || { ncz_warn "[layers] post-check: $sq absent (plan may have skipped it)"; continue; }
         local -a ca=(--arch "$ARCH" --run-dir "$RUN_DIR" --stage layers-postcheck \
                      --chain "$chain" --layer "$l" --append)
@@ -2037,6 +2138,66 @@ else:
 PY
 }
 
+# ncz_desktop_collect IMG -> 0 when the finished medium is a desktop medium
+# whose receipt pins exactly the layers now in MAGNETAR_DIR (the writer
+# exported them there via NCZ_ASSETS_EXPORT_DIR, like the server bundle).
+ncz_desktop_collect() {
+    local img="$1" receipt="$1.receipt.json"
+    [ -f "$receipt" ] || { echo "[desktop-online] FAIL: no receipt $receipt" >&2; return 1; }
+    python3 -I - "$receipt" "$MAGNETAR_DIR" <<'PY'
+import hashlib, json, os, sys
+receipt, d = sys.argv[1:3]
+r = json.load(open(receipt))
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+bad = []
+if r.get("variant") != "desktop":
+    bad.append(f"receipt variant is {r.get('variant')!r}, not 'desktop'")
+pl = r.get("ncz_payload") or {}
+of = pl.get("online_fetch") or {}
+if not of:
+    bad.append("receipt has no ncz_payload.online_fetch pins")
+else:
+    checks = (("payload_sha256", "base.squashfs"),
+              ("desktop_sha256", "desktop.squashfs"),
+              ("manifest_sha256", "desktop.overlay-manifest"))
+    if of.get("hotfix_name"):
+        checks += (("hotfix_sha256", "desktop-hotfix.squashfs"),)
+        if of.get("hotfix_manifest_name"):
+            checks += (("hotfix_manifest_sha256",
+                        "desktop-hotfix.overlay-manifest"),)
+    for key, name in checks:
+        p = os.path.join(d, name)
+        if not os.path.isfile(p):
+            bad.append(f"payload file {p} is missing")
+        elif sha(p) != of.get(key):
+            bad.append(f"{name}: sha256 {sha(p)} != receipt {key} {of.get(key)}")
+    if "base.squashfs" in (pl.get("staged_files") or []):
+        bad.append("online desktop medium still stages base.squashfs on the medium")
+    if of.get("hotfix_name") and "desktop-hotfix.squashfs" in (pl.get("staged_files") or []):
+        bad.append("online desktop medium still stages desktop-hotfix.squashfs on the medium")
+if bad:
+    for b in bad:
+        print("[desktop-online] FAIL:", b, file=sys.stderr)
+    sys.exit(1)
+msg = (f"[desktop-online] layers pinned and present: "
+       f"{of['payload_name']} {of['payload_sha256'][:16]}..., "
+       f"{of['desktop_name']} {of['desktop_sha256'][:16]}..., "
+       f"{of['manifest_name']} {of['manifest_sha256'][:16]}...")
+if of.get("hotfix_name"):
+    msg += (f", {of['hotfix_name']} {of['hotfix_sha256'][:16]}..."
+            + (f", {of['hotfix_manifest_name']} {of['hotfix_manifest_sha256'][:16]}..."
+               if of.get("hotfix_manifest_name") else ""))
+else:
+    msg += ", no hotfix layer (optional)"
+print(msg)
+PY
+}
+
 # ncz_find_image BUILD ARCH SHA VARIANT -> the newest medium of THIS variant.
 # The Makefile names every medium ...-<sha>[-<mode>]-<variant>.img. Desktop and
 # server media of one commit can share a build dir (a respin, or --only-image
@@ -2047,9 +2208,47 @@ ncz_find_image() {
 }
 
 NCZ_CRUN_ENV=(); NCZ_CRUN_MOUNTS=(); NCZ_CRUN_HOSTENV=()
+ncz_reset_converged_results() {
+    rm -f "$RUN_DIR"/{image.path,payload.result,run-metadata.json,provenance.result,secret-scan.result,sbom-gate.result,sbom-profiles.result,kvm-gate.result}
+}
+
+# A resume may name a different image or reuse a payload directory after its
+# contents changed. Bind previous verdicts to the measured image and pins.
+ncz_record_converged_payload() {
+    local img="$1" digest
+    shift
+    digest="$(sha256sum "$img")" || return 1
+    digest="${digest%% *}"
+    if ! grep -Fxq "image_sha256=$digest" "$RUN_DIR/payload.result" 2>/dev/null; then
+        ncz_reset_converged_results || return 1
+    fi
+    if ! python3 -I "$ROOT/build/converged-manifest.py" verify-online \
+        --receipt "$img.receipt.json" --payload-dir "$MAGNETAR_DIR" --arch "$ARCH" \
+        --base-url "$NCZ_DESKTOP_PAYLOAD_BASE_URL" --image-sha256 "$digest" "$@"; then
+        ncz_reset_converged_results
+        return 1
+    fi
+    printf 'variant=converged\npayload_mode=online\nimage=%s\nimage_sha256=%s\nbase_url=%s\npublished=no\n' \
+        "$img" "$digest" "$NCZ_DESKTOP_PAYLOAD_BASE_URL" > "$RUN_DIR/payload.result" || return 1
+    printf '%s\n' "$img" > "$RUN_DIR/image.path"
+}
+
 stage_image() {
     local log="$1"
-    if [ "$NCZ_VARIANT" = server ]; then
+    if [ "$NCZ_VARIANT" = converged ]; then
+        ncz_reset_converged_results || return 1
+        NCZ_PAYLOAD_BASE_URL="$NCZ_DESKTOP_PAYLOAD_BASE_URL" ncz_magnetar_prepare "$ROOT" "$ARCH" "$MAGNETAR_DIR" >>"$log" 2>&1 || return 1
+        # The hotfix is optional. Remove the last export and its sidecars so a
+        # run resumed after a layer change cannot serve a superseded pair.
+        rm -f "$MAGNETAR_DIR"/desktop{,-hotfix}.{squashfs,overlay-manifest}{,.sha256} || return 1
+        NCZ_CRUN_HOSTENV=(NCZ_VARIANT=converged NCZ_DESKTOP_PAYLOAD=online
+                          "NCZ_DESKTOP_PAYLOAD_BASE_URL=$NCZ_DESKTOP_PAYLOAD_BASE_URL")
+        local assignment
+        for assignment in "${NCZ_CRUN_HOSTENV[@]}"; do NCZ_CRUN_ENV+=(-e "$assignment"); done
+        NCZ_CRUN_ENV+=(-e NCZ_ASSETS_EXPORT_DIR=/work/magnetar-payload)
+        NCZ_CRUN_HOSTENV+=("NCZ_ASSETS_EXPORT_DIR=$MAGNETAR_DIR")
+        NCZ_CRUN_MOUNTS=(-v "$MAGNETAR_DIR":/work/magnetar-payload)
+    elif [ "$NCZ_VARIANT" = server ]; then
         # Magnetar: pin the payload BEFORE the medium exists (ncz_magnetar_prepare above).
         if ! ncz_magnetar_prepare "$ROOT" "$ARCH" "$MAGNETAR_DIR" >>"$log" 2>&1; then
             tail -3 "$log" >&2; return 1
@@ -2064,6 +2263,59 @@ stage_image() {
         NCZ_CRUN_ENV+=(-e NCZ_ASSETS_EXPORT_DIR=/work/magnetar-payload)
         NCZ_CRUN_MOUNTS=(-v "$MAGNETAR_DIR":/work/magnetar-payload)
         NCZ_CRUN_HOSTENV=("${srv[@]}" "NCZ_ASSETS_EXPORT_DIR=$MAGNETAR_DIR")
+    elif [ "$NCZ_VARIANT" = desktop ] && [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ]; then
+        # Desktop online (NCZ_DESKTOP_PAYLOAD=online): the root layers leave the
+        # medium and are published files pinned by URL + sha256. The writer
+        # computes the pins from the staged payload node and exports the layer
+        # bytes to MAGNETAR_DIR for the secret scan, the provenance gate and
+        # the KVM gate. The URL is a build-time parameter (default: the KVM
+        # gate's own serve base; a release wrapper pins the published https
+        # host). Nothing here publishes.
+        local base
+        base="${NCZ_DESKTOP_PAYLOAD_BASE_URL:-$(python3 -I - "$ROOT/build/iso/write-usb-image.py" "$ARCH" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ncz_write_usb_image", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(mod.ncz_gate_serve_payload_base_url(sys.argv[2]))
+PY
+)}" || { echo "[desktop-online] FAIL: cannot derive the gate serve base URL" >&2; return 1; }
+        base="${base%/}"
+        case "$base" in
+            http://*|https://*) ;;
+            *) echo "[desktop-online] FAIL: NCZ_DESKTOP_PAYLOAD_BASE_URL '$base' is not an http(s) URL" >&2; return 1 ;;
+        esac
+        local burl="${NCZ_BASE_URL:-$base/base.squashfs}"
+        local durl="${NCZ_DESKTOP_URL:-$base/desktop.squashfs}"
+        local murl="${NCZ_DESKTOP_MANIFEST_URL:-$base/desktop.overlay-manifest}"
+        # The hotfix layer is OPTIONAL: it exists only when the build produced
+        # it (assets/squashfs/desktop-hotfix.squashfs, staged into the payload
+        # node by stage-ncz-payload.py). Inject its URL only when the layer is
+        # actually present; never pin a missing layer.
+        local hf_present=0
+        [ -f "$ROOT/assets/squashfs/desktop-hotfix.squashfs" ] && hf_present=1
+        local -a desp=("NCZ_DESKTOP_PAYLOAD=online" "NCZ_BASE_URL=$burl"
+                       "NCZ_DESKTOP_URL=$durl" "NCZ_DESKTOP_MANIFEST_URL=$murl")
+        if [ "$hf_present" = 1 ]; then
+            if [ -n "${NCZ_DESKTOP_HOTFIX_URL:-}" ]; then
+                local hurl="$NCZ_DESKTOP_HOTFIX_URL"
+                local hfurl="${NCZ_DESKTOP_HOTFIX_MANIFEST_URL:-$base/desktop-hotfix.overlay-manifest}"
+            else
+                local hurl="$base/desktop-hotfix.squashfs"
+                local hfurl="$base/desktop-hotfix.overlay-manifest"
+            fi
+            echo "[image] Desktop online medium: base ${burl}, desktop ${durl}, manifest ${murl}, hotfix ${hurl} (+ ${hfurl}) (sha256 pinned by the writer)"
+            desp+=("NCZ_DESKTOP_HOTFIX_URL=$hurl"
+                   "NCZ_DESKTOP_HOTFIX_MANIFEST_URL=$hfurl")
+        else
+            echo "[image] Desktop online medium: base ${burl}, desktop ${durl}, manifest ${murl}, no hotfix layer (sha256 pinned by the writer)"
+        fi
+        local kv
+        NCZ_CRUN_ENV=(); for kv in "${desp[@]}"; do NCZ_CRUN_ENV+=(-e "$kv"); done
+        NCZ_CRUN_ENV+=(-e NCZ_ASSETS_EXPORT_DIR=/work/magnetar-payload)
+        mkdir -p "$MAGNETAR_DIR" || { echo "[desktop-online] FAIL: cannot create $MAGNETAR_DIR" >&2; return 1; }
+        NCZ_CRUN_MOUNTS=(-v "$MAGNETAR_DIR":/work/magnetar-payload)
+        NCZ_CRUN_HOSTENV=("${desp[@]}" "NCZ_ASSETS_EXPORT_DIR=$MAGNETAR_DIR")
     fi
     NCZ_CRUN_STAGE=image ncz_container_run "make image ARCH=$ARCH BUILD_SHA=$GIT_SHA"
     local mrc=$?
@@ -2079,11 +2331,15 @@ stage_image() {
         echo "[image] FAIL: no image found for $ARCH $GIT_SHA" >&2
         return 1
     fi
-    printf '%s\n' "$img" > "$RUN_DIR/image.path"
+    if [ "$NCZ_VARIANT" != converged ]; then printf '%s\n' "$img" > "$RUN_DIR/image.path"; fi
     echo "[image] $img"
-    if [ "$NCZ_VARIANT" = server ]; then
+    if [ "$NCZ_VARIANT" = converged ]; then
+        ncz_sudo find "$MAGNETAR_DIR" -xdev -exec chown -h "$(id -u):$(id -g)" {} + || return 1
+        rm -f "$img.gates.json" || return 1
+        ncz_record_converged_payload "$img" --base-sha256 "$MAGNETAR_PAYLOAD_SHA256" || return 1
+    elif [ "$NCZ_VARIANT" = server ]; then
         # the writer ran as root in the container: hand the exported bundle back
-        ncz_sudo chown -R "$(id -u):$(id -g)" "$MAGNETAR_DIR" 2>/dev/null || true
+        ncz_sudo find "$MAGNETAR_DIR" -xdev -exec chown -h "$(id -u):$(id -g)" {} + 2>/dev/null || true
         ncz_magnetar_collect "$img"
         [ "${PIPESTATUS[0]}" = 0 ] || return 1
         { printf 'variant=server\nimage=%s\npayload_url=%s\npayload_sha256=%s\nassets_url=%s\nassets_sha256=%s\npool_url=%s\npool_sha256=%s\nbase_url=%s\npublished=no\nat=%s\n' \
@@ -2091,6 +2347,12 @@ stage_image() {
             "$(awk '{print $1}' "$MAGNETAR_DIR/$MAGNETAR_ASSETS_NAME.sha256")" "$MAGNETAR_POOL_URL" \
             "$(awk '{print $1}' "$MAGNETAR_DIR/$MAGNETAR_POOL_NAME.sha256")" "$MAGNETAR_BASE_URL" "$(date -u +%s)"; } \
             > "$RUN_DIR/payload.result"
+    elif [ "$NCZ_VARIANT" = desktop ] && [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ]; then
+        ncz_sudo find "$MAGNETAR_DIR" -xdev -exec chown -h "$(id -u):$(id -g)" {} + 2>/dev/null || true
+        ncz_desktop_collect "$img"
+        [ "${PIPESTATUS[0]}" = 0 ] || return 1
+        { printf 'variant=desktop\npayload_mode=online\nimage=%s\nbase_url=%s\npublished=no\nat=%s\n' \
+            "$img" "$base" "$(date -u +%s)"; } > "$RUN_DIR/payload.result"
     fi
     return 0
 }
@@ -2162,12 +2424,34 @@ stage_secret_scan() {
     # A server medium carries no layer (--variant server checks that against its
     # receipt); its payload ships off the medium and is scanned on its own.
     [ "$NCZ_VARIANT" = server ] && extra+=(--variant server)
+    [ "$NCZ_VARIANT" = converged ] && extra+=(--variant converged)
+    # An online desktop medium carries no layer either; its layers are scanned
+    # below as the off-medium payload (the provenance gate treats it the same).
+    [ "$NCZ_VARIANT" = desktop ] && [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ] && \
+        extra+=(--variant desktop-online)
     TMPDIR="$work" python3 -I "$ROOT/build/scan-shipped-secrets.py" \
         --image "$img" --hash-file "$hashf" --receipt "$receipt" \
         --work-dir "$work" --require-hashes --jobs "${JOBS:-$(nproc)}" \
         "${extra[@]}"
     local rc="${PIPESTATUS[0]}"
     local preceipt="$RUN_DIR/secret-scan-payload.receipt.json" prc=0
+    if [ "$NCZ_VARIANT" = converged ] && [ "$rc" = 0 ]; then
+        # Recheck the pins on resume; scan every file from the verified list,
+        # including both overlay manifests and the two server archives.
+        local verified name
+        local -a payload_args=()
+        if verified="$(python3 -I "$ROOT/build/converged-manifest.py" verify-online \
+                --receipt "$img.receipt.json" --payload-dir "$MAGNETAR_DIR" --arch "$ARCH")"; then
+            while IFS= read -r name; do
+                payload_args+=(--payload "$MAGNETAR_DIR/$name")
+            done <<<"$verified"
+            TMPDIR="$work" python3 -I "$ROOT/build/scan-shipped-secrets.py" \
+                "${payload_args[@]}" --hash-file "$hashf" --receipt "$preceipt" \
+                --work-dir "$work" --require-hashes --jobs "${JOBS:-$(nproc)}" || rc=$?
+        else
+            rc=1
+        fi
+    fi
     # A self-contained (medium) server medium carries its payload ON the medium
     # and the --variant server scan already covered it; there is no off-medium
     # payload dir to scan.
@@ -2188,6 +2472,41 @@ stage_secret_scan() {
         fi
         [ "$prc" = 0 ] || rc=1
     fi
+    # Desktop online (NCZ_DESKTOP_PAYLOAD=online): the root layers ship OFF the
+    # medium, so they get the same off-medium scan as the Magnetar payload.
+    # The default desktop medium carries them on the medium (already covered by
+    # the --variant scan) and skips this.
+    local dpay=() dpf
+    if [ "$NCZ_VARIANT" = desktop ] && [ "$rc" = 0 ] && [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ]; then
+        # base/desktop/manifest are required; the hotfix pair is added
+        # atomically only when the build produced both files (it is optional,
+        # like on the medium). Each file contributes two array elements
+        # (--payload <path>), so three files give 6 and five give 10. A
+        # partial pair (one file present, the other missing) is incomplete
+        # and fails.
+        local dexp=6
+        for dpf in "$MAGNETAR_DIR/base.squashfs" "$MAGNETAR_DIR/desktop.squashfs" "$MAGNETAR_DIR/desktop.overlay-manifest"; do
+            [ -f "$dpf" ] && dpay+=(--payload "$dpf")
+        done
+        if [ -f "$MAGNETAR_DIR/desktop-hotfix.squashfs" ] && [ -f "$MAGNETAR_DIR/desktop-hotfix.overlay-manifest" ]; then
+            dpay+=(--payload "$MAGNETAR_DIR/desktop-hotfix.squashfs"
+                   --payload "$MAGNETAR_DIR/desktop-hotfix.overlay-manifest")
+            dexp=10
+        elif [ -f "$MAGNETAR_DIR/desktop-hotfix.squashfs" ] || [ -f "$MAGNETAR_DIR/desktop-hotfix.overlay-manifest" ]; then
+            echo "[secret-scan] FAIL: the desktop online hotfix pair is partial in $MAGNETAR_DIR (need both desktop-hotfix.squashfs and desktop-hotfix.overlay-manifest, or neither; run the image stage)" >&2
+            prc=1
+        fi
+        if [ "${#dpay[@]}" != "$dexp" ]; then
+            echo "[secret-scan] FAIL: the desktop online layers are incomplete in $MAGNETAR_DIR (need base.squashfs, desktop.squashfs and desktop.overlay-manifest; plus the optional desktop-hotfix.squashfs and desktop-hotfix.overlay-manifest pair when present; run the image stage)" >&2
+            prc=1
+        elif [ "$prc" = 0 ]; then
+            TMPDIR="$work" python3 -I "$ROOT/build/scan-shipped-secrets.py" \
+                "${dpay[@]}" --hash-file "$hashf" --receipt "$preceipt" \
+                --work-dir "$work" --require-hashes --jobs "${JOBS:-$(nproc)}"
+            prc="${PIPESTATUS[0]}"
+        fi
+        [ "$prc" = 0 ] || rc=1
+    fi
     t1="$(date -u +%s)"
     # Keep the work dir only when the operator asked for it: a clean run must
     # leave no extracted payload behind on the build host.
@@ -2201,13 +2520,32 @@ stage_secret_scan() {
     fi
     { printf 'gate=secret-scan\nresult=PASS\nimage=%s\nsha256=%s\nhash_list=%s\nelapsed_seconds=%s\nat=%s\n' \
         "$img" "$(sha256sum "$img" | awk '{print $1}')" "sha256:$(sha256sum "$hashf" | awk '{print $1}')" "$((t1 - t0))" "$(date -u +%s)"
-      if [ "$NCZ_VARIANT" = server ]; then
+      if [ "$NCZ_VARIANT" = converged ]; then
+          printf 'variant=converged\npayload_receipt=%s\n' "$preceipt"
+      elif [ "$NCZ_VARIANT" = server ]; then
           printf 'variant=server\npayload_receipt=%s\n' "$preceipt"
           for pf in "$MAGNETAR_DIR/base.squashfs" "$MAGNETAR_DIR/ncz-assets-$ARCH.tar.gz" "$MAGNETAR_DIR/ncz-pool-$ARCH.tar.gz"; do
               printf 'payload=%s sha256=%s\n' "$(basename "$pf")" "$(sha256sum "$pf" | awk '{print $1}')"
           done
       fi; } > "$RUN_DIR/secret-scan.result"
     echo "[secret-scan] PASS ($((t1 - t0))s) receipt: $receipt"
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Stage 85 -- SPDX inventory and package review
+# ---------------------------------------------------------------------------
+stage_sbom_gate() {
+    local log="$1" rc=0
+    local source="$LAYERS_DIR"
+    [ "$NCZ_VARIANT" = converged ] && source="$MAGNETAR_DIR"
+    NCZ_RUN_DIR="$RUN_DIR" NCZ_LAYERS_DIR="$source" \
+        NCZ_VARIANT="$NCZ_VARIANT" NCZ_TARGET_ARCH="$ARCH" \
+        bash "$ROOT/build/sbom-gate.sh" || rc=$?
+    if [ "$rc" != 0 ]; then
+        printf 'gate=sbom-gate\nresult=FAIL\n' > "$RUN_DIR/sbom-gate.result"
+        return "$rc"
+    fi
     return 0
 }
 
@@ -2239,6 +2577,10 @@ stage_kvm_gate() {
     # env_reset would otherwise drop it.  It keeps the run dir deletable by the
     # build user after the gate (2026-10-11).
     local invoker; invoker="$(id -u):$(id -g)"
+    if [ "$NCZ_VARIANT" = converged ]; then
+        stage_kvm_gate_converged "$img" "$work" "$invoker" "${NCZ_PYTE_PYTHON:-$pyvenv/bin/python}"
+        return $?
+    fi
     if [ "$NCZ_VARIANT" = server ]; then
         stage_kvm_gate_server "$log" "$img" "$work" "$invoker" "$pyvenv"
         return $?
@@ -2248,9 +2590,12 @@ stage_kvm_gate() {
     # capture instead of re-reading the log (which run_stage writes only after
     # this function returns).
     local gate_out
+    # The assignments scope the helper process; the quoted remote command gets
+    # the same values explicitly because ncz_sudo_bash crosses a privilege boundary.
+    # shellcheck disable=SC2097,SC2098
     gate_out="$( cd "$ROOT" && ARCH="$ARCH" TMPDIR="$RUN_DIR/tmp" \
         NCZ_PYTE_PYTHON="${NCZ_PYTE_PYTHON:-$pyvenv/bin/python}" \
-        ncz_sudo_bash "ARCH=$ARCH TMPDIR='$RUN_DIR/tmp' HOME='$HOME' NCZ_CHOWN_BACK='$invoker' NCZ_PYTE_PYTHON='${NCZ_PYTE_PYTHON:-$pyvenv/bin/python}' NCZ_GATE_SERVER_ONLINE='${NCZ_GATE_SERVER_ONLINE:-}' NCZ_UI_CHECK_SECS='${NCZ_UI_CHECK_SECS:-}' bash build/kvm-install-gate-gpt.sh '$img' '$work'" 2>&1 )"
+        ncz_sudo_bash "ARCH=$ARCH TMPDIR='$RUN_DIR/tmp' HOME='$HOME' NCZ_CHOWN_BACK='$invoker' NCZ_PYTE_PYTHON='${NCZ_PYTE_PYTHON:-$pyvenv/bin/python}' NCZ_GATE_SERVER_ONLINE='${NCZ_GATE_SERVER_ONLINE:-}' NCZ_UI_CHECK_SECS='${NCZ_UI_CHECK_SECS:-}' NCZ_GATE_PROFILE='${NCZ_GATE_PROFILE:-}' NCZ_UI_CHECK_PROFILE='${NCZ_UI_CHECK_PROFILE:-}' bash build/kvm-install-gate-gpt.sh '$img' '$work'" 2>&1 )"
     local rc=$?
     printf '%s\n' "$gate_out"
     [ "$rc" = 0 ] && grep -q 'GATE PASS' <<<"$gate_out" || return "$rc"
@@ -2284,6 +2629,36 @@ stage_kvm_gate() {
     { printf 'gate=kvm\nresult=PASS\nui=PASS\noptions=%s\nimage=%s\nsha256=%s\nat=%s\n' \
         "$(echo "$sets" | tr ' ' ',')" "$img" "$(sha256sum "$img" | awk '{print $1}')" "$(date -u +%s)"; } > "$RUN_DIR/kvm-gate.result"
     return 0
+}
+
+# Each profile gets the standard gate evidence layout under its own run
+# directory. Both boots start with the same image and payload bytes.
+# shellcheck disable=SC2329 # called from the dynamically dispatched KVM stage
+stage_kvm_gate_converged() {
+    local img="$1" work="$2" invoker="$3" python="$4" profile run log digest components
+    printf 'gate=kvm\nvariant=converged\nresult=FAIL\n' > "$RUN_DIR/kvm-gate.result"
+    for profile in desktop server; do
+        run="$work/$profile"
+        mkdir -p "$run/logs" || return 1
+        log="$run/logs/kvm-install.log"
+        components=rescue-partition
+        [ "$profile" != desktop ] || components=desktop,mgmt-container,rescue-partition
+        ncz_sudo_bash 'exec "$@"' gate env "ARCH=$ARCH" "TMPDIR=$RUN_DIR/tmp" "HOME=$HOME" \
+            "NCZ_CHOWN_BACK=$invoker" "NCZ_PYTE_PYTHON=$python" "NCZ_GATE_PROFILE=$profile" \
+            "NCZ_UI_CHECK_PROFILE=$profile" "NCZ_GATE_PROFILE_PAYLOAD=$MAGNETAR_DIR" \
+            "NCZ_GATE_COMPONENTS=$components" NCZ_GATE_FS=ext4 NCZ_GATE_UI_CHECK=1 NCZ_SKIP_UI_CHECK=0 \
+            "NCZ_UI_CHECK_SECS=${NCZ_UI_CHECK_SECS:-}" \
+            bash "$ROOT/build/kvm-install-gate-gpt.sh" "$img" "$run/kvm-gate" > "$log" 2>&1 || {
+            cat "$log"; return 1
+        }
+        cat "$log"
+        grep -q '^GATE PASS ' "$log" && grep -q 'UI CHECK PASS' "$log" || return 1
+        bash "$ROOT/build/check-default-kernel.sh" --arch "$ARCH" --flavour "$profile" --run-dir "$run" || return 1
+        bash "$ROOT/build/check-t2-dkms-modules.sh" --arch "$ARCH" --run-dir "$run" || return 1
+    done
+    digest="$(sha256sum "$img")" || return 1
+    printf 'gate=kvm\nresult=PASS\nvariant=converged\nprofiles=desktop,server\ndesktop=PASS\nserver=PASS\nui=PASS\nimage=%s\nsha256=%s\nat=%s\n' \
+        "$img" "${digest%% *}" "$(date -u +%s)" > "$RUN_DIR/kvm-gate.result"
 }
 
 # Magnetar server medium: it carries no desktop payload, so the desktop full
@@ -2353,13 +2728,30 @@ stage_provenance_gate() {
     # Server medium: the provenance scan also covers the payload it pins
     # (base.squashfs, the asset bundle), checked against the receipt's pins.
     local srvargs=""
-    [ "$NCZ_VARIANT" = server ] && srvargs="--variant server --server-payload '$MAGNETAR_DIR'"
+    case "$NCZ_VARIANT" in
+        converged)
+            printf -v srvargs '%s %q' '--variant converged --server-payload' "$MAGNETAR_DIR"
+            ;;
+        server)
+            srvargs="--variant server --server-payload '$MAGNETAR_DIR'"
+            ;;
+        desktop)
+            # Desktop online: the medium carries no squashfs layer, so scan it
+            # like the server medium -- pins from the receipt, layers from the
+            # exported MAGNETAR_DIR.
+            [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ] && \
+                srvargs="--variant server --server-payload '$MAGNETAR_DIR'"
+            ;;
+    esac
     ncz_sudo_bash "cd '$ROOT' && NCZ_CHOWN_BACK='$invoker' bash build/check-forky-provenance.sh --image '$img' \
         --work '$work' --index-dir '$idx' --fetch-index $srvargs"
     local rc="${PIPESTATUS[0]}"
     if [ "$rc" = 0 ]; then
         { printf 'gate=provenance\nresult=PASS\none_kernel=PASS\nimage=%s\nat=%s\n' "$img" "$(date -u +%s)"
-          [ "$NCZ_VARIANT" = server ] && printf 'variant=server\npayload_dir=%s\n' "$MAGNETAR_DIR"; } > "$RUN_DIR/provenance.result"
+          [ "$NCZ_VARIANT" = server ] && printf 'variant=server\npayload_dir=%s\n' "$MAGNETAR_DIR"
+          [ "$NCZ_VARIANT" = converged ] && printf 'variant=converged\npayload_mode=online\npayload_dir=%s\n' "$MAGNETAR_DIR"
+          [ "$NCZ_VARIANT" = desktop ] && [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ] && \
+              printf 'variant=desktop\npayload_mode=online\npayload_dir=%s\n' "$MAGNETAR_DIR"; } > "$RUN_DIR/provenance.result"
     fi
     return "$rc"
 }
@@ -2373,11 +2765,11 @@ stage_receipt() {
     local out="$RUN_DIR/run-metadata.json"
     NCZ_RUN_META_PLAN="$PLAN_JSON" python3 -I - "$out" "$ARCH" "$GIT_FULL" "$GIT_SHA" "$PIN_DIGEST" \
         "$SOURCE_DATE_EPOCH" "$KVER" "$SUBSTRATE_SHA" "$RUN_DIR" "$ROOT" "$img" \
-        "$SCOPE" "$COMPONENTS" "$GATES" "$NO_PUBLISH" "$SUBSTRATE" "$NCZ_LAYER_PLAN" "$SOURCES" <<'PYEOF'
+        "$SCOPE" "$COMPONENTS" "$GATES" "$NO_PUBLISH" "$SUBSTRATE" "$NCZ_LAYER_PLAN" "$SOURCES" "$NCZ_VARIANT" <<'PYEOF'
 import json, os, socket, sys, time
 (out, arch, git_full, git_sha, pin_digest, sde, kver, substrate,
  run_dir, root, img, scope, components, gates, no_publish, substrate_policy,
- layer_plan, sources_policy) = sys.argv[1:19]
+ layer_plan, sources_policy, variant) = sys.argv[1:20]
 plan = {}
 try:
     plan = json.loads(os.environ.get("NCZ_RUN_META_PLAN", "{}"))
@@ -2406,7 +2798,7 @@ try:
     sing["n_repos"] = sr.get("n_repos")
 except Exception:
     pass
-required = {"kvm", "provenance", "one_kernel", "ui", "secret_scan"}
+required = {"kvm", "provenance", "one_kernel", "ui", "secret_scan", "sbom"}
 gates_sel = [g for g in (gates or "kvm,provenance").split(",") if g]
 meta = {
     "schema": "ncz-image-build-run/v1",
@@ -2427,6 +2819,7 @@ meta = {
                for lyr, fp in plan.get("fingerprints", {}).items()},
     "gates": {"kvm": gate("kvm", "kvm-gate.result"),
               "secret_scan": gate("secret-scan", "secret-scan.result"),
+              "sbom": gate("sbom-gate", "sbom-gate.result"),
               "provenance_inputs": gate("provenance-inputs", "provenance-inputs.result"),
               "provenance": gate("provenance", "provenance.result"),
               "layers_preflight": gate("layers-preflight", "layers-preflight.result"),
@@ -2440,6 +2833,9 @@ meta = {
             "artifacts (see the stage list in the header of build/build-image.sh).",
 }
 with open(out, "w") as fh:
+    if variant == "converged":
+        meta["variant"] = variant
+        meta["profiles"] = ["desktop", "server"]
     json.dump(meta, fh, indent=2, sort_keys=True)
     fh.write("\n")
 print("[receipt] wrote", out)
@@ -2451,7 +2847,7 @@ PYEOF
     # summary used to omit them, so an archived image could not evidence them.
     if [ -n "$img" ] && [ -f "$ROOT/build/receipt-gates.py" ]; then
         python3 "$ROOT/build/receipt-gates.py" "$RUN_DIR" --variant "$NCZ_VARIANT" \
-            > "$img.gates.json" || true
+            > "$img.gates.json" || { [ "$NCZ_VARIANT" != converged ] || return 1; }
     fi
     return "$rc"
 }
@@ -2475,6 +2871,10 @@ stage_archive() {
     fi
     if [ ! -f "$RUN_DIR/secret-scan.result" ] || ! grep -q '^result=PASS' "$RUN_DIR/secret-scan.result"; then
         echo "[archive] FAIL: refusing to copy — the shipped-artifact credential scan did not PASS in this run" >&2
+        return 1
+    fi
+    if [ ! -f "$RUN_DIR/sbom-gate.result" ] || ! grep -q '^result=PASS' "$RUN_DIR/sbom-gate.result"; then
+        echo "[archive] FAIL: refusing to copy — the SPDX review gate did not PASS in this run" >&2
         return 1
     fi
     ( cd "$ROOT" && bash build/stage-to-argonas.sh "$ARCH" "$(cat "$RUN_DIR/image.path")" "$RUN_DIR" )
@@ -2519,6 +2919,7 @@ stage_enabled() {
         # The shipped-artifact credential gate is MANDATORY: no scope, gate
         # selection or publish flag can switch it off (see stage_secret_scan).
         secret-scan) return 0 ;;
+        sbom-gate) gate_selected sbom ;;
         kvm-gate) gate_selected kvm ;;
         provenance-gate) gate_selected provenance ;;
         receipt) return 0 ;;
@@ -2533,6 +2934,10 @@ stage_enabled() {
 print_plan() {
     echo "NCZ-OS image build plan"
     echo "  arch             $ARCH"
+    if [ "$NCZ_VARIANT" = converged ]; then
+        echo "  medium           converged (online Desktop and Server)"
+        echo "  payload prefix   $NCZ_DESKTOP_PAYLOAD_BASE_URL"
+    fi
     echo "  host             $(hostname -s)"
     echo "  scope            $SCOPE${COMPONENTS:+ ($COMPONENTS)}"
     echo "  git              $GIT_FULL"
@@ -2587,6 +2992,14 @@ if [ "$DRY_RUN" = 1 ]; then
     exit 0
 fi
 
+if [ "$NCZ_VARIANT" = converged ] && [ "$PREFLIGHT_ONLY" != 1 ] && [ "$RUN_FROM" -gt "$(stage_index image)" ]; then
+    resume_img="${IMAGE_ARG:-$(cat "$RUN_DIR/image.path" 2>/dev/null)}"
+    [ -n "$resume_img" ] || resume_img="$(ncz_find_image "$BUILD" "$ARCH" "$GIT_SHA" converged)"
+    [ -f "$resume_img" ] || { ncz_err "no converged image for resume (pass --image)"; exit 1; }
+    rm -f "$resume_img.gates.json" || exit 1
+    ncz_record_converged_payload "$resume_img" || exit 1
+fi
+
 # ---------------------------------------------------------------------------
 # offline guard: fail fast if anything tries the network
 # ---------------------------------------------------------------------------
@@ -2603,7 +3016,22 @@ fi
 # ---------------------------------------------------------------------------
 ncz_info "build-image $ARCH host=$(hostname -s) git=$GIT_SHA mode=$SCOPE run=$RUN_DIR"
 rc=0
+PREFLIGHT_RAN=0 STATIC_GATES_RAN=0   # never inherited from the environment
 for s in "${STAGES[@]}"; do
+    # --preflight-only runs only the stages that need no build (preflight, static-gates), never a build stage,
+    # and refuses to call a run proven when preflight itself was off or skipped by --resume-from
+    if [ "$PREFLIGHT_ONLY" = 1 ]; then
+        case "$s" in
+            preflight) ;;
+            static-gates)
+                if [ "${PREFLIGHT_RAN:-0}" != 1 ]; then
+                    ncz_err "--preflight-only: stage preflight did not run (off or skipped by --resume-from); nothing was proven"
+                    rc=3
+                    break
+                fi ;;
+            *) continue ;;
+        esac
+    fi
     if ! stage_enabled "$s"; then
         ncz_log "OFF   [$s] (scope/gates: not requested this run)"
         printf '%02d\t%s\tOFF\t0\n' "$(stage_index "$s")" "$s" >> "$STAGE_TIMES"
@@ -2618,7 +3046,33 @@ for s in "${STAGES[@]}"; do
         ncz_err "build aborted at stage '$s' (rc=$rc). Resuming: $0 --arch $ARCH --resume-from $s --run-dir $RUN_DIR $*"
         break
     fi
+    [ "$s" = preflight ] && [ "$(stage_skip_state preflight)" != skip ] && PREFLIGHT_RAN=1
+    if [ "$PREFLIGHT_ONLY" = 1 ] && [ "$s" = preflight ] && [ "${PREFLIGHT_RAN:-0}" != 1 ]; then
+        ncz_err "--preflight-only: stage preflight did not run (skipped by --resume-from); nothing was proven"
+        rc=3
+        break
+    fi
+    [ "$s" = static-gates ] && STATIC_GATES_RAN=1
 done
+if [ "$PREFLIGHT_ONLY" = 1 ] && [ "$rc" = 0 ]; then
+    if [ "${STATIC_GATES_RAN:-0}" != 1 ]; then
+        ncz_err "--preflight-only: stage static-gates did not run (off for this scope); nothing was proven"
+        rc=3
+    else
+        # the image rule's lints (Makefile image recipe): they need no build, so a handoff proves them here
+        for lint in build/lint-platform.sh build/check-no-ubuntu.sh tools/check-release-links.sh; do
+            if [ -n "${NCZ_TEST_STAGE_CMD:-}" ]; then
+                cmd="${NCZ_TEST_STAGE_CMD//\{stage\}/pre-image-lint}"
+                (eval "$cmd") >/dev/null 2>&1 || { ncz_err "--preflight-only: $lint FAILED"; rc=3; }
+            elif ! (cd "$ROOT" && bash "$ROOT/$lint") >"$LOGS/pre-image-lint-$(basename "$lint" .sh).log" 2>&1; then
+                ncz_err "--preflight-only: $lint FAILED (log: $LOGS/pre-image-lint-$(basename "$lint" .sh).log)"
+                tail -5 "$LOGS/pre-image-lint-$(basename "$lint" .sh).log" >&2 || true
+                rc=3
+            fi
+        done
+        [ "$rc" = 0 ] && ncz_info "--preflight-only: preflight, static-gates and the image lints passed; no build stage ran"
+    fi
+fi
 
 # ---------------------------------------------------------------------------
 # stage epilogue: hand root-owned container scratch back to the build user
@@ -2628,7 +3082,7 @@ done
 # success paths can leak too.
 # ---------------------------------------------------------------------------
 if [ -d "$RUN_DIR" ]; then
-    ncz_sudo chown -R "$(id -u):$(id -g)" "$RUN_DIR" 2>/dev/null || true
+    ncz_sudo find "$RUN_DIR" -xdev -exec chown -h "$(id -u):$(id -g)" {} + 2>/dev/null || true
 fi
 
 # ---------------------------------------------------------------------------

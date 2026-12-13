@@ -404,17 +404,90 @@ chk_one_kernel() {  # LAYER, label
     fi
     local vmlinuz modinit
     vmlinuz="$(_listing "$l" | grep -E '(^|/)boot/vmlinuz' | head -5)"
-    modinit="$(_listing "$l" | grep -E '(^|/)lib/modules/[0-9]' | sed -E 's#.*lib/modules/([^/]+).*#\1#' | sort -u | head -5)"
+    modinit="$(_listing "$l" | grep -E '(^|/)lib/modules/[0-9]' | sed -E 's#.*lib/modules/([^/]+).*#\1#' | sort -u)"
     local debk
     debk="$(_listing "$l" | grep -E '(^|/)var/lib/dpkg/info/linux-image-7\.1' | head -3)"
     if [ -n "$debk" ]; then
         _rec "$lbl" one-kernel FAIL "Debian kernel dpkg info present (linux-image-7.1*)"
+    elif [ "$ARCH" = arm64 ] || [ "$ARCH" = amd64 ]; then
+        # Two-line packaging (2026-11-23): a layer holds either no module tree (overlays) or
+        # trees named by KERNEL-LINES for this arch; a third tree or a stale rc fails.
+        # arm64 must carry exactly the pair (stable + next). amd64 may carry one or both lines:
+        # its base installed no kernel before the hook helper was staged, and the installed
+        # target takes the kernels from the staged debs, so a subset of the pair is allowed.
+        local want miss extra
+        want="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_all_kvers "$ARCH" 2>&1 | sort -u)" \
+            && [ -n "$want" ] && ! printf '%s\n' "$want" | grep -q ' ' \
+            || { _rec "$lbl" one-kernel FAIL "cannot resolve the two $ARCH kernel lines from KERNEL-LINES: ${want:-empty}"; return; }
+        if [ -z "$modinit" ]; then
+            _rec "$lbl" one-kernel PASS "no kernel module tree in this layer, no Debian 7.1 kernel"
+            return
+        fi
+        miss="$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$modinit") | tr '\n' ' ')"
+        extra="$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$modinit") | tr '\n' ' ')"
+        if [ -n "${extra// /}" ]; then
+            _rec "$lbl" one-kernel FAIL "kernel module trees not in the $ARCH KERNEL-LINES pair: unexpected: ${extra} (expected from: $(printf '%s' "$want" | tr '\n' ' '))"
+        elif [ "$ARCH" = arm64 ] && [ -n "${miss// /}" ]; then
+            _rec "$lbl" one-kernel FAIL "arm64 kernel module trees != the two lines in KERNEL-LINES: missing: ${miss}"
+        else
+            _rec "$lbl" one-kernel PASS "kernel tree(s) match KERNEL-LINES ($(printf '%s' "$modinit" | tr '\n' ' ')), no Debian 7.1 kernel"
+        fi
     elif [ -n "$modinit" ] && [ "$(printf '%s\n' "$modinit" | grep -c .)" -gt 1 ]; then
         _rec "$lbl" one-kernel FAIL "multiple kernel module trees: $(printf '%s' "$modinit" | tr '\n' ' ')"
     elif [ -n "$kver" ] && [ -n "$modinit" ] && ! printf '%s\n' "$modinit" | grep >/dev/null -x "$kver"; then
         _rec "$lbl" one-kernel FAIL "kernel modules '$modinit' != expected NCZ KVER '$kver'"
     else
         _rec "$lbl" one-kernel PASS "one kernel tree (${modinit:-none}), no Debian 7.1 kernel"
+    fi
+}
+
+chk_hook_libs() {  # LAYER, label
+    # The post-install hooks run in the chroot at /usr/local/lib/cix-installer and source the
+    # build helpers staged beside them (build/lib/stage-hook-libs.sh); the repo's build/ tree
+    # is never copied into the layer. A layer that ships the hooks but not the helper made
+    # 10-our-kernel / 10-amd64-kernel abort ("kernel-lines helper is missing"), which only
+    # showed at the kvm-gate hours later. Check it here, for every arch.
+    local l="$1" lbl="$2" meta="usr/local/lib/cix-installer" missing="" f
+    if ! _listing "$l" | grep >/dev/null -E "^${meta}/post-install/[^/]+\.sh$"; then
+        _rec "$lbl" hook-libs SKIP "this layer ships no post-install hooks"
+        return
+    fi
+    for f in build/lib/kernel-lines.sh post-install/lib/kernel-lines.sh assets/kernel/KERNEL-LINES; do
+        _has_stack "$l" "$meta/$f" || missing="$missing $f"
+    done
+    if [ -n "$missing" ]; then
+        _rec "$lbl" hook-libs FAIL "hooks ship without the helper files they source (missing under $meta:$missing); see build/lib/stage-hook-libs.sh"
+    else
+        _rec "$lbl" hook-libs PASS "kernel-lines helper and KERNEL-LINES are staged beside the hooks"
+    fi
+}
+
+chk_amd64_kernel_assets() {  # LAYER, label
+    # The amd64 installed target takes BOTH kernel lines from the staged debs under
+    # /usr/local/lib/cix-installer/assets/kernel/amd64-{stable,next} (post-install/
+    # 10-amd64-kernel.sh hard-fails when either dir or deb is missing). They come from the
+    # base layer, so assert here that the layer carries image + headers for both lines.
+    local l="$1" lbl="$2" meta="usr/local/lib/cix-installer" missing="" line kver pkg f
+    [ "$ARCH" = amd64 ] || return 0
+    if ! _listing "$l" | grep >/dev/null -E "^${meta}/post-install/[^/]+\.sh$"; then
+        _rec "$lbl" amd64-kernel-assets SKIP "this layer ships no post-install hooks"
+        return
+    fi
+    for line in stable next; do
+        kver="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver "$line" amd64 2>/dev/null)"
+        pkg="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_pkg "$line" amd64 2>/dev/null)"
+        if [ -z "$kver" ] || [ -z "$pkg" ]; then
+            _rec "$lbl" amd64-kernel-assets FAIL "cannot resolve the amd64 $line kernel from KERNEL-LINES"
+            return
+        fi
+        for f in "linux-image-${kver}_${pkg}_amd64.deb" "linux-headers-${kver}_${pkg}_amd64.deb"; do
+            _has_stack "$l" "$meta/assets/kernel/amd64-$line/$f" || missing="$missing amd64-$line/$f"
+        done
+    done
+    if [ -n "$missing" ]; then
+        _rec "$lbl" amd64-kernel-assets FAIL "base layer lacks staged amd64 kernel debs the installer hook needs:$missing"
+    else
+        _rec "$lbl" amd64-kernel-assets PASS "both amd64 kernel lines (stable + next, image + headers) are staged in the layer"
     fi
 }
 
@@ -671,6 +744,8 @@ main() {
         chk_no_ubuntu "$l" "$lbl"
         chk_no_braille "$l" "$lbl"
         chk_one_kernel "$l" "$lbl"
+        chk_hook_libs "$l" "$lbl"
+        chk_amd64_kernel_assets "$l" "$lbl"
         chk_labwc_shader "$l" "$lbl"
         chk_singularity_version "$l" "$lbl" "$PAYLOAD_DEB"
         chk_content_assertions "$l" "$lbl"

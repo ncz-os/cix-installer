@@ -83,7 +83,7 @@ PY
 )
 fi
 case "$ARCH" in amd64|arm64) ;; *) echo "GATE FAIL: set ARCH=amd64|arm64 or provide $IMG.receipt.json" >&2; exit 2 ;; esac
-WORK="${2:-$HOME/kvm-install-$ARCH-gpt}"
+WORK="${2:-$SCRIPT_DIR/../.kvm-install-$ARCH-gpt}"
 DISK_GB="${DISK_GB:-30}"
 INSTALL_TIMEOUT="${INSTALL_TIMEOUT:-5400}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-600}"
@@ -126,7 +126,7 @@ case "$NCZ_GATE_SERVER_OFFLINE" in 0|1) ;; *) echo "GATE FAIL: NCZ_GATE_SERVER_O
 # A SELF-CONTAINED server medium (server-medium set): the payload is on the
 # medium, so NCZ_GATE_SERVER stays 0 (no HTTP payload server), but the medium
 # and the installed system are still a Magnetar Server and must prove it (the
-# operator found desktop options offered on such a medium, a test machine 2026-11-08).
+# operator found desktop options offered on such a medium, a T2 test laptop 2026-11-08).
 NCZ_GATE_SERVER_MEDIUM="${NCZ_GATE_SERVER_MEDIUM:-0}"
 case "$NCZ_GATE_SERVER_MEDIUM" in 0|1) ;; *) echo "GATE FAIL: NCZ_GATE_SERVER_MEDIUM must be 0 or 1" >&2; exit 2 ;; esac
 NCZ_GATE_SERVER_ONLINE="${NCZ_GATE_SERVER_ONLINE:-}"
@@ -134,10 +134,14 @@ case "$NCZ_GATE_SERVER_ONLINE" in ''|0|1) ;; *) echo "GATE FAIL: NCZ_GATE_SERVER
 # local shadow-serve vs online preflight decisions live in the sourced lib so
 # build/test-kvm-gate-server.sh section 9 tests the exact code the gate runs.
 . "$(dirname "${BASH_SOURCE[0]}")/kvm-gate-server-lib.sh"
+# The install PROFILE expectations (the profile table, the dpkg status reader
+# and the login-prompt matcher). Sourced here so the gate and the unit test
+# run the same copy of the rules.
+. "$(dirname "${BASH_SOURCE[0]}")/kvm-gate-profile-lib.sh"
 if [ "$NCZ_GATE_SERVER" = 1 ]; then
     # Server install = console system: no desktop, no management container.
     # The rescue partition IS selected: the documented server menu is
-    # Console + Rescue Partition (assets/refind/ncz-refind-refresh.sh).
+    # Console default and recovery entries from the packaged ESP writer.
     NCZ_GATE_COMPONENTS="rescue-partition"
     export NCZ_GATE_COMPONENTS
     # The installer UI is NOT the desktop UI: a Magnetar Server medium names its
@@ -186,8 +190,15 @@ ncz_gate_server_brand() {
     done
     l=$(grep -E '^(PRETTY_NAME|VERSION|VARIANT)=' "$osr" 2>/dev/null | grep -i cygnus || true)
     [ -z "$l" ] || { echo "FAIL: os-release names the desktop codename: $(printf '%s' "$l" | tr '\n' ' ')"; bad=1; }
+    # Since the console banner moved into ncz-boot-fixes (ncz-agetty + ncz-issue-refresh),
+    # /etc/issue stays the stock Debian text and the banner is rendered at boot into
+    # /run/ncz/issue from os-release (VARIANT_ID=magnetar-server). Accept either: the
+    # edition named in /etc/issue (older layout), or the stock text with the variant id
+    # set. The rendered banner itself is checked on the booted console (phase 2).
     if grep  'Magnetar Server' "$iss" 2>/dev/null >/dev/null; then echo "ok: /etc/issue names Magnetar Server"
-    else echo "FAIL: /etc/issue does not name 'Magnetar Server' (got: $(head -1 "$iss" 2>/dev/null))"; bad=1; fi
+    elif grep -qx 'VARIANT_ID=magnetar-server' "$osr" 2>/dev/null && ! grep -qiE 'ncz|cygnus' "$iss" 2>/dev/null; then
+        echo "ok: /etc/issue is the stock text; the boot-time banner renders Magnetar Server from os-release VARIANT_ID"
+    else echo "FAIL: /etc/issue does not name 'Magnetar Server' (got: $(head -1 "$iss" 2>/dev/null)) and os-release lacks VARIANT_ID=magnetar-server"; bad=1; fi
     l=$(grep -i cygnus "$iss" 2>/dev/null || true)
     [ -z "$l" ] || { echo "FAIL: /etc/issue names the desktop codename: $l"; bad=1; }
     n_all=$(grep -c '^menuentry ' "$rconf" 2>/dev/null || true)
@@ -205,6 +216,9 @@ ncz_gate_server_brand() {
 # order and expansion as preseed/component-selector.sh: desktop brings browsers
 # and wallpaper-rotator; nothing selected is recorded as `none`).
 GATE_COMPONENTS="${NCZ_GATE_COMPONENTS:-desktop,mgmt-container,rescue-partition}"
+if [ "${NCZ_GATE_PROFILE:-}" = server ]; then
+    GATE_COMPONENTS="${NCZ_GATE_COMPONENTS:-rescue-partition}"
+fi
 GATE_COMPONENTS=$(printf '%s' "$GATE_COMPONENTS" | tr -d ' \t')
 WANT_DESKTOP=0; WANT_MGMT=0; WANT_RESCUE=0; WANT_CUDA=0
 _gc_old_ifs=$IFS; IFS=','
@@ -232,6 +246,52 @@ case "$GATE_COMPONENTS_ARG" in
     *) GATE_COMPONENTS_ARG=$(printf '%s' "$GATE_COMPONENTS_ARG" | sed 's/,browsers//; s/,wallpaper-rotator//') ;;
 esac
 # NCZ-GATE-COMPONENTS-END
+# NCZ-GATE-PROFILE-BEGIN
+# The install PROFILE and the record the installer must write for it.
+#
+# A converged medium carries MEDIUM_VARIANT=converged and offers the operator
+# a profile choice (desktop or server) before anything else. The choice is
+# handed to the installer through the same kernel-cmdline seam the profile
+# chooser honours (preseed/profile-chooser.sh reads `ncz_profile=` from
+# /proc/cmdline): NCZ_GATE_PROFILE=desktop|server.
+#
+# The gate then checks the install against the profile it asked for:
+#   desktop  the installed target records PROFILE=desktop, carries the greeter
+#            and the desktop layer (/opt/singularity), and the first boot
+#            reaches a graphical session
+#   server   the installed target records PROFILE=server, carries NO greeter
+#            and NO desktop layer, and the first boot reaches a console login
+#
+# NCZ_GATE_PROFILE unset = the legacy single-profile media: the profile is
+# the medium's own variant and the gate asserts nothing about a profile record
+# (the legacy media never wrote one). Set NCZ_GATE_PROFILE=desktop|server for
+# a converged medium.
+#
+# The expectations are computed here (no VM, no image) so they can be unit
+# tested on their own; the installed-target checks use the same values.
+#
+# The table is deliberately data-driven: one row per profile, each naming the
+# profile's layer set, the first boot it must reach, and whether the greeter
+# and the desktop layer must be ABSENT. The gate reads the table, it does not
+# re-derive the rules per profile, so a new profile is one row.
+GATE_PROFILE="${NCZ_GATE_PROFILE:-}"
+case "$GATE_PROFILE" in
+    ""|desktop|server) ;;
+    *) echo "GATE FAIL: NCZ_GATE_PROFILE must be desktop or server, got '$GATE_PROFILE'" >&2; exit 2 ;;
+esac
+# The profile the install must record on the target.
+EXPECT_PROFILE="$GATE_PROFILE"
+# The profile's expectations: the layer set, the first boot it must reach,
+# and whether the greeter, the desktop layer and the desktop packages must
+# be ABSENT. The table lives in build/kvm-gate-profile-lib.sh, which the
+# unit test (build/test-kvm-gate-profile.sh) asserts against -- one copy of
+# the rules, not two.
+PROFILE_LAYERS="$(ncz_gate_profile_layers "$GATE_PROFILE" "$ARCH" "${NCZ_GATE_PROFILE_PAYLOAD:-}")"
+PROFILE_FIRST_BOOT="$(ncz_gate_profile_first_boot "$GATE_PROFILE")"
+PROFILE_NO_GREETER="$(ncz_gate_profile_wants_greeter "$GATE_PROFILE")"
+PROFILE_NO_DESKTOP_LAYER="$(ncz_gate_profile_wants_desktop_layer "$GATE_PROFILE")"
+PROFILE_FORBIDS_DESKTOP_PKGS="$(ncz_gate_profile_forbids_desktop_packages "$GATE_PROFILE")"
+# NCZ-GATE-PROFILE-END
 if [ "$NCZ_GATE_SERVER" = 1 ]; then
     # Server mode fixes the options (rescue-partition only, chosen above)
     # regardless of what the caller passed: the matrix passes the same value
@@ -263,6 +323,7 @@ DEBUGFS="$(command -v debugfs || echo /sbin/debugfs)"
 [ -x "$DEBUGFS" ] || { echo "GATE FAIL: debugfs not installed" >&2; exit 2; }
 # shellcheck source=lib/guest-ext4.sh
 . "$SCRIPT_DIR/lib/guest-ext4.sh" || { echo "GATE FAIL: build/lib/guest-ext4.sh missing" >&2; exit 2; }
+. "$SCRIPT_DIR/lib/gate-boot-evidence.sh" || { echo "GATE FAIL: build/lib/gate-boot-evidence.sh missing" >&2; exit 2; }
 
 # NEVER /tmp: it is a RAM-backed tmpfs on several build hosts and this
 # copies a multi-GiB image. Same rule as write-usb-image.py's --work-dir.
@@ -309,6 +370,14 @@ elif [ -e /dev/kvm ]; then
   echo "         your groups are: $(id -Gn). If the gid does not match the kvm group" >&2
   echo "         ($(getent group kvm 2>/dev/null || echo 'no kvm group')), that mismatch is the cause." >&2
   echo "         Re-run as root, or fix the device's group, to get real acceleration." >&2
+  # A native-arch host that cannot use KVM must not quietly emulate: the run takes hours,
+  # times out in phase 1, and the failure looks like a bad image. Fail now with the fix.
+  # NCZ_ALLOW_TCG=1 accepts the emulated run on purpose (a host with no KVM at all).
+  if [ "${NCZ_ALLOW_TCG:-0}" != 1 ]; then
+    echo "GATE FAIL: /dev/kvm is present but unusable on a native $NEEDM host; refusing to emulate." >&2
+    echo "           Fix: sudo chgrp kvm /dev/kvm && sudo chmod 0666 /dev/kvm   (or NCZ_ALLOW_TCG=1 to accept TCG)" >&2
+    exit 2
+  fi
 fi
 
 TEST_IMG="$WORK/$(basename "${IMG%.img}")-qemutest.img"
@@ -316,7 +385,7 @@ TEST_IMG="$WORK/$(basename "${IMG%.img}")-qemutest.img"
 # --- self-contained server medium: it must SAY it is a server ---------------
 # A server medium built with NCZ_SERVER_PAYLOAD=medium carries no fetch
 # manifest, so the only variant signal is ncz-payload/MEDIUM_VARIANT. The
-# operator's a test machine run proved that without it the installer offers the desktop
+# operator's T2 test laptop run proved that without it the installer offers the desktop
 # component dialog. Refuse the medium before booting it.
 if [ "$NCZ_GATE_SERVER_MEDIUM" = 1 ]; then
     _mvd="$WORK/.medium-variant"
@@ -365,8 +434,12 @@ if [ "$ARCH" = amd64 ]; then
   [ -f "$_amman" ] \
     || { echo "GATE FAIL: $_amman missing; cannot assert the installer kernel is the pinned boot-GPU-fixed r2 build" >&2; exit 2; }
   _want_vmlinuz=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["identity"]["vmlinuz_sha256"])' "$_amman")
-  _want_kver=$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("kver") or d["identity"]["kernel_release"])' "$_amman")
-  _cyclops=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["source"]["t2_cyclops_patch"])' "$_amman")
+  # The installer KVER is defined by the shared contract; the manifest only
+  # supplies the pinned bytes for that release.
+  # shellcheck source=lib/kernel-lines.sh
+  . "$SCRIPT_DIR/lib/kernel-lines.sh"
+  _want_kver=$(ncz_kl_installer_kver amd64) || { echo "GATE FAIL: cannot resolve installer KVER from kernel-lines contract" >&2; exit 2; }
+  _cyclops=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["required_source"]["t2_cyclops_patch"])' "$_amman")
   case "$_cyclops" in
     *2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch) : ;;
     *) echo "GATE FAIL: amd64-stable-manifest t2_cyclops_patch='$_cyclops' is not the 2010 boot-GPU fix" >&2; exit 2 ;;
@@ -397,12 +470,33 @@ grep  'NCZ-OS Installer -- Install' "$CFG" >/dev/null \
 # Answers d-i would otherwise stop for. The baked preseed deliberately leaves
 # the username/password UNSEEN so real installs prompt; the gate supplies them
 # on the cmdline, which does not change that interactive default.
-GATE_PARAMS="passwd/username=nczuser passwd/user-fullname=NCZTestUser"
-GATE_PARAMS="$GATE_PARAMS passwd/user-password=nczpassword123 passwd/user-password-again=nczpassword123"
+# NCZ_GATE_USER_MODE: how the account is supplied (the installed-target verifier then checks the account, 2026-11-24):
+#   dikey (default) d-i's own passwd/* cmdline keys, as before
+#   chooser         the installer's own overrides ncz_username= / ncz_password= (user-chooser.sh seed path)
+#   default         no username or password at all: the chooser's default account (nczos), locked
+#   reserved        ncz_username=ncz (a name the image owns): refused, the default account nczos is installed
+NCZ_GATE_USER_MODE="${NCZ_GATE_USER_MODE:-dikey}"
+GATE_USER=nczuser; GATE_PASS=nczpassword123
+case "$NCZ_GATE_USER_MODE" in
+    dikey)   GATE_PARAMS="passwd/username=$GATE_USER passwd/user-fullname=NCZTestUser"
+             GATE_PARAMS="$GATE_PARAMS passwd/user-password=$GATE_PASS passwd/user-password-again=$GATE_PASS" ;;
+    chooser) GATE_PARAMS="ncz_username=$GATE_USER ncz_password=$GATE_PASS" ;;
+    default) GATE_PARAMS=""; GATE_PASS=""; GATE_USER=nczos ;;
+    # the installer's override asks for the reserved name "ncz": the chooser must refuse it cleanly and install the
+    # default account (nczos) with the given password, never a silent no-account install (2026-11-24)
+    reserved) GATE_PARAMS="ncz_username=ncz ncz_password=$GATE_PASS"; GATE_USER=nczos ;;
+    *) echo "GATE FAIL: NCZ_GATE_USER_MODE must be dikey, chooser, default or reserved" >&2; exit 2 ;;
+esac
+export NCZ_GATE_EXPECT_USER="$GATE_USER" NCZ_GATE_EXPECT_PASS="$GATE_PASS"
 GATE_FS="${NCZ_GATE_FS:-ext4}"
 case "$GATE_FS" in ext4|btrfs) ;; *) echo "GATE FAIL: NCZ_GATE_FS must be ext4 or btrfs" >&2; exit 2 ;; esac
 GATE_PARAMS="$GATE_PARAMS ncz_disk=/dev/vda ncz_fs=$GATE_FS ncz_unattended=1"
 GATE_PARAMS="$GATE_PARAMS ncz_components=$GATE_COMPONENTS_ARG"
+# The install PROFILE, through the same kernel-cmdline seam the profile
+# chooser honours (preseed/profile-chooser.sh reads `ncz_profile=`). Only
+# added when a profile was asked for: the legacy single-profile media never
+# showed the dialog and its variant is its own profile.
+[ -n "$GATE_PROFILE" ] && GATE_PARAMS="$GATE_PARAMS ncz_profile=$GATE_PROFILE ncz_partition=guided"
 # ORDER #27(2) (2026-11-14): force post-install/56-t2-dkms.sh's T2 DKMS
 # build inside the VM (preseed/late.sh exports NCZ_T2_DKMS_FORCE=1 from
 # this cmdline token) so build/check-t2-dkms-modules.sh can assert
@@ -487,6 +581,7 @@ echo "    ESP readback confirms options, default_selection and timeout"
 echo "=== KVM INSTALL GATE ($ARCH raw GPT image) ==="
 echo "  image  : $TEST_IMG"
 echo "  options: $GATE_COMPONENTS (expected record: $EXPECT_RECORD), root fs $GATE_FS${NCZ_GATE_STALE_DISK:+, stale disk}"
+[ -n "$GATE_PROFILE" ] && echo "  profile: $GATE_PROFILE (layers: $PROFILE_LAYERS; first boot: $PROFILE_FIRST_BOOT)"
 echo "  accel  : $ACCEL cpu=$CPU mem=${MEM}M smp=$SMP"
 echo "  target : $DISK (${DISK_GB}G)"
 if [ "$NCZ_GATE_SERVER" = 1 ]; then
@@ -563,7 +658,7 @@ ncz_gate_srv_rebase_manifest() {
         "driver=raw,file.driver=file,file.filename=$img,offset=$((_dlba * 512)),size=$(( ($_dend - _dlba + 1) * 512 ))" "$_db" >/dev/null 2>&1; then
         rm -f "$_db"; return 1
     fi
-    if ! "$SCRIPT_DIR/kvm-gate-dead-manifest.sh" "$_db" "$base"; then
+    if ! "$SCRIPT_DIR/kvm-gate-dead-manifest.sh" "$_db" "$base" "${3:-}" "$WORK"; then
         rm -f "$_db"; return 1
     fi
     if ! dd if="$_db" of="$img" bs=512 seek="$_dlba" conv=notrunc status=none; then
@@ -594,7 +689,9 @@ ncz_gate_srv_start() {
     [ -n "$host" ] || host=10.0.2.2
     # The pinned URLs carry the base's path prefix (e.g. /payload/<id>/);
     # the server must serve the EXACT paths the guest fetches. Derive it
-    # from the URL path. It must stay inside the serve root (path check added).
+    # from the URL PATH only (never the authority) and refuse anything that
+    # could escape the serve root (review 882: traversal via ../,
+    # authority/path conflation).
     _rest=${bind#*://}
     case "$_rest" in
         */*) prefix="/${_rest#*/}" ;;
@@ -625,17 +722,21 @@ ncz_gate_srv_start() {
             # else binds the loopback -- slirp's gateway maps the guest's
             # 10.0.2.2 pins to it after the local-mode steering rebase.
             if { hostname -I 2>/dev/null || ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1; } \
-                | tr ' \t' '\n' | grep -qxF "$host"; then
+                | tr ' \t' '\n' | grep >/dev/null -xF "$host"; then
                 SRV_LOCAL_HOST="$host"
             else
                 SRV_LOCAL_HOST=127.0.0.1
             fi ;;
     esac
-    SRV_DIR="$WORK/srv"
-    rm -rf "$SRV_DIR"; mkdir -p "$SRV_DIR$prefix"
-    cp "$NCZ_GATE_SERVER_PAYLOAD" "$SRV_DIR$prefix/base.squashfs"
-    cp "$NCZ_GATE_SERVER_ASSETS" "$SRV_DIR$prefix/$(basename "$NCZ_GATE_SERVER_ASSETS")"
-    cp "$NCZ_GATE_SERVER_POOL" "$SRV_DIR$prefix/$(basename "$NCZ_GATE_SERVER_POOL")"
+    if [ -n "${2:-}" ]; then
+        SRV_DIR="$2"
+    else
+        SRV_DIR="$WORK/srv"
+        rm -rf "$SRV_DIR"; mkdir -p "$SRV_DIR$prefix"
+        cp "$NCZ_GATE_SERVER_PAYLOAD" "$SRV_DIR$prefix/base.squashfs"
+        cp "$NCZ_GATE_SERVER_ASSETS" "$SRV_DIR$prefix/$(basename "$NCZ_GATE_SERVER_ASSETS")"
+        cp "$NCZ_GATE_SERVER_POOL" "$SRV_DIR$prefix/$(basename "$NCZ_GATE_SERVER_POOL")"
+    fi
     # `python3 - arg1 arg2 <<'PY'` runs the heredoc as the script and passes
     # the args through sys.argv[1:] (argv[0] is '-'); a local run of exactly
     # this form is part of build/test-kvm-gate-server.sh, so the invocation
@@ -803,7 +904,7 @@ if [ "$NCZ_GATE_SERVER" = 1 ] && [ "$NCZ_GATE_SERVER_OFFLINE" != 1 ]; then
     trap 'ncz_srv_cleanup' EXIT
     trap 'ncz_srv_cleanup; exit 130' INT TERM
     ncz_gate_srv_start "$_srv_base"
-    # Manifest-derived names are validated before any copy (review review
+    # Manifest-derived names are validated before any copy (review
     # 882: a URL-shaped name must never reach cp as a path component).
     case "$_srv_name$_srv_pool_name" in
         ""|*[!A-Za-z0-9._+-]*)
@@ -880,6 +981,16 @@ FWD_SSH_INSTALL=$(ncz_free_port 2225)
 FWD_HTTP_INSTALL=$(ncz_free_port 18080)
 FWD_SSH_BOOT=$(ncz_free_port 2224)
 
+if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
+    [ -n "$GATE_PROFILE" ] && [ "$NCZ_GATE_SERVER" = 0 ] || fail "profile payload requires a converged profile gate"
+    PROFILE_GATE_BASE="http://10.0.2.2:$(ncz_free_port 18081)"
+    ncz_gate_srv_rebase_manifest "$TEST_IMG" "$PROFILE_GATE_BASE" converged \
+        || fail "could not steer both online profile pin sets on the KVM copy"
+    trap 'ncz_srv_cleanup' EXIT
+    trap 'ncz_srv_cleanup; exit 130' INT TERM
+    ncz_gate_srv_start "$PROFILE_GATE_BASE" "$NCZ_GATE_PROFILE_PAYLOAD"
+fi
+
 # The installed root is the LAST partition: p3 after ESP + NCZRESCUE, p2 when
 # the rescue partition was not selected (disk-fs-chooser.sh 2- or 3-stanza).
 ncz_last_partnum() {
@@ -928,6 +1039,7 @@ ncz_carve_root() {
     [ -s "$out" ]
 }
 
+
 echo
 echo "[4/6] phase 1: install (timeout ${INSTALL_TIMEOUT}s)"
 date -u +"  started %H:%M:%SZ"
@@ -935,6 +1047,20 @@ _NEG_T0=$(date +%s)
 # Sample the running installer over its diagnostics SSH (2225 -> guest 22) for
 # the whole of phase 1: brltty must never run and tty1 must never be clamped
 # (build/kvm-installer-probe.sh; judged in step 5).
+install_serial=(-serial "file:$S0")
+install_input=0
+confirmed=0
+if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
+    # The converged installer requires the erase review even with disk and
+    # filesystem presets. Answer it on the serial port of this disposable VM.
+    # Keep the serial log used by all the usual post-install checks.
+    python="${NCZ_PYTE_PYTHON:-python3}"
+    "$python" -c 'import pyte' || fail "pyte is required for the converged erase review"
+    mkfifo "$WORK/.profile-keys.$$"
+    exec {install_input}<>"$WORK/.profile-keys.$$"
+    rm "$WORK/.profile-keys.$$"
+    install_serial=(-monitor none -chardev "stdio,id=installuart,signal=off,logfile=$S0" -serial chardev:installuart)
+fi
 PROBE_LOG="$WORK/installer-probe.log"
 rm -f "$PROBE_LOG"
 "$SCRIPT_DIR/kvm-installer-probe.sh" sample "$FWD_SSH_INSTALL" "$PROBE_LOG" 15 &
@@ -954,9 +1080,9 @@ timeout "$INSTALL_TIMEOUT" "$QEMU" \
   -device usb-braille,chardev=usbbrl -device usb-kbd -device usb-mouse \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$FWD_SSH_INSTALL-:22,hostfwd=tcp:127.0.0.1:$FWD_HTTP_INSTALL-:8080 -device virtio-net-pci,netdev=n0,romfile= \
   -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 \
-  -serial "file:$S0" \
+  "${install_serial[@]}" \
   -display none -no-reboot \
-  > "$ILOG" 2>&1 &
+  <&"$install_input" > "$ILOG" 2>&1 &
 QEMU_PID=$!
 # An interrupted gate must not leave the guest running.
 trap 'kill "$QEMU_PID" "$PROBE_PID" 2>/dev/null; wait "$QEMU_PID" "$PROBE_PID" 2>/dev/null; ncz_srv_cleanup; exit 130' INT TERM
@@ -964,6 +1090,27 @@ trap 'kill "$QEMU_PID" "$PROBE_PID" 2>/dev/null; wait "$QEMU_PID" "$PROBE_PID" 2
 # Stop the guest as soon as the serial console shows a terminal failure; the
 # checks below then report it from the logs as usual.
 while kill -0 "$QEMU_PID" 2>/dev/null; do
+    if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ] && [ "$confirmed" = 0 ] && [ -s "$S0" ]; then
+        if "$python" - "$S0" <<'PY'
+import re
+import sys
+import pyte
+
+screen = pyte.Screen(80, 25)
+stream = pyte.ByteStream(screen)
+with open(sys.argv[1], "rb") as serial:
+    for chunk in iter(lambda: serial.read(65536), b""):
+        stream.feed(chunk)
+dialog = "\n".join(screen.display)
+sys.exit(0 if "ERASE and install?" in dialog and "CONTINUING ERASES EVERYTHING ON" in dialog
+         and set(re.findall(r"/dev/[a-z0-9]+", dialog)) == {"/dev/vda"}
+         and "Yes" in dialog and "No" in dialog else 1)
+PY
+        then
+            printf '\033[D\r' >&"$install_input"
+            confirmed=1
+        fi
+    fi
     if [ -s "$S0" ] && sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$S0" 2>/dev/null | tr -s ' ' \
          | grep -aE 'Failed to run preseeded command|install is NOT bootable' >/dev/null; then
         echo "  terminal install failure on the serial console; stopping the guest"
@@ -995,7 +1142,12 @@ kill "$PROBE_PID" 2>/dev/null; wait "$PROBE_PID" 2>/dev/null
 ncz_srv_cleanup
 trap - EXIT
 set -e
-cat "$S0" >> "$ILOG" 2>/dev/null
+if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
+    exec {install_input}>&-
+    [ "$confirmed" = 1 ] || fail "never saw the converged erase review for the disposable /dev/vda"
+else
+    cat "$S0" >> "$ILOG" 2>/dev/null
+fi
 date -u +"  ended   %H:%M:%SZ  (qemu rc=$irc)"
 
 # --- NEGATIVE server run (NCZ_GATE_SERVER_OFFLINE=1): assert loud, bounded,
@@ -1103,8 +1255,26 @@ if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK"; then
     ESP1_LBA=$("$SGDISK" -i 1 "$EVIDENCE_DISK" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p')
     if [ -n "$ESP1_LBA" ]; then
         _bootbin=BOOTX64.EFI; [ "$ARCH" = arm64 ] && _bootbin=BOOTAA64.EFI
-        rm -f "$EVIDENCE/installed-refind.conf"
-        mcopy -i "$EVIDENCE_DISK@@$((ESP1_LBA * 512))" ::/EFI/BOOT/refind.conf "$EVIDENCE/installed-refind.conf" 2>/dev/null || true
+        _esp_image="$EVIDENCE_DISK@@$((ESP1_LBA * 512))"
+        _menu="$EVIDENCE/installed-refind.conf"
+        _pointer="$EVIDENCE/installed-refind-pointer.conf"
+        rm -f "$_menu" "$_pointer"
+        mcopy -i "$_esp_image" ::/EFI/BOOT/refind.conf "$_menu" 2>/dev/null || true
+        if grep -Fxq 'include ncz/a/menu.conf' "$_menu" 2>/dev/null &&
+           grep -Fxq 'include ncz/b/menu.conf' "$_menu"; then
+            mv "$_menu" "$_pointer"
+            for _slot in b a; do
+                if mcopy -i "$_esp_image" "::/EFI/BOOT/ncz/$_slot/menu.conf" "$_menu" 2>/dev/null &&
+                   grep -qE '^[[:space:]]*menuentry[[:space:]]' "$_menu"; then
+                    break
+                fi
+                rm -f "$_menu"
+            done
+        fi
+        # File listing of the kernel payload dirs, so the verifier can prove a
+        # menu entry's loader/initrd exist on the ESP (ncz-boot-refresh layout).
+        # Also the graphics assets next to refind.conf (icons/, themes/): the verifier asserts them.
+        mdir -/ -b -i "$_esp_image" :: 2>/dev/null | grep -iE '^::/(ncz|EFI/BOOT/(icons|themes))/' > "$EVIDENCE/installed-esp-ncz.list" || : > "$EVIDENCE/installed-esp-ncz.list"
         if mdir -i "$EVIDENCE_DISK@@$((ESP1_LBA * 512))" ::/EFI/BOOT/$_bootbin >/dev/null 2>&1; then
             echo "  installed ESP carries EFI/BOOT/$_bootbin"
         else
@@ -1130,7 +1300,7 @@ if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK"; then
                 OPTION_FAIL="$OPTION_FAIL; default entry root=PARTUUID='${_cfg_root}' is not the root partition's GPT GUID '${_gpt_root}'"
             fi
         else
-            OPTION_FAIL="$OPTION_FAIL; the installed ESP has no EFI/BOOT/refind.conf"
+            OPTION_FAIL="$OPTION_FAIL; the installed ESP has no readable rEFInd menu"
         fi
     fi
     if [ "$GATE_FS" != ext4 ]; then
@@ -1192,7 +1362,7 @@ if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK"; then
                     fi
                 fi
                 rc_v=0
-                VERIFY_EXPECT_COMPONENTS="$EXPECT_RECORD" "$VERIFIER" "$EVIDENCE_ROOT" "$DEBUGFS" "$ARCH" || rc_v=$?
+                VERIFY_EXPECT_USER="$NCZ_GATE_EXPECT_USER" VERIFY_EXPECT_PASSWORD="$NCZ_GATE_EXPECT_PASS" VERIFY_EXPECT_LOCKED="$([ -z "$NCZ_GATE_EXPECT_PASS" ] && echo 1 || echo 0)" VERIFY_REFIND_MENU="$EVIDENCE/installed-refind.conf" VERIFY_REFIND_POINTER="$EVIDENCE/installed-refind-pointer.conf" VERIFY_ESP_LISTING="$EVIDENCE/installed-esp-ncz.list" VERIFY_EXPECT_COMPONENTS="$EXPECT_RECORD" "$VERIFIER" "$EVIDENCE_ROOT" "$DEBUGFS" "$ARCH" || rc_v=$?
                 if [ "$rc_v" -ne 0 ]; then
                     # The verifier prints its own GATE: lines on miss; preserve
                     # the raw image so the operator can re-run the verifier
@@ -1208,6 +1378,171 @@ if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK"; then
         fi
     fi
 fi
+
+# NCZ-GATE-PROFILE-CHECK-BEGIN
+# The install PROFILE, proven on the installed target.
+#
+# A converged medium answers the profile dialog (or takes ncz_profile= from
+# the kernel cmdline) and records the choice on the target
+# (preseed/extract-rootfs.sh writes /target/etc/cix-installer/PROFILE). The
+# gate checks the record AND what the profile implies:
+#
+#   desktop  PROFILE=desktop, the greeter is installed and enabled, and the
+#            desktop layer is on the root (/opt/singularity).
+#   server   PROFILE=server, NO greeter and NO desktop layer on the root, and
+#            the server layer set is there (the asset bundle's asset tree and
+#            the offline package pool's repository).
+#
+# The layer set is checked through what the install leaves on the target, not
+# through the medium's file names: the asset bundle unpacks into
+# /usr/local/lib/cix-installer/assets/ and the offline pool into the target's
+# apt repository, while the desktop layer lands in /opt/singularity.
+#
+# The block is skipped entirely when no profile was asked for (the legacy
+# single-profile media wrote no PROFILE record and has no profile layers).
+if [ -n "$GATE_PROFILE" ]; then
+    if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
+        ncz_gate_profile_fetched "$WORK/profile-$GATE_PROFILE.tsv" "$EVIDENCE/cix-install/ncz-fetch-transcript.log" \
+            || fail "verified files on disk differ from the $GATE_PROFILE pin set on the medium"
+    fi
+    # The installed root for THIS check. It is either the root image the
+    # verifier already carved (reused, not carved twice) or a fresh carve of
+    # the installed disk. The two are kept apart on purpose: the carved file
+    # is this check's own, the reused one belongs to the caller.
+    _PROF_ROOT="$WORK/.profile-root.raw"
+    _PROF_ROOT_OWNED=1
+    # Everything this block writes is removed on EVERY exit path, including a
+    # fail() (which exits) and a signal: the carved root is big, so a failed
+    # gate must not leave it behind where a later run would mistake it for
+    # its own. The handler is installed BEFORE the carve, so a carve that
+    # dies half way is still cleaned up.
+    ncz_profile_cleanup() {
+        rm -f "$WORK/.installed-profile" "$WORK/.profile-dpkg-status" \
+              "$WORK/.server-assets.list"
+        # Only a root this check carved is removed. A reused EVIDENCE_ROOT
+        # belongs to the caller and stays.
+        [ "$_PROF_ROOT_OWNED" = 1 ] && rm -f "$_PROF_ROOT"
+        return 0
+    }
+    trap 'ncz_profile_cleanup' EXIT
+    trap 'ncz_profile_cleanup; exit 130' INT TERM
+    if [ -s "$EVIDENCE_ROOT" ]; then
+        _PROF_ROOT="$EVIDENCE_ROOT"
+        _PROF_ROOT_OWNED=0
+    else
+        ncz_carve_root "$DISK" "$_PROF_ROOT" \
+            || fail "profile gate: could not extract the installed root partition from $DISK, so the $GATE_PROFILE profile cannot be verified"
+    fi
+    # 1. the recorded profile
+    _prof_rec="$WORK/.installed-profile"; rm -f "$_prof_rec"
+    "$DEBUGFS" -R "dump /etc/cix-installer/PROFILE $_prof_rec" "$_PROF_ROOT" >/dev/null 2>&1 || true
+    if [ ! -s "$_prof_rec" ]; then
+        "$DEBUGFS" -R "dump /usr/local/lib/cix-installer/PROFILE $_prof_rec" "$_PROF_ROOT" >/dev/null 2>&1 || true
+    fi
+    if [ -s "$_prof_rec" ]; then
+        _prof_val=$(tr -d ' \t\r\n' < "$_prof_rec")
+    else
+        _prof_val=""
+    fi
+    [ "$_prof_val" = "$EXPECT_PROFILE" ] \
+        || fail "profile gate: the installed target records PROFILE='${_prof_val:-missing}' but the gate installed the $EXPECT_PROFILE profile"
+    echo "  profile gate: the installed target records PROFILE=$_prof_val"
+    # 2. the greeter. The expectation comes from the PROFILE, not from an
+    # inverted flag: desktop REQUIRES a greeter, server FORBIDS one. An
+    # unknown profile can therefore never pass this check by accident.
+    _greet_present=0
+    for _gp in /etc/systemd/system/graphical.target.wants/greetd.service \
+               /etc/systemd/system/multi-user.target.wants/greetd.service; do
+        "$DEBUGFS" -R "stat $_gp" "$_PROF_ROOT" 2>/dev/null | grep >/dev/null 'Inode:' && _greet_present=1
+    done
+    # Debian's greetd package installs /usr/sbin/greetd and is enabled through the display-manager.service alias, not
+    # a *.target.wants link, so probe the real layout as well (11-29 converged amd64 run: the installed Desktop root
+    # carried all of these and the old probe found none of them).
+    for _gp in /usr/sbin/greetd /usr/bin/greetd /etc/greetd/config.toml \
+               /etc/systemd/system/display-manager.service; do
+        "$DEBUGFS" -R "stat $_gp" "$_PROF_ROOT" 2>/dev/null | grep >/dev/null 'Inode:' && _greet_present=1
+    done
+    case "$EXPECT_PROFILE" in
+        desktop)
+            [ "$_greet_present" = 1 ] \
+                || fail "profile gate: the $EXPECT_PROFILE profile has no greeter on the installed root"
+            echo "  profile gate: the greeter is installed on the installed root" ;;
+        server)
+            [ "$_greet_present" = 0 ] \
+                || fail "profile gate: the $EXPECT_PROFILE profile installed a greeter (the greeter belongs to the desktop profile)"
+            echo "  profile gate: no greeter on the installed root" ;;
+    esac
+    # 3. the profile's layer set. The expectation comes from the PROFILE.
+    case "$EXPECT_PROFILE" in
+        desktop)
+            # The desktop layer: the overlay the desktop profile extracts.
+            _layer_ok=0
+            "$DEBUGFS" -R "stat /opt/singularity" "$_PROF_ROOT" 2>/dev/null | grep >/dev/null 'Inode:' && _layer_ok=1
+            [ "$_layer_ok" = 1 ] \
+                || fail "profile gate: the $EXPECT_PROFILE profile has no desktop layer on the installed root (/opt/singularity is missing)"
+            echo "  profile gate: the desktop layer is installed (/opt/singularity)" ;;
+        server)
+            # The desktop layer must be ABSENT: the server profile never
+            # fetches or extracts it.
+            _desk_leak=""
+            "$DEBUGFS" -R "stat /opt/singularity" "$_PROF_ROOT" 2>/dev/null | grep >/dev/null 'Inode:' && _desk_leak="/opt/singularity"
+            [ -z "$_desk_leak" ] \
+                || fail "profile gate: the $EXPECT_PROFILE profile installed the desktop layer ($_desk_leak) -- the server profile never fetches or extracts it"
+            echo "  profile gate: no desktop layer on the installed root"
+            # No desktop PACKAGES either: the server profile never installs
+            # the desktop set, so a desktop package on the root is a profile
+            # leak (dpkg's status file, read the same way the server gate
+            # reads it).
+            _prof_dpkg="$WORK/.profile-dpkg-status"; rm -f "$_prof_dpkg"
+            "$DEBUGFS" -R "dump /var/lib/dpkg/status $_prof_dpkg" "$_PROF_ROOT" >/dev/null 2>&1 || true
+            if [ ! -s "$_prof_dpkg" ]; then
+                fail "profile gate: could not read /var/lib/dpkg/status from the installed root -- the desktop-package absence is unproven"
+            fi
+            _prof_leak="$(ncz_desktop_pkg_leak "$_prof_dpkg" || true)"
+            [ -z "$_prof_leak" ] \
+                || fail "profile gate: desktop packages are installed on the $EXPECT_PROFILE root: $_prof_leak"
+            rm -f "$_prof_dpkg"
+            echo "  profile gate: no desktop packages on the installed root"
+            # The server layer set: the asset bundle's asset tree and the
+            # offline package pool.
+            #
+            # The asset bundle (ncz-assets-<arch>.tar.gz) unpacks into
+            # assets/{rescue,firmware,kernel,branding}/ and is union-synced
+            # into /usr/local/lib/cix-installer/assets/ on the target. Every
+            # one of those four directories must be there: the hooks that
+            # read them are fatal-on-missing by design.
+            _srv_assets="$WORK/.server-assets.list"; rm -f "$_srv_assets"
+            "$DEBUGFS" -R "ls -p /usr/local/lib/cix-installer/assets" "$_PROF_ROOT" > "$_srv_assets" 2>/dev/null || true
+            _srv_asset_missing=""
+            for _sa in rescue kernel firmware branding; do
+                ncz_assets_present "$_srv_assets" "$_sa" || _srv_asset_missing="$_srv_asset_missing $_sa"
+            done
+            if [ -n "$_srv_asset_missing" ]; then
+                fail "profile gate: the $EXPECT_PROFILE profile has no asset bundle on the installed root (assets/ is missing:$_srv_asset_missing)"
+            fi
+            rm -f "$_srv_assets"
+            echo "  profile gate: the server asset bundle is installed (assets/{rescue,kernel,firmware,branding})"
+            # The offline package pool (ncz-pool-<arch>.tar.gz): its
+            # repository is the target's apt repository for the install and
+            # is removed with the staging root when the install ends, so its
+            # durable evidence is the preserved fetch transcript (late.sh
+            # copies it to /var/log/cix-install/), which names the pool
+            # artifact and its verified digest.
+            _srv_pool=0
+            for _pool_x in "$EVIDENCE/cix-install/ncz-fetch-transcript.log" "$EVIDENCE/ncz-fetch-transcript.log"; do
+                [ -s "$_pool_x" ] || continue
+                grep -aF "ncz-pool-$ARCH.tar.gz verified sha256=" "$_pool_x" >/dev/null 2>&1 && _srv_pool=1
+            done
+            [ "$_srv_pool" = 1 ] \
+                || fail "profile gate: the $EXPECT_PROFILE profile has no offline package pool on the installed root (no verified ncz-pool-$ARCH.tar.gz in the preserved fetch transcript)"
+            echo "  profile gate: the server offline package pool was fetched and verified" ;;
+    esac
+    rm -f "$_prof_rec"
+    ncz_profile_cleanup
+    trap - EXIT INT TERM
+    EVIDENCE_ROOT=""
+fi
+# NCZ-GATE-PROFILE-CHECK-END
 rm -f "$EVIDENCE_DISK" "$EVIDENCE_ROOT"
 if [ -s "$EVIDENCE/cix-installer-late.log" ]; then
     echo "  preserved: $EVIDENCE/cix-installer-late.log"
@@ -1328,7 +1663,7 @@ if ncz_norm_log "$ILOG" | grep >/dev/null -ai "Ship-critical post-install hooks 
     fail "a ship-critical post-install hook failed -- the install is not shippable"
 fi
 
-grep -E "post-install hooks finished|finalizing apt sources|forcing clean reboot|nclawzero post-install complete|Post-install completed successfully|Completed with optional-step warnings" "$ILOG" >/dev/null \
+grep -E "post-install hooks finished|finalizing apt sources|forcing clean reboot|NCZ post-install complete|Post-install completed successfully|Completed with optional-step warnings" "$ILOG" >/dev/null \
   || fail "install did not reach the finish stage -- qemu rc=${irc:-?} (rc=124 means the ${INSTALL_TIMEOUT}s timeout expired; any other rc means the run was terminated early, which is NOT a timeout) -- see $ILOG"
 echo "  install reached the finish stage with no ship-critical hook failure"
 # MAGNETAR(server): the payload came off the network; prove the fetcher
@@ -1401,28 +1736,25 @@ if [ "$NCZ_GATE_SERVER" = 1 ] && [ "$NCZ_GATE_SERVER_OFFLINE" != 1 ]; then
 fi
 [ -z "$OPTION_FAIL" ] || fail "the install does not match the selected options '$GATE_COMPONENTS'${OPTION_FAIL}"
 echo "  installed layout and boot menu match the options '$GATE_COMPONENTS'"
-# MAGNETAR(server): the server menu is Console + Rescue Partition ONLY --
-# no graphical/Default entry, no Mali/Panthor, no "Rescue / No Accelerators"
-# entry (assets/refind/ncz-refind-refresh.sh gates these on NCZ_VARIANT=server;
-# the amd64 generator drops them the same way).
+# The server defaults to Console and retains the recovery entries.
 if [ "$NCZ_GATE_SERVER" = 1 ] && [ "$NCZ_GATE_SERVER_OFFLINE" != 1 ] && ! [ -s "$EVIDENCE/installed-refind.conf" ]; then
     fail "server gate: could not read the installed rEFInd config from the target ESP, so the Console + Rescue Partition menu is unproven"
 fi
 if [ "$NCZ_GATE_SERVER" = 1 ] && [ -s "$EVIDENCE/installed-refind.conf" ]; then
     _m_console=$(grep -c '^menuentry .*Console' "$EVIDENCE/installed-refind.conf")
     _m_rp=$(grep -c '^menuentry .*Rescue Partition' "$EVIDENCE/installed-refind.conf")
-    _m_total=$(grep -c '^menuentry ' "$EVIDENCE/installed-refind.conf")
     [ "$_m_console" -ge 1 ] || fail "server gate: the installed rEFInd menu has no Console entry"
     [ "$_m_rp" -ge 1 ] || fail "server gate: the installed rEFInd menu has no Rescue Partition entry"
-    [ "$_m_total" -le 2 ] || fail "server gate: the installed rEFInd menu has $_m_total entries (server menu is Console + Rescue Partition only; got: $(grep '^menuentry ' "$EVIDENCE/installed-refind.conf" | sed 's/^menuentry \"//; s/\" {.*//' | sort | paste -sd', ' -))"
-    # "<series> Mali", not "Mali": the arm64 server Console entry is titled
-    # "<series> Console (All Accelerators, Mali)" and is the entry that must stay.
+    grep -Eq '^menuentry "Previous kernel( \(Magnetar Server\))?"' "$EVIDENCE/installed-refind.conf" ||
+        fail "server gate: the installed rEFInd menu has no Previous kernel entry"
+    grep -Eq '^menuentry "NCZ-OS Rescue( \(Magnetar Server\))?"' "$EVIDENCE/installed-refind.conf" ||
+        fail "server gate: the installed rEFInd menu has no Rescue entry"
     if grep -E '^menuentry .*(\(Default\)|[0-9]+\.[0-9]+ Mali|Panthor|Rescue / No Accelerators)' "$EVIDENCE/installed-refind.conf" >/dev/null; then
         fail "server gate: the installed rEFInd menu still carries a desktop/graphical entry: $(grep -E '^menuentry .*(\(Default\)|[0-9]+\.[0-9]+ Mali|Panthor|Rescue / No Accelerators)' "$EVIDENCE/installed-refind.conf" | head -3)"
     fi
     grep -qE '^default_selection ".*Console' "$EVIDENCE/installed-refind.conf" \
         || fail "server gate: the installed rEFInd default_selection is not a Console entry (got: $(grep '^default_selection' "$EVIDENCE/installed-refind.conf"))"
-    echo "  server gate: installed boot menu is Console + Rescue Partition, default on the Console entry"
+    echo "  server gate: installed boot menu defaults to Console and retains recovery entries"
 fi
 # MAGNETAR(server): the installed system names its edition (ncz_gate_server_brand above).
 if { [ "$NCZ_GATE_SERVER" = 1 ] || [ "$NCZ_GATE_SERVER_MEDIUM" = 1 ]; } && [ "$NCZ_GATE_SERVER_OFFLINE" != 1 ]; then
@@ -1458,7 +1790,7 @@ if { [ "$NCZ_GATE_SERVER" = 1 ] || [ "$NCZ_GATE_SERVER_MEDIUM" = 1 ]; } && [ "$N
     fi
 fi
 # MAGNETAR(server) time sync: the server image must have a time-sync daemon
-# installed and enabled. a test machine booted the 2026-11-08 server build with
+# installed and enabled. a T2 test laptop booted the 2026-11-08 server build with
 # "System clock synchronized: no" and no NTP client at all (Debian forky splits
 # systemd-timesyncd out of systemd, and a medium-mode server has no offline apt
 # pool for the hook's fallback). Assert the enabled unit, not just the package.
@@ -1472,14 +1804,14 @@ if { [ "$NCZ_GATE_SERVER" = 1 ] || [ "$NCZ_GATE_SERVER_MEDIUM" = 1 ]; } && [ "$N
         /etc/systemd/system/sysinit.target.wants/chronyd.service \
         /etc/systemd/system/multi-user.target.wants/chronyd.service \
         /etc/systemd/system/sysinit.target.wants/ntpsec.service; do
-        if "$DEBUGFS" -R "stat $_ts" "$EVIDENCE_ROOT" 2>/dev/null | grep -q 'Inode:'; then
+        if "$DEBUGFS" -R "stat $_ts" "$EVIDENCE_ROOT" 2>/dev/null | grep >/dev/null 'Inode:'; then
             _ts_ok=1; _ts_unit="$_ts"; break
         fi
     done
     if [ "$_ts_ok" = 1 ]; then
         echo "  server gate: time-sync unit enabled ($_ts_unit)"
     else
-        fail "server gate: no time-sync unit is enabled in the installed root (systemd-timesyncd/chrony)"
+        fail "server gate: no time-sync unit is enabled in the installed root (systemd-timesyncd/chrony; a T2 test laptop defect 2026-11-08)"
     fi
     # Console burn-in protection (operator 2026-11-08): the installed server must
     # boot with consoleblank=300 and have the per-VT blanking unit enabled.
@@ -1488,7 +1820,7 @@ if { [ "$NCZ_GATE_SERVER" = 1 ] || [ "$NCZ_GATE_SERVER_MEDIUM" = 1 ]; } && [ "$N
     else
         fail "server gate: no installed boot entry carries consoleblank=300 (console burn-in protection missing)"
     fi
-    if "$DEBUGFS" -R "stat /etc/systemd/system/multi-user.target.wants/ncz-console-blank.service" "$EVIDENCE_ROOT" 2>/dev/null | grep -q 'Inode:'; then
+    if "$DEBUGFS" -R "stat /etc/systemd/system/multi-user.target.wants/ncz-console-blank.service" "$EVIDENCE_ROOT" 2>/dev/null | grep >/dev/null 'Inode:'; then
         echo "  server gate: ncz-console-blank.service enabled"
     else
         fail "server gate: ncz-console-blank.service is not enabled in the installed root (console burn-in protection missing)"
@@ -1574,7 +1906,7 @@ set -e
 cat "$WORK/boot-serial0.log" >> "$BLOG" 2>/dev/null
 echo "  qemu rc=$brc"
 
-grep -E "Linux version|Booting Linux|Starting vmlinuz-" "$BLOG" >/dev/null \
+ncz_boot_has_kernel_evidence "$BLOG" \
   || fail "the installed system produced no kernel banner -- the bootloader did not hand off (see $BLOG)"
 if grep -E "Kernel panic - not syncing" "$BLOG" >/dev/null; then
     grep -nE -A12 "Kernel panic" "$BLOG" | head -30 >&2
@@ -1587,10 +1919,65 @@ echo "  installed system reached userspace"
 grep -aqE "[A-Za-z0-9.-]+ login: *$|[A-Za-z0-9.-]+ login: " "$BLOG" \
   || fail "the installed system never offered a login prompt on the serial console (see $BLOG)"
 echo "  installed system offered a login prompt"
+if [ "$NCZ_GATE_SERVER" = 1 ]; then
+    # The banner is rendered at boot (ncz-issue-refresh -> /run/ncz/issue, printed by ncz-agetty), so
+    # the booted console is where the edition name is proven.
+    grep -aqE 'Magnetar Server - .* - kernel [0-9]' "$BLOG" \
+      || fail "the booted server console banner does not name 'Magnetar Server' (expected '<label> - <soc> - kernel <version>' before the login prompt, see $BLOG)"
+    echo "  booted console banner names Magnetar Server"
+fi
 
-DEFAULT_KVER=$(grep -aoE 'Linux version [^ ]+|Starting vmlinuz-[^[:space:]]+' "$BLOG" \
-  | tail -1 | sed -E 's/^Linux version //; s/^Starting vmlinuz-//' || true)
+DEFAULT_KVER=$(ncz_boot_kernel_version "$BLOG")
 echo "  default-boot kernel: ${DEFAULT_KVER:-<unknown>}"
+
+# Report each installed line independently. The flavour default must be the
+# kernel that booted; the other line must have a bootable rEFInd target.
+. "$SCRIPT_DIR/lib/kernel-lines.sh"
+. "$SCRIPT_DIR/lib/refind-entry.sh"
+# Read the booted disk itself: the install-time evidence root (EVIDENCE_ROOT) is
+# deleted once the installed-target verifier has run, so reading it here always
+# reported the flavour as missing.
+_gate_flavour=""
+_P2_ROOT="$WORK/.phase2-root.raw"
+_p2_ok=0
+if [ "$GATE_FS" = ext4 ]; then
+    ncz_carve_root "$DISK" "$_P2_ROOT" \
+        || fail "could not extract the booted root partition from $DISK, so the installed kernel lines cannot be checked"
+    _p2_ok=1
+    "$DEBUGFS" -R "dump /etc/ncz/flavour $WORK/installed-flavour" "$_P2_ROOT" >/dev/null 2>&1 || true
+    if [ -s "$WORK/installed-flavour" ]; then IFS= read -r _gate_flavour < "$WORK/installed-flavour" || true; fi
+else
+    echo "  root is $GATE_FS (debugfs reads ext4 only): flavour taken from the gate variant, kernel files not re-checked on disk"
+    if [ "$NCZ_GATE_SERVER" = 1 ]; then _gate_flavour=server; else _gate_flavour=desktop; fi
+fi
+case "$_gate_flavour" in desktop|server) ;; *) fail "installed /etc/ncz/flavour missing or invalid (${_gate_flavour:-missing})" ;; esac
+if [ -n "$GATE_PROFILE" ] && [ "$_gate_flavour" != "$GATE_PROFILE" ]; then
+    fail "installed kernel flavour $_gate_flavour differs from selected profile $GATE_PROFILE"
+fi
+_gate_default=$(ncz_kl_default_kver "$_gate_flavour" "$ARCH") || fail "cannot resolve $ARCH $_gate_flavour default KVER"
+_gate_other=$(ncz_kl_extra_kver "$_gate_flavour" "$ARCH") || fail "cannot resolve $ARCH $_gate_flavour extra KVER"
+for _line_kver in "$_gate_default" "$_gate_other"; do
+    _line_ok=1
+    if [ "$_p2_ok" = 1 ]; then
+        for _path in "/usr/lib/modules/$_line_kver/modules.dep" "/boot/vmlinuz-$_line_kver" "/boot/initrd.img-$_line_kver"; do
+            "$DEBUGFS" -R "stat $_path" "$_P2_ROOT" 2>&1 | grep -q '^Inode:' || _line_ok=0
+        done
+    fi
+    if [ -s "$EVIDENCE/installed-refind.conf" ] && ncz_refind_entry_ok "$EVIDENCE/installed-refind.conf" "$_line_kver" "$EVIDENCE/installed-esp-ncz.list"; then :; else _line_ok=0; fi
+    if [ "$_line_ok" = 1 ]; then
+        echo "  kernel-line $_line_kver: PASS (modules, vmlinuz, initramfs, rEFInd target)"
+    else
+        echo "  kernel-line $_line_kver: FAIL (missing modules, vmlinuz, initramfs, or rEFInd target)" >&2
+        fail "installed kernel line incomplete: $_line_kver"
+    fi
+done
+rm -f "$_P2_ROOT"
+if [ "$DEFAULT_KVER" = "$_gate_default" ]; then
+    echo "  flavour default $_gate_flavour: PASS ($DEFAULT_KVER booted)"
+else
+    echo "  flavour default $_gate_flavour: FAIL (booted ${DEFAULT_KVER:-unknown}, expected $_gate_default)" >&2
+    fail "KVM boot did not select the flavour default"
+fi
 
 # First-boot health: the installed system writes `systemctl --failed` to
 # /var/log/ncz-first-boot-report.txt 30 s after multi-user.target (97-firstboot-report.sh; images
@@ -1685,6 +2072,16 @@ else
         [ -z "$WP_RC" ] || fail "desktop not selected but the wallpaper helper ran on first boot (rc $WP_RC)"
         echo "    no wallpaper helper (desktop not selected)"
     fi
+    # >>> pam-vendor-dir-warnings
+    # libpam logs "/usr/lib/pam.d is not supported" per user-manager start while /etc/pam.d/systemd-user
+    # is missing (post-install/lib/pam-systemd-user.sh). The guest report counts them; none are allowed.
+    PAM_W="$(sed -n 's/^# pam-vendor-dir-warnings=//p' "$FBR" | tail -1)"
+    case "$PAM_W" in
+        0)  echo "    PAM: libpam logged no 'usr/lib/pam.d is not supported' warning on first boot" ;;
+        "") fail "the first-boot report has no pam-vendor-dir-warnings count (stale ncz-boot-fixes package, or journalctl missing in the guest)" ;;
+        *)  fail "libpam logged 'usr/lib/pam.d is not supported' $PAM_W time(s) on first boot: /etc/pam.d/systemd-user is missing (post-install/58-boot-hygiene.sh, lib/pam-systemd-user.sh)" ;;
+    esac
+    # <<< pam-vendor-dir-warnings
     # What the first boot reached, against the options (97-firstboot-report.sh).
     FB_TARGET="$(sed -n 's/^# default-target=//p' "$FBR" | tail -1)"
     FB_GREETD="$(sed -n 's/^# greetd=//p' "$FBR" | tail -1)"
@@ -1722,6 +2119,29 @@ else
         [ "$FB_GREETD" != active ] || fail "desktop not selected but greetd is active"
         echo "    first boot: multi-user.target, console login"
     fi
+    # The PROFILE's own first-boot expectation, on top of the component
+    # expectation above. A converged install answers the profile dialog, so
+    # the profile decides what the first boot must reach:
+    #   desktop  a graphical session (the greeter)
+    #   server   a console login on the default target
+    if [ -n "$GATE_PROFILE" ]; then
+        case "$GATE_PROFILE" in
+            desktop)
+                [ "$FB_TARGET" = "$PROFILE_FIRST_BOOT" ] \
+                    || fail "profile gate: the $GATE_PROFILE profile booted to '${FB_TARGET:-unreported}', not $PROFILE_FIRST_BOOT"
+                echo "    profile gate: the $GATE_PROFILE profile reached $PROFILE_FIRST_BOOT" ;;
+            server)
+                [ "$FB_TARGET" = "$PROFILE_FIRST_BOOT" ] \
+                    || fail "profile gate: the $GATE_PROFILE profile booted to '${FB_TARGET:-unreported}', not $PROFILE_FIRST_BOOT"
+                [ "$FB_GREETD" != active ] \
+                    || fail "profile gate: the $GATE_PROFILE profile booted a greeter (the server profile has no greeter)"
+                # A console login, not just a target: the boot log must show
+                # the login prompt the serial console printed.
+                ncz_boot_has_login_prompt "$BLOG" \
+                    || fail "profile gate: the $GATE_PROFILE profile never offered a console login prompt (see $BLOG)"
+                echo "    profile gate: the $GATE_PROFILE profile reached $PROFILE_FIRST_BOOT and a console login" ;;
+        esac
+    fi
     FAILED_UNITS="$(grep -vE '^#|^[[:space:]]*$' "$FBR" | awk '{print $1}' | sed 's/^[^A-Za-z0-9_@.-]*//' | sort -u || true)"  # grep exits 1 when NO unit failed; under pipefail+set -e that ended the gate silently on amd64
     BAD=""
     for u in $FAILED_UNITS; do
@@ -1749,7 +2169,18 @@ elif [ "${NCZ_SKIP_UI_CHECK:-0}" = 1 ]; then
 elif [ -x "$SCRIPT_DIR/kvm-installer-ui-check.sh" ]; then
     # A server run judges the Magnetar Server screens (no component dialog, "Magnetar Server" in every title, no "Cygnus").
     _ui_variant=desktop; [ "$NCZ_GATE_SERVER" = 1 ] && _ui_variant=server
-    NCZ_UI_CHECK_VARIANT=$_ui_variant bash "$SCRIPT_DIR/kvm-installer-ui-check.sh" "$IMG" "$ARCH" "$WORK/ui-check" 2>&1 | sed 's/^/    /'
+    _ui_image="$IMG"
+    if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
+        # Keep the local download endpoints but restore the interactive Install
+        # entry from the shipped image. The unattended parameters skip the UI.
+        mcopy -o -i "$IMG@@$ESP_OFF" ::/EFI/BOOT/refind.conf "$CFG"
+        mcopy -o -i "$TEST_IMG@@$ESP_OFF" "$CFG" ::/EFI/BOOT/refind.conf
+        _ui_image="$TEST_IMG"
+        trap 'ncz_srv_cleanup' EXIT
+        trap 'ncz_srv_cleanup; exit 130' INT TERM
+        ncz_gate_srv_start "$PROFILE_GATE_BASE" "$NCZ_GATE_PROFILE_PAYLOAD"
+    fi
+    NCZ_UI_CHECK_VARIANT=$_ui_variant bash "$SCRIPT_DIR/kvm-installer-ui-check.sh" "$_ui_image" "$ARCH" "$WORK/ui-check" 2>&1 | sed 's/^/    /'
     [ "${PIPESTATUS[0]}" = 0 ] || fail "the installer console UI check failed (see $WORK/ui-check): chatter over the dialogs, an unbranded dialog, or a blank screen after the component dialog"
 else
     fail "build/kvm-installer-ui-check.sh is missing"

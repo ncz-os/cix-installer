@@ -28,19 +28,19 @@
 # freed when they close; an open link is kept when the peer announces itself).
 # 2026-11-06: the arm64 row is a LOCAL build from superproject 6427e9c with the
 # full downstream queue applied (shell 13, loginui 3, greeter 3, nearby 1,
-# plugins 3, desktop 0) - version 20261106140923+bk0+git6427e9c4, built on a build host
+# plugins 3, desktop 0) - version 20261106140923+bk0+git6427e9c4, built on an arm64 build host
 # by build/build-singularity.sh + build-singularity-deb.sh (PAYLOAD_RC=0,
 # 10235/10235 targets, 0 failures).
-# 2026-11-06 (arm64, cycle 454): rebuilt on a build host from the same superproject 6427e9c4
+# 2026-11-06 (arm64, cycle 454): rebuilt on an arm64 build host from the same superproject 6427e9c4
 # (10236/10236 targets, 0 failures, ELF machine 0xb7); the earlier 20261106151728 row
 # named an artifact that existed in no store, which is why it was rebuilt.
 # 2026-11-06 (later): the amd64 row is now a LOCAL build of the SAME superproject
-# commit 6427e9c4, on a build host (docker 29.9.3, debian:forky amd64, native, no
+# commit 6427e9c4, on an amd64 build host (docker 29.9.3, debian:forky amd64, native, no
 # emulation): 10236/10236 targets, 0 failures, ELF machine 0x3e, acceptance gate
 # build/check-payload-ships-patches.sh rc=0, version
 # 20261106212410+bk0+git6427e9c4. Both rows now describe the same upstream source,
 # so the earlier deliberate skew is CLOSED.
-# 2026-11-09 (cycle 272): a build host desktop layer build rebuilt the payload from
+# 2026-11-09 (cycle 272): an amd64 test host desktop layer build rebuilt the payload from
 # the SAME pinned sources (84 pins, native ninja 10236/10236) as version
 # 20261109175812+bk0+tgzaaf1065d; its supersede logic pruned the reviewed
 # 20261106212410 deb from assets/cix-debs and the vendor mirror, and the
@@ -56,17 +56,42 @@
 # (20261108-9937de3c). Keep this pin until the plugin is rebuilt against a
 # new payload with a matching lock update.
 # 2026-11-18 (r2d): both rows are LOCAL builds of fork superproject ef5078c (upstream singularity-desktop main 0c4f262c, 81 submodules at their latest
-# heads, loginui at main) with the ported NCZ queue in assets/singularity/patches (35 patches, img/r2d-20261118): amd64 on a build host, arm64 on a build host,
+# heads, loginui at main) with the ported NCZ queue in assets/singularity/patches (35 patches, img/r2d-20261118): amd64 on an amd64 build host, arm64 on an arm64 build host,
 # built by build/build-singularity.sh + build-singularity-deb.sh (all targets, 0 failures; shader gate OK). The debs and their sidecars are in the
 # artifact store ncz-singularity-debs/payload-20261118125446/amd64 and payload-20261118125655/arm64. The screensaver plugin is rebuilt against
 # these (post-install/lib/ncz-screensavers-plugin.lock).
 # 2026-11-18 (later): REBUILT with the Zig system core on the baseline CPU (libsingularity zig-cpu=baseline). The first r2d payloads were built for the
-# build host CPU (AVX-512 on a build host) and the shell died with an illegal instruction on Intel hosts. The rebuild is from the committed pins; libsingularity
+# build host CPU (AVX-512 on an amd64 build host) and the shell died with an illegal instruction on Intel hosts. The rebuild is from the committed pins; libsingularity
 # is byte-identical to the first build, only libsinty-system-core.so differs (0 AVX-512 instructions).
 # 2026-11-18 (r2f): REBUILT with singularity-shell queue patch 0026 (IdleManager.rearm restores the screens before re-arming the idle watches; a settings change
 # while the screens were dimmed or blanked left the backlight at the dim level and the display off, and the dimmed level survived reboots). Same pinned sources
 # and baseline Zig CPU as the 20261118125446/20261118125655 rebuild; libsingularity is byte-identical (amd64 646fc6a6, arm64 2d236dea), so the screensaver plugin
-# 0.3.27 and its lock stay valid. Built on a build host (amd64) and a build host (arm64) from cix-installer img/r2f-20261118; the debs and sidecars are in the artifact store
-# ncz-singularity-debs/payload-20261118204624/amd64 and payload-20261118205017/arm64. Verified on a test machine (dim then settings change restores the backlight).
-amd64	f4afbdcd1c3d5ab62fa2f5c3cff53caecc96ec44fa69cd5ca88cf6d665a1c2f8	ncz-singularity-desktop_20261118204624+bk0+tgz9d20ea30_amd64.deb
-arm64	60fd748a4ed49cba3963f3fd48945fc7860bb7ada007e65eaf6947c32a2a7acc	ncz-singularity-desktop_20261118205017+bk0+tgz226d23be_arm64.deb
+# 0.3.27 and its lock stay valid. Built on an amd64 build host (amd64) and an arm64 build host (arm64) from cix-installer img/r2f-20261118; the debs and sidecars are in the artifact store
+# ncz-singularity-debs/payload-20261118204624/amd64 and payload-20261118205017/arm64. Verified on a T2 test laptop (dim then settings change restores the backlight).
+# 2026-11-23 repin (two-kernel image mission): payload rebuilt from singularity-desktop master b03778b (portable CPU recipe + AVX-512 gate:
+# libsingularity zig-cpu=baseline, iride -Dcpu=baseline, i.e. generic x86_64 / aarch64; the first rebuild on a Zen 4 host used the host CPU and
+# crashed with SIGILL (AVX-512) on a Core i9 test laptop). 298 .iride icons, libiride.so staged beside libsingularity. Published to Buildkite
+# Packages + R2. Verified on a T2 test laptop (amd64, headless session: shell stable, 0 AVX-512 instructions); arm64 smoked on an Orion board in a container.
+# the build store ncz-singularity-debs/payload-20261123/{amd64,arm64}. The previous 20261118 payload stays published for images in the wild.
+# 2026-11-23 (shader gate fix): the first 20261123 payloads (amd64 20261123052620, arm64 20261123055504) were built by the Buildkite pipeline script, which has no SceneFX
+# patch step and no shader gate, so labwc embedded two quoted `#error` shader lines that CIX libmali rejects (Sky1 black screen). The recipe now applies
+# build/patch-singularity-scenefx.sh before the labwc build and runs build/check-singularity-shaders.sh on the staged labwc, fail-closed. The amd64 row below is
+# the republished payload 20261123095248 (shader gate OK, 0 AVX-512 instructions, same pinned submodule set, SceneFX wrap pin 37ccd723); artifact store
+# ncz-singularity-debs/payload-20261123b/amd64. The arm64 row is the republished 20261123101310 (shader gate OK, same submodule pin set, SceneFX pin 37ccd723), artifact store ncz-singularity-debs/payload-20261123b/arm64.
+# 2026-11-23 (12:30Z, boot-splash finding): the 20261123 payloads built by the Buildkite pipeline recipe (amd64 20261123095248, arm64 20261123101310) were NOT
+# built from the NCZ downstream queue: they lack singularity-boot-splash (the layers stage 'native splash or Plymouth cleanup' check fails) and the ported
+# loginui/shell patches (build/check-payload-ships-patches.sh FAILS: loginui_field_label missing). Both rows are therefore pinned back to the reviewed r2f payloads
+# (the img/r3 rows: built by build/build-singularity.sh with the 35-patch queue, SceneFX unquote patch and shader gate, baseline CPU, boot splash present, 0 AVX-512
+# instructions, ABI-compatible with the pinned 0.3.27 plugin lock). The newest-upstream + iride payload has to be built through build/build-singularity.sh with
+# updated assets/singularity/upstream-pins.tsv and swapped in as a hotfix-layer respin when it passes check-payload-ships-patches.sh and the shader gate.
+# 2026-11-23 (UPower crash fix): the amd64 row is the r2f feature set (same pins, ef5078c9 superproject) plus shell patch 0027 and libsingularity patch 0006: the UPower
+# device-removed signal passes the object path, not a device; the old handler crashed the shell when a Bluetooth keyboard or mouse disconnected. Built by build/build-singularity.sh,
+# shader gate OK, check-payload-ships-patches OK, boot splash present, 0 AVX-512 instructions, plugin 0.3.27 ABI OK, the shell binary references up_device_get_object_path (absent from the
+# previous payload). Published to Buildkite Packages + R2; artifact store ncz-singularity-debs/payload-20261123-upower/amd64. Upstream PRs singularity-shell#49, libsingularity#21.
+# The arm64 row stays on the r2f payload until its rebuild publishes.
+# 2026-11-23 (19:08Z, new upstream): the amd64 row is the NEW-UPSTREAM payload (n6): installer recipe build/build-singularity.sh from the fork superproject 584e112243 with ALL 85 upstream pins frozen at 2026-11-23T18:34Z (51 submodule shas changed incl. loginui 490b7d74 for the lockscreen swipe/touch keypad), the NCZ patch queue rebased (loginui 0002/0003 and nearby 0002 hand-rebased, all other patches apply), iride (307 icons + libiride), boot splash, shader gate OK, ships-patches OK, 0 AVX-512 (zmm), plugin ABI superset OK (30/30 symbols). Artifact store ncz-singularity-debs/payload-20261123-new/amd64; pins cix-installer hv/lb-payload-new-20261123. The screensaver plugin must be relinked against it (post-install/lib/ncz-screensavers-plugin.lock). The arm64 row stays on r2f until its n6 build publishes.
+# 2026-11-23 (arm64 new upstream, the lane): the arm64 row is the NEW-UPSTREAM payload 20261123201942+bk0+tgz98201b1d (same recipe and pins as the amd64 n6 row; ships-patches OK, 307 iride icons,
+# labwc shader check OK, plugin ABI superset +586 with all 30 imported symbols present vs the r2f arm64 baseline). Published to Buildkite Packages + R2; artifact store
+# ncz-singularity-debs/payload-20261123-new/arm64 (158075768 bytes).
+amd64	c39680d890dacfe5d05c31c2a0f36db395c6da45bf6a8b8faf2371c014f53d3b	ncz-singularity-desktop_20261201075509+bk0+git10fe7c5f_amd64.deb
+arm64	3af93e853054dc6c34f8fee2a1290332f28eb178eb05566a105df8980b9e16f4	ncz-singularity-desktop_20261201073707+bk0+git10fe7c5f_arm64.deb

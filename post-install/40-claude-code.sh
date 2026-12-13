@@ -2,7 +2,7 @@
 # 40-claude-code.sh — install Claude Code CLI (Anthropic's agent dev tool).
 #
 # Per project policy, Claude is **NOT** wired in as an LLM provider for
-# the nclawzero agents (against Anthropic ToS for agent-runtime use). It
+# the NCZ agents (against Anthropic ToS for agent-runtime use). It
 # IS available as an operator-side dev CLI — for the human at the keyboard
 # to write code, not for runtime inference. Different scope.
 #
@@ -20,6 +20,10 @@ PENDING="$R/var/lib/ncz/claude-code.pending"
 DONE="$R/var/lib/ncz/claude-code.done"
 
 echo "[40] Claude Code CLI substrate"
+
+# Pinned release: must equal assets/claude-code/package.json and package-lock.json (build/test-pinned-installs.sh
+# checks this). To bump: update package.json, regenerate package-lock.json, and change both literals below.
+CLAUDE_CODE_VERSION=2.1.332
 
 timeout 300 env DEBIAN_FRONTEND=noninteractive \
     apt-get install -y --no-install-recommends nodejs npm
@@ -48,7 +52,7 @@ n=0
 wait_s="$WAIT"
 while [ "$n" -lt "$TRIES" ]; do
     n=$(( n + 1 ))
-    if timeout 180 npm install -g @anthropic-ai/claude-code; then
+    if timeout 180 npm install -g @anthropic-ai/claude-code@2.1.332; then
         mkdir -p "$(dirname "$DONE")"
         : > "$DONE"
         rm -f "$PENDING"
@@ -94,7 +98,18 @@ SVCEOF
 # claude-code
 # Network-dependent — if no network in chroot, log and continue, and arm
 # the first-boot retry so the CLI still arrives once the network is up.
-if timeout 180 npm install -g @anthropic-ai/claude-code; then
+install_claude_prefetch() {
+    local cache="${NCZ_CLAUDE_CACHE:-}" deadline=$((SECONDS + 180))
+    [ -n "$cache" ] || return 1
+    while [ ! -s "$cache/status" ] && [ "$SECONDS" -lt "$deadline" ]; do
+        sleep 1
+    done
+    [ -s "$cache/status" ] && [ "$(cat "$cache/status")" = 0 ] || return 1
+    (cd "$cache" && sha512sum -c sha512) || return 1
+    timeout 180 npm install -g "$cache/claude-code.tgz"
+}
+
+if install_claude_prefetch || timeout 180 npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; then
     echo "claude-code installed: $(claude --version 2>/dev/null || echo unknown)"
     ncz_claude_cleanup_stale
 else

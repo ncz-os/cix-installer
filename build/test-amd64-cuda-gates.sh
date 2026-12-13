@@ -454,7 +454,7 @@ case "\$fmt" in
 esac
 EOF
 # dpkg --configure PKG: with DKMS's /etc/dkms/no-autoinstall switch present it succeeds (the
-# kernel postinst's run-parts/dkms hook exits 0); otherwise it fails exactly as on a test machine.
+# kernel postinst's run-parts/dkms hook exits 0); otherwise it fails exactly as on the ASUS test laptop.
 cat > "$CS/bin/dpkg" <<'EOF'
 #!/bin/bash
 [ "$1" = --configure ] || exit 0
@@ -804,7 +804,7 @@ rm -f "$CS/apt.calls"; STUB_KVER=6.1.0-installer STUB_NVVERS='615.71.10-1' cs ru
 [ ! -e "$CS/apt.calls" ] && ok "kmod: ... and the record matches later runs (no rebuild loop)" || nok "kmod: chroot record never matches; rebuild loop"
 
 # --------------- ncz-cuda-setup: a build failure for a NON-BOOT kernel never costs the driver
-# a test machine 2026-11-16: a new kernel (7.4.0-rc3) the driver could not build for made the timer walk
+# the ASUS test laptop 2026-11-16: a new kernel (7.4.0-rc3) the driver could not build for made the timer walk
 # 620.70.06 -> 615.71.10 -> 615.71.09 -> 610.57.04 (each step downgrading the userspace
 # libraries) and then apt-get removed nvidia-kernel-open-dkms, nvidia-open and nvidia-driver --
 # deleting the WORKING modules of the running 7.3.4 kernel. These cases fail on that behaviour.
@@ -829,7 +829,7 @@ nfb() { # nfb ARGS... : cs ARGS with a second (newer) kernel present that the dr
     STUB_BUILDK="$_b"
     return "$_r"
 }
-# the machine as a test machine had it: 615.71.10 built and installed for the running kernel
+# the machine as the ASUS test laptop had it: 615.71.10 built and installed for the running kernel
 csconf turing-plus; STUB_NVVERS='615.71.10-1' cs run >/dev/null
 [ -e "$CS/mods/$KV_A" ] && ok "other-kernel: precondition -- the driver is built for the running kernel" || nok "other-kernel: precondition failed (no module for $KV_A)"
 mk_mod="$CS/mods/$KV_A"
@@ -864,7 +864,7 @@ eq "other-kernel: a second timer run is a quiet no-op (rc 0)" \
 [ -e "$mk_mod" ] && ok "other-kernel: ... and the running kernel's module survives" || nok "other-kernel: second run deleted the module"
 # once the machine BOOTS that kernel, a failure there IS the running kernel's problem: the ladder may run
 rm -f "$CS/apt.calls"; rm -f "$CS/var/lib/ncz/cuda-setup.repair-kernel"; csconf turing-plus
-# every kernel the machine still has keeps its working module, exactly as on a test machine
+# every kernel the machine still has keeps its working module, exactly as on the ASUS test laptop
 mkdir -p "$CS/mods"; touch "$CS/mods/$KV_A" "$CS/mods/$KV_B"
 eq "other-kernel: once that kernel is the running one a failure may fall back (rc 0)" \
    "$(STUB_KVER=$KV_C STUB_BUILDK=$KV_C STUB_NVVERS='615.71.10-1 615.71.09-2' STUB_FAIL_VERS=615.71.10 cs run)" 0
@@ -953,7 +953,7 @@ done
 defconf "id:7.3.4-t2-ncz"
 eq "refind: an 'id:' prefix is still stripped from a release" "$(dkval "$CS/refind.conf")" "7.3.4-t2-ncz"
 rm -f "$CS/refind.conf" "$CS/grub.conf"
-# the test machine blast radius: the driver HAS a working module for an installed kernel, so even when
+# the ASUS test laptop blast radius: the driver HAS a working module for an installed kernel, so even when
 # every offered version fails to build for the running kernel nothing may be removed or downgraded
 csconf turing-plus; STUB_NVVERS='615.71.10-1' cs run >/dev/null
 rm -f "$CS/mods/$KV_A"                       # the running kernel's module is missing (new kernel)
@@ -982,7 +982,7 @@ grep  'already failed to build on kernel .* with this config and these patches; 
 eq "other-kernel: ... the version that builds is installed instead" "$(cat "$CS/var/lib/ncz/cuda-setup.driver" 2>/dev/null)" "615.71.09-2"
 
 # --------------- ncz-cuda-setup: a failed DKMS build does not leave the kernel half-configured
-# a test machine 2026-11-16: /etc/kernel/postinst.d/dkms exited 1 for the new kernel, so the kernel
+# the ASUS test laptop 2026-11-16: /etc/kernel/postinst.d/dkms exited 1 for the new kernel, so the kernel
 # package's postinst (set -e + run-parts) aborted and dpkg kept linux-image-7.4.0-rc3-t2-ncz
 # half-configured -- although the image, initrd, ESP files and rEFInd entry were all produced.
 csconf turing-plus; STUB_NVVERS='615.71.10-1' cs run >/dev/null
@@ -1093,10 +1093,10 @@ eq "R5: halfconf_note and cmd_dpkg_finish accept the same dpkg states" "$hc_set"
 # removes its temp file and releases the lock on every exit path.
 # (static) both writers call the shared helper, and no writer writes $DKMS_FAIL directly
 sed -n '/^record_dkms_failure()/,/^}/p;/^record_noinst()/,/^}/p' "$ROOT/assets/nvidia/ncz-cuda-setup" \
-    | grep -c 'ledger_write _ledger_rec_' | grep -qx 2 \
+    | grep -c 'ledger_write _ledger_rec_' | grep >/dev/null -x 2 \
     && ok "R4: both ledger writers go through ledger_write" || nok "R4: a ledger writer bypasses ledger_write"
 sed -n '/^record_dkms_failure()/,/^}/p;/^record_noinst()/,/^}/p' "$ROOT/assets/nvidia/ncz-cuda-setup" \
-    | grep -q '> *"\$DKMS_FAIL"\|> *"\$tmp"' \
+    | grep >/dev/null '> *"\$DKMS_FAIL"\|> *"\$tmp"' \
     && nok "R4: a ledger writer still writes the ledger/its temp directly (no lock)" \
     || ok "R4: no writer writes the ledger or a temp outside ledger_write"
 # ledger_update_runwriter() : source the copy's ledger functions and run N writers in parallel

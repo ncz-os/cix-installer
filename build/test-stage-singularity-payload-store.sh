@@ -4,7 +4,7 @@
 #
 # WHY. On 2026-11-06 the pin named payloads that were in no store and not in the
 # published repo (which was six weeks behind), so a fresh host could not build.
-# The debs are now in the artifact store ncz-singularity-debs/payload-20261106222540/, but
+# The debs are now in the build store ncz-singularity-debs/payload-20261106222540/, but
 # stage-singularity-payload.sh only consulted local assets, a payload dir and the
 # network -- the store was unreachable in practice. This test pins the new
 # behaviour, and pins the two ways it could go wrong: a store copy with the wrong

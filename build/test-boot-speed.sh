@@ -27,7 +27,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-BRAND="$REPO/post-install/50-brand.sh"
+BRAND="$REPO/packaging/ncz-console-banner/root/usr/lib"
 [ -r "$BRAND" ] || { echo "FATAL: cannot read $BRAND" >&2; exit 2; }
 
 PASS=0; FAIL=0
@@ -58,15 +58,15 @@ is_boot_blocking() {
 
 # ncz-issue-refresh.service must be Type=simple (async) and not wait on the
 # network target: it polls for its own address.
-UNIT="$(extract_unit "$BRAND" ISSUE_UNIT)"
+UNIT="$(cat "$BRAND/systemd/system/ncz-issue-refresh.service")"
 oneshot_body='Type=oneshot
 WantedBy=multi-user.target'
 simple_body='Type=simple
 WantedBy=multi-user.target'
 if [ -z "$UNIT" ]; then
-    bad "ncz-issue-refresh.service unit found in 50-brand.sh" "ISSUE_UNIT heredoc not extracted"
+    bad "ncz-issue-refresh.service unit found in package" "unit missing"
 else
-    ok "ncz-issue-refresh.service unit found in 50-brand.sh"
+    ok "ncz-issue-refresh.service unit found in package"
 
     if is_boot_blocking "$UNIT"; then
         bad "ncz-issue-refresh is not a boot-blocking oneshot" \
@@ -90,11 +90,11 @@ else
 
     # The poll must still exist: the unit is allowed to be async only because
     # ncz-issue-refresh polls for a real address itself.
-    if grep -q 'TRIES=' "$BRAND" && grep -q 'sleep 2' "$BRAND"; then
+    if grep -q 'TRIES=' "$BRAND/ncz/ncz-issue-refresh" && grep -q 'sleep 2' "$BRAND/ncz/ncz-issue-refresh"; then
         ok "ncz-issue-refresh helper still polls for a DHCP address"
     else
         bad "ncz-issue-refresh helper still polls for a DHCP address" \
-            "poll loop (TRIES=/sleep 2) missing from 50-brand.sh"
+            "poll loop (TRIES=/sleep 2) missing from package"
     fi
 fi
 
@@ -246,6 +246,37 @@ OLD_RTC
         bad "self-check: scanner rejects the pre-fix ncz-rtc-sync unit"
     else
         ok "self-check: scanner rejects the pre-fix ncz-rtc-sync unit"
+    fi
+    rm -rf "$fdir"
+    fdir="$(mktemp -d)"
+    mkdir -p "$fdir/post-install"
+    cat > "$fdir/post-install/old.sh" <<'OLD_CHAIN'
+cat > /etc/systemd/system/ncz-backlight-default.service <<'UNIT'
+[Unit]
+After=multi-user.target
+Before=greetd.service
+UNIT
+cat > /etc/udev/rules.d/old.rules <<'RULE'
+ACTION=="add", RUN+="/usr/local/sbin/old-helper %k"
+RULE
+OLD_CHAIN
+    scan_out="$(python3 "$SCAN" "$fdir" 2>&1)"; scan_rc=$?
+    if [ "$scan_rc" = 1 ] && printf '%s' "$scan_out" | grep >/dev/null 'multi-user.target' && printf '%s' "$scan_out" | grep >/dev/null 'unbounded udev RUN'; then
+        ok "self-check: scanner rejects greeter chain and inline udev helper"
+    else
+        bad "self-check: scanner rejects greeter chain and inline udev helper" "$scan_out"
+    fi
+    rm -rf "$fdir"
+    fdir="$(mktemp -d)"
+    cat > "$fdir/ncz-recovery-netparent.service" <<'OLD_NETPARENT'
+[Unit]
+After=systemd-udev-settle.service
+OLD_NETPARENT
+    scan_out="$(python3 "$SCAN" "$fdir" 2>&1)"; scan_rc=$?
+    if [ "$scan_rc" = 1 ] && printf '%s' "$scan_out" | grep >/dev/null 'ncz-recovery-netparent.service depends on systemd-udev-settle.service'; then
+        ok "self-check: scanner rejects recovery netparent udev settle"
+    else
+        bad "self-check: scanner rejects recovery netparent udev settle" "$scan_out"
     fi
     rm -rf "$fdir"
 fi

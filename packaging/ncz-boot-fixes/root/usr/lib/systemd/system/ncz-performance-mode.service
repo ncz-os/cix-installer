@@ -1,0 +1,19 @@
+[Unit]
+ConditionPathExists=/etc/ncz/enable-fixes
+ConditionPathExists=!/etc/ncz/no-auto-fixes
+ConditionPathExists=/usr/lib/ncz/ncz-performance-mode
+ConditionArchitecture=arm64
+Description=NCZ: hold Sky1 interactive performance mode
+# ncz-gpu-switcher (re)loads mali_kbase; the GPU devfreq/power nodes that this
+# unit pins only exist after that. The script also waits (bounded) for them.
+After=systemd-udev-trigger.service ncz-gpu-switcher.service
+Before=greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/ncz/ncz-performance-mode on
+RemainAfterExit=yes
+TimeoutStartSec=45
+
+[Install]
+WantedBy=graphical.target
