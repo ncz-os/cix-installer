@@ -593,13 +593,51 @@ mkdir -p /target/etc/ncz
 # Precedence per key (ssh, telnet, failsafe): kernel command line ncz_<key>=on|off,
 # then the installer dialog's record (component-selector.sh), then a d-i preseed
 # value (d-i ncz_<key>), then on. Anything missing or not exactly on/off = on.
+# SSH has one extra rule: the single installer remote-access toggle
+# (ncz_remote_access) — an explicit OFF disables SSH into the live installer and
+# the diagnostic telnet (preseed/diag-console.sh) and forces SSH off here too,
+# ahead of the per-service record/preseed. An explicit ncz_ssh= on the kernel
+# cmdline still wins over the toggle. ON (the default) changes nothing.
 _ncz_telnet=on _ncz_ssh=on _ncz_failsafe=on
 _ncz_cmdline=" $(cat /proc/cmdline 2>/dev/null) "
+ncz_remote_access_state() {
+    # Canonical ncz_remote_access parser. This function is copied VERBATIM into
+    # preseed/diag-console.sh, preseed/sshd-watcher.sh and preseed/late.sh;
+    # build/test-installer-remote-toggle.sh fails if the copies drift.
+    # Precedence (same shape as the per-service keys in late.sh): the LAST valid
+    # ncz_remote_access= token on the kernel cmdline, then the recorded answer
+    # (component-selector.sh: dialog or preseed), then a d-i preseed value,
+    # then on. Invalid values are ignored at every level. NCZ_CMDLINE /
+    # NCZ_RA_STATE_FILE / NCZ_RA_TMP_FILE are test seams only.
+    _nra_val=""
+    for _nra_arg in $(cat "${NCZ_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
+        case "$_nra_arg" in
+            ncz_remote_access=0|ncz_remote_access=off|ncz_remote_access=no|ncz_remote_access=false|ncz_remote_access=disable|ncz_remote_access=disabled) _nra_val=off ;;
+            ncz_remote_access=1|ncz_remote_access=on|ncz_remote_access=yes|ncz_remote_access=true|ncz_remote_access=enable|ncz_remote_access=enabled) _nra_val=on ;;
+        esac
+    done
+    if [ -z "$_nra_val" ]; then
+        for _nra_rec in "${NCZ_RA_STATE_FILE:-/var/lib/ncz-components/INSTALLER_REMOTE_ACCESS}" "${NCZ_RA_TMP_FILE:-/tmp/ncz-installer-remote-access}"; do
+            [ -r "$_nra_rec" ] || continue
+            _nra_val=$(tr -d ' \t\r\n' < "$_nra_rec" 2>/dev/null)
+            case "$_nra_val" in on|off) break ;; *) _nra_val="" ;; esac
+        done
+    fi
+    if [ -z "$_nra_val" ] && command -v debconf-get >/dev/null 2>&1; then
+        _nra_val=$(debconf-get ncz_remote_access 2>/dev/null | tr -d ' \t\r' || true)
+        case "$_nra_val" in on|off) ;; *) _nra_val="" ;; esac
+    fi
+    printf '%s' "${_nra_val:-on}"
+}
+_ncz_ra=$(ncz_remote_access_state)
 for _ncz_key in ssh telnet failsafe; do
     _ncz_val=""
     for _ncz_arg in $_ncz_cmdline; do
         case "$_ncz_arg" in "ncz_${_ncz_key}=on"|"ncz_${_ncz_key}=off") _ncz_val=${_ncz_arg#*=};; esac
     done
+    if [ -z "$_ncz_val" ] && [ "$_ncz_key" = ssh ] && [ "$_ncz_ra" = off ]; then
+        _ncz_val=off
+    fi
     if [ -z "$_ncz_val" ]; then
         for _ncz_rec in /var/lib/ncz-components/REMOTE_ACCESS /tmp/ncz-remote-access; do
             [ -r "$_ncz_rec" ] || continue
@@ -618,7 +656,7 @@ for _ncz_key in ssh telnet failsafe; do
 done
 printf 'telnet=%s\nssh=%s\nfailsafe=%s\n' "$_ncz_telnet" "$_ncz_ssh" "$_ncz_failsafe" > /target/etc/ncz/remote-access.conf
 chmod 0600 /target/etc/ncz/remote-access.conf
-echo "[late] remote access persisted (telnet=$_ncz_telnet ssh=$_ncz_ssh failsafe=$_ncz_failsafe)"
+echo "[late] remote access persisted (telnet=$_ncz_telnet ssh=$_ncz_ssh failsafe=$_ncz_failsafe installer-toggle=$_ncz_ra)"
 echo "    copy ok"
 echo
 

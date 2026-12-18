@@ -480,7 +480,7 @@ inferred from PR state:
 * PR [#37](https://github.com/singularityos-lab/singularity-shell/pull/37),
   patch `0006-dock-launch-feedback-owned-timer-captures.patch`: all 6 added
   lines are present - `stretch_dot()` already holds an owned
-  `Gtk.Widget wrapper_ref` and `MotionBin bin_ref`. The use-after-free fix is
+  `Gtk.Widget wrapper_ref` and `MotionBin bin_ref`. The object-lifetime fix is
   upstream; only our explanatory comment is not, which ships no behaviour.
 
 ## singularity-shell — retired (date unclear, inherited from `master`'s `59b48a7`)

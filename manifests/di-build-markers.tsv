@@ -31,3 +31,7 @@ debian-installer	cdrom-gtk-20261207-00:02:04	amd64	9ea4e7143c3e175b84bdbe91b90c8
 debian-installer	cdrom-isolinux-20261207-00:02:04	amd64	9ea4e7143c3e175b84bdbe91b90c824b6e0ba535a0a0413b89d428036726ff45	measured: initrd dpkg status of the pinned amd64 netinst (provenance-predict 2026-12-11)
 debian-installer	cdrom-gtk-20261207-01:01:56	arm64	af50d2b87f71bc84a6a78980010ed6219af7f6f40925e148f0e76af63f3ea7a1	measured: initrd dpkg status of the pinned arm64 netinst (provenance-predict 2026-12-12)
 debian-installer	cdrom-grub-20261207-01:01:56	arm64	af50d2b87f71bc84a6a78980010ed6219af7f6f40925e148f0e76af63f3ea7a1	measured: initrd dpkg status of the pinned arm64 netinst (provenance-predict 2026-12-12)
+debian-installer	cdrom-gtk-20261214-00:02:18	amd64	99c06320d9d3cf4ffb3105511d58690a4c993644877e21233e317aef3191113a	measured: initrd dpkg status of the pinned amd64 netinst (provenance-predict 2026-12-16)
+debian-installer	cdrom-isolinux-20261214-00:02:18	amd64	99c06320d9d3cf4ffb3105511d58690a4c993644877e21233e317aef3191113a	measured: initrd dpkg status of the pinned amd64 netinst (provenance-predict 2026-12-16)
+debian-installer	cdrom-gtk-20261214-01:02:03	arm64	e0441fe4270715ce0cd8746c2521523b3a92c19b5861a5063193561070d7ecf5	measured: initrd dpkg status of the pinned arm64 netinst (provenance-predict 2026-12-16)
+debian-installer	cdrom-grub-20261214-01:02:03	arm64	e0441fe4270715ce0cd8746c2521523b3a92c19b5861a5063193561070d7ecf5	measured: initrd dpkg status of the pinned arm64 netinst (provenance-predict 2026-12-16)

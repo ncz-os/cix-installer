@@ -2,111 +2,112 @@
   "schema": 2,
   "arch": "amd64",
   "line": "stable",
-  "kver": "7.3.8-t2-ncz",
-  "package_revision": "7.3.8-1",
+  "kver": "7.3.9-t2-ncz",
+  "package_revision": "7.3.9-1",
   "channel": "stable",
   "channel_pointer": "assets/kernel/amd64-stable",
   "artifacts_status": "staged",
   "artifacts": {
     "KVER": {
-      "sha256": "7f53664c41d96bfe13391deb13231e6f89d8db12d707dc420442cd6f1da1acab",
+      "sha256": "f6824c7e02823e4caf45f340acac37f3cd56b9e83f665c173b0b9e6408136af9",
       "size": 13
     },
     "SHA256SUMS": {
-      "sha256": "51a5cd16b6e7a42b525da3a7756bb1c8c3160052ee2658427bc6a4418ebab822",
+      "sha256": "1c4a14a6c1526dfee692b1258b72643f0aefef543d332c0d64c6807379bc3c5a",
       "size": 331
     },
-    "kernel_config_7.3.8-t2-ncz": {
-      "sha256": "24046cc0ee3b0786f5d7d05768039e57f117add2fb73a77bed26eab90b446832",
+    "kernel_config_7.3.9-t2-ncz": {
+      "sha256": "305644709326d8d21afcbd4929b3db4c5c7a5604295a0845eb11e026f3c25f55",
       "size": 309272
     },
-    "linux-headers-7.3.8-t2-ncz_7.3.8-1_amd64.deb": {
-      "sha256": "00b369b8ce711a2af6eca11e4e419ea402291ae1dc59225cc37e70170633e5d6",
-      "size": 10309700
+    "linux-headers-7.3.9-t2-ncz_7.3.9-1_amd64.deb": {
+      "sha256": "cab376da6125a6d2eb076284420f9e4da52016ab9c9e76cc8c15838bc42c9988",
+      "size": 10311652
     },
-    "linux-image-7.3.8-t2-ncz_7.3.8-1_amd64.deb": {
-      "sha256": "443ec2a3ea10cd0cfce32cafdc0bbd9f11b84843b8523f072c022650371c5233",
-      "size": 110080084
+    "linux-image-7.3.9-t2-ncz_7.3.9-1_amd64.deb": {
+      "sha256": "f2deb04dd4b8641671d0bd42507c5e97dbc6ab7865e27976f9fa2f25144de226",
+      "size": 110101716
     },
-    "linux-libc-dev_7.3.8-1-forky_amd64.deb": {
-      "sha256": "2d3d471e905e085efd0d147fba5aeeb07938a78e3225ac2844183df7106a72ea",
-      "size": 1521012
+    "linux-libc-dev_7.3.9-1-forky_amd64.deb": {
+      "sha256": "b84cfe51dc4a8f66d2341838146385cdeba3cdda58918b988ea10294377c7a51",
+      "size": 1521108
     },
     "sha256-forky": {
-      "sha256": "bb8304804ae20d80e639e003a28ec43ed448d632603f9b6553709d68af813a30",
+      "sha256": "0ce609a59186218fd2d8a3a9e3f995c85177c96fc97afe77580260e0ce403e6d",
       "size": 328
     }
   },
   "identity": {
-    "kernel_release": "7.3.8-t2-ncz",
-    "image_deb_package": "linux-image-7.3.8-t2-ncz",
-    "headers_deb_package": "linux-headers-7.3.8-t2-ncz",
-    "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves (the pool's SHA256SUMS was checked against them, never trusted on its own). vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.3.8-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives). No BUILD-IDS.txt is staged in this pool; the running build-id e0121ad90e583f4e2a158efb008822270e3f6f9c is read from the staged vmlinux (readelf -n) and recorded only in the provenance below.",
-    "vmlinuz_sha256": "45d2a12ca1cd1c3be799a3b2d1db49b02f4e44acb88de59aae9836273f3a967d"
+    "kernel_release": "7.3.9-t2-ncz",
+    "image_deb_package": "linux-image-7.3.9-t2-ncz",
+    "headers_deb_package": "linux-headers-7.3.9-t2-ncz",
+    "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves (the pool's SHA256SUMS was checked against them, never trusted on its own). vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.3.9-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives). No BUILD-IDS.txt is staged in this pool; the running build-id e0121ad90e583f4e2a158efb008822270e3f6f9c is read from the staged vmlinux (readelf -n) and recorded only in the provenance below.",
+    "vmlinuz_sha256": "d04903663aeed068cc5f253d4bd6e7597c0b1b8ff2e7c819761efc05813b2143"
   },
-  "staging_pool_relative": "yocto-shared/kernel-staging/amd64-stable-7.3.8-20261206",
+  "staging_pool_relative": "yocto-shared/kernel-staging/amd64-stable-7.3.9-20261214",
   "required_source": {
     "t2_cyclops_patch": "2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch",
     "t2_cyclops_patch_sha256": "74e6742a962bbac0e62fa8737770a8095da3bc00d11c98c1289e149912662f0b",
     "skipped_patches": "<none>",
     "patch_series": "7.3",
-    "kernel_ref": "v7.3.8",
-    "t2_repo_commit": "dc8a680",
-    "t2_repo_branch": "t2-738-port-20261206",
-    "note": "the staged 7.3.8-t2-ncz build carries the 2010 boot-GPU fix, skipped_patches=<none>, patch series 7.3; the 31-patch list (patch_list_sha256 28d3a5836702fac73555b5ad21ce1d57d2b1e7b79202d565b1ccc6857973e019) is byte-identical to the 7.3.7 build's list, so no new or 7.4-only kernel patch was introduced; no Sinty patch is present. Source: the build store amd64-kernel-t2.git branch t2-738-port-20261206 @dc8a6804765728df72a6ced00bac858fc645b2ef (kernel v7.3.8 base, 5c986616994475d0e5f56f22dfddd2fadcd2c07b)."
+    "kernel_ref": "v7.3.9",
+    "t2_repo_commit": "dfd268b",
+    "t2_repo_branch": "t2-739-port-20261214",
+    "note": "the staged 7.3.9-t2-ncz build carries the 2010 boot-GPU fix, skipped_patches=<none>, patch series 7.3 (31 entries, 0 dropped as upstreamed) applied to v7.3.9 d88db0afbbce4f1e9d73fcd16ec4ed872b6a5bc5; patch_list_sha256 28d3a5836702fac73555b5ad21ce1d57d2b1e7b79202d565b1ccc6857973e019."
   },
-  "note": "amd64 STABLE line pin (two-line matrix; operator 2026-12-06): 7.3.8-t2-ncz, package revision 7.3.8-1, derived from assets/kernel/KERNEL-LINES (KVER_stable_amd64 / PKG_stable_amd64). 7.3.8 supersedes 7.3.7 on amd64; 7.3.7 and 7.3.6 are superseded, not fallbacks. The stable line is the Server default, the Desktop \"Stable\" extra entry, and the installer/recovery/rescue kernel on every image. ARM64 does NOT move (KVER_stable_arm64 stays 7.3.7-sky1-ncz, PKG_stable_arm64 7.3.7-sky1-ncz+r308). STAGED 2026-12-06 in yocto-shared/kernel-staging/amd64-stable-7.3.8-20261206 on the build store: artifacts{} records each staged file's sha256 and size recomputed from the pool's own files. Hardware boot validation on T2/Intel hosts is pending (per-action authorization).",
+  "note": "amd64 STABLE line pin (two-line matrix; operator 2026-12-14): 7.3.9-t2-ncz, package revision 7.3.9-1, derived from assets/kernel/KERNEL-LINES (KVER_stable_amd64 / PKG_stable_amd64). KVM gate PASS and kexec boot on a T2 server (2026-12-14); published to the apt repo and installed from it on that host. Staged in yocto-shared/kernel-staging/amd64-stable-7.3.9-20261214; artifacts{} records each staged file sha256 and size.",
   "previous_build": {
-    "kver": "7.3.7-t2-ncz",
-    "package_revision": "7.3.7-1",
+    "kver": "7.3.8-t2-ncz",
+    "package_revision": "7.3.8-1",
     "artifacts": {
       "KVER": {
-        "sha256": "4c36afa8b782ab9abaadc37927f69cdcea1440df703d9a19e6228bec2fdee2a6",
-        "size": 12
+        "sha256": "7f53664c41d96bfe13391deb13231e6f89d8db12d707dc420442cd6f1da1acab",
+        "size": 13
       },
       "SHA256SUMS": {
-        "sha256": "35f33daadc160fe051131ff41147cf0526dc15256e93988fe3ec21c8ef7af9c6",
-        "size": 412
+        "sha256": "51a5cd16b6e7a42b525da3a7756bb1c8c3160052ee2658427bc6a4418ebab822",
+        "size": 331
       },
-      "kernel_config_7.3.7-t2-ncz": {
-        "sha256": "cf4efc10e089d768834d63cb44a99282e48e1f13d8e2307b880af407122e89c4",
-        "size": 299715
+      "kernel_config_7.3.8-t2-ncz": {
+        "sha256": "24046cc0ee3b0786f5d7d05768039e57f117add2fb73a77bed26eab90b446832",
+        "size": 309272
       },
-      "linux-headers-7.3.7-t2-ncz_7.3.7-1_amd64.deb": {
-        "sha256": "493399ef8bfd4f3328f6e2a10cad1338faa3d29dc5bfca535f4c9c7305cf811f",
-        "size": 10824784
+      "linux-headers-7.3.8-t2-ncz_7.3.8-1_amd64.deb": {
+        "sha256": "00b369b8ce711a2af6eca11e4e419ea402291ae1dc59225cc37e70170633e5d6",
+        "size": 10309700
       },
-      "linux-image-7.3.7-t2-ncz_7.3.7-1_amd64.deb": {
-        "sha256": "6d8a75e841d02b2807a1923512385a4a58dd1eceee0095fd585a5f39f4cdd9ff",
-        "size": 121511392
+      "linux-image-7.3.8-t2-ncz_7.3.8-1_amd64.deb": {
+        "sha256": "443ec2a3ea10cd0cfce32cafdc0bbd9f11b84843b8523f072c022650371c5233",
+        "size": 110080084
       },
-      "linux-libc-dev_7.3.7-1_amd64.deb": {
-        "sha256": "074eeb8ecbe10d170b8b468133b83e129ab62f7ad22f9bcff5f0e6f39218b1c1",
-        "size": 1521128
+      "linux-libc-dev_7.3.8-1-forky_amd64.deb": {
+        "sha256": "2d3d471e905e085efd0d147fba5aeeb07938a78e3225ac2844183df7106a72ea",
+        "size": 1521012
       },
-      "sha256": {
-        "sha256": "35f33daadc160fe051131ff41147cf0526dc15256e93988fe3ec21c8ef7af9c6",
-        "size": 412
+      "sha256-forky": {
+        "sha256": "bb8304804ae20d80e639e003a28ec43ed448d632603f9b6553709d68af813a30",
+        "size": 328
       }
     },
     "identity": {
-      "kernel_release": "7.3.7-t2-ncz",
-      "image_deb_package": "linux-image-7.3.7-t2-ncz",
-      "headers_deb_package": "linux-headers-7.3.7-t2-ncz",
-      "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves (the pool's SHA256SUMS was checked against them, never trusted on its own). vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.3.7-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives). No BUILD-IDS.txt is staged in this pool; the running build-id is recorded only in the provenance below.",
-      "vmlinuz_sha256": "4c045b327b0b1d616b4cc32d00ff983bb6ab6f619906199019d6d9a8ba07f01a"
+      "kernel_release": "7.3.8-t2-ncz",
+      "image_deb_package": "linux-image-7.3.8-t2-ncz",
+      "headers_deb_package": "linux-headers-7.3.8-t2-ncz",
+      "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves (the pool's SHA256SUMS was checked against them, never trusted on its own). vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.3.8-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives). No BUILD-IDS.txt is staged in this pool; the running build-id e0121ad90e583f4e2a158efb008822270e3f6f9c is read from the staged vmlinux (readelf -n) and recorded only in the provenance below.",
+      "vmlinuz_sha256": "45d2a12ca1cd1c3be799a3b2d1db49b02f4e44acb88de59aae9836273f3a967d"
     },
-    "staging_pool_relative": "yocto-shared/kernel-staging/amd64-stable-7.3.7-20261130",
+    "staging_pool_relative": "yocto-shared/kernel-staging/amd64-stable-7.3.8-20261206",
     "required_source": {
       "t2_cyclops_patch": "2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch",
       "t2_cyclops_patch_sha256": "74e6742a962bbac0e62fa8737770a8095da3bc00d11c98c1289e149912662f0b",
       "skipped_patches": "<none>",
       "patch_series": "7.3",
-      "kernel_ref": "v7.3.7",
-      "t2_repo_commit": "0e725fe",
-      "t2_repo_branch": "t2-737-port-20261130",
-      "note": "the staged 7.3.7-t2-ncz build carries the 2010 boot-GPU fix, skipped_patches=<none>, patch series 7.3. Source: the build store amd64-kernel-t2.git branch t2-737-port-20261130 @0e725fe (kernel v7.3.7 base, c75c928bb4af)."
+      "kernel_ref": "v7.3.8",
+      "t2_repo_commit": "dc8a680",
+      "t2_repo_branch": "t2-738-port-20261206",
+      "note": "the staged 7.3.8-t2-ncz build carries the 2010 boot-GPU fix, skipped_patches=<none>, patch series 7.3; the 31-patch list (patch_list_sha256 28d3a5836702fac73555b5ad21ce1d57d2b1e7b79202d565b1ccc6857973e019) is byte-identical to the 7.3.7 build's list, so no new or 7.4-only kernel patch was introduced; no Sinty patch is present. Source: the build store amd64-kernel-t2.git branch t2-738-port-20261206 @dc8a6804765728df72a6ced00bac858fc645b2ef (kernel v7.3.8 base, 5c986616994475d0e5f56f22dfddd2fadcd2c07b)."
     },
-    "note": "superseded 2026-12-06 by 7.3.8-t2-ncz; kept as read-only audit history"
-  }
+    "note": "superseded 2026-12-14 by 7.3.9-t2-ncz; kept as read-only audit history"
+  },
+  "staged_utc": "2026-12-14"
 }

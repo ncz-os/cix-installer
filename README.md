@@ -295,9 +295,14 @@ All screenshots are from NCZ-OS 26.10 images.
 
 ### Why this exists, and why it is built this way
 
-Short version: NCZ-OS targets ARM systems whose GPU, VPU and NPU are the point
-— not a board-support layer with a desktop bolted on, and not a lightweight
-desktop ported to new silicon.
+Short version: NCZ-OS aims to be an exemplar of a modern Linux distribution. It
+began on ARM systems whose GPU, VPU and NPU are the point, and it has expanded to
+AMD64 (Intel and AMD PCs, and Apple T2 Macs). It specializes in older systems
+that their maker no longer supports well, such as PCs that ran Windows 10 and T2
+Macs, and it aims to support NVIDIA, AMD and Intel GPUs and NPUs fully (it provides
+NPU support for Intel and AMD, installs ROCm, OpenVINO and CUDA when it detects
+the hardware, and the hardware section below says what is tested). It is not a board-support layer with a
+desktop bolted on, and not a lightweight desktop ported to new silicon.
 
 Every non-obvious decision here (the GPU stack, the codec path, dropping
 X/XFCE for Singularity, the base distribution, the initramfs, the release
@@ -308,6 +313,17 @@ and their evidence are written up in full:
 
 Claims there are tagged MEASURED, DECIDED or OPEN, so you can re-litigate them
 on evidence rather than taste.
+
+**Why it is beta, why there are two kernels, and what we threw out.** NCZ-OS
+combines several young projects (Linux 7.4, Debian Forky, the Singularity
+desktop and the device patches), so expect to reinstall between previews.
+NCZ-OS provides both a 7.4 and a 7.3 kernel: 7.4 is the default on the desktop
+and 7.3 is the default on the server. It offers both btrfs (the default) and
+ext4 for the root filesystem. It also drops most of the older Linux stack where
+something newer already does the job. The project aims to have an updateable distribution and a
+long-term-support kernel by January 2027, and a stable Debian base by June 2027. The CIX Sky1 patches are carried by hand
+today, and we expect upstream integration by mid-2027. It makes a best effort to carry the latest Sky1 and T2 patches, forward-ports them as it tests each kernel, and sends the fixes it finds to the kernel projects. All of it is in
+[section 8 of the design rationale](docs/DESIGN-RATIONALE.md#8-beta-two-kernels-two-filesystems-and-the-legacy-we-dropped).
 
 ## Vendor-neutral by design
 
@@ -371,6 +387,8 @@ package lists in `manifests/*.pkgs`, assembles them with the pinned Debian
 Installer substrate, our kernel and a rEFInd ESP into the final `.img`, and
 gates the result on provenance and a KVM install. The stages are listed under
 [The build pipeline](#the-build-pipeline).
+
+**Third-party software.** The GPL in [`LICENSE`](LICENSE) covers this repository's own code only. Some Sky1 components are closed vendor binaries whose licensing is unclear, notably the CIX NPU toolchain package `cix-npu-onnxruntime`, which NCZ republishes unmodified and for which Radxa does not state a license. See [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) before redistributing.
 
 d-i itself stays stock; the NCZ grafts are the targeted payload that has to
 ship in the initrd (the patched `debootstrap-udeb` stub that drives the
@@ -438,8 +456,11 @@ their own, tighter hardware floors:
 | **NVIDIA** | Proprietary driver and CUDA installed per GPU family at install time ([docs/CUDA-DYNAMIC-INSTALL.md](docs/CUDA-DYNAMIC-INSTALL.md)) | **2012+ / solid 2014+** (Kepler and newer); pre-Kepler falls back to nouveau, no CUDA | The proprietary driver was installed on an ASUS ROG GU502LV (RTX 2060 Mobile) on 26.10; CUDA itself was not tested. |
 | **Intel** | oneAPI / Level-Zero (open `i915` + Mesa) | **~2015+** (Skylake-class iGPU and newer) | |
 
-**NPU support on x86 is bleeding-edge only (2023+)** — Intel AI Boost / AMD
-XDNA-class silicon. Treat it as best-effort, not a support commitment.
+**NPU support on x86 covers 2023+ silicon**: Intel AI Boost and AMD XDNA (Ryzen AI).
+NCZ-OS installs the Intel NPU driver stack and OpenVINO, or the AMD `amdxdna`
+driver and XRT runtime, when the install hook detects the NPU. We have tested the
+Intel NPU stack on two Intel Core Ultra desktop PCs (an Arrow Lake NPU in each). AMD XDNA
+hardware has not been tested yet, and the hardware is new, so report problems.
 
 ### Board-specific parts of the build
 
@@ -767,8 +788,8 @@ it — there is no MS-R1 NPU on x86 hardware.
    **ext4**. The hostname is generated for you (`ncz-…`) and can be edited.
    ZFS root is not supported. For unattended installs these can be preset on
    the kernel command line (`ncz_disk=`, `ncz_fs=ext4|btrfs`, `ncz_region=`,
-   `ncz_components=`, `ncz_hostname=`, `ncz_username=`, `ncz_unattended=1`;
-   see `preseed/`).
+   `ncz_components=`, `ncz_hostname=`, `ncz_username=`, `ncz_unattended=1`,
+   `ncz_remote_access=on|off`; see `preseed/`).
 
 5. The installer erases the disk (after a review screen), installs and
    reboots. Remove the drive; the installed system boots into rEFInd and then
@@ -1012,6 +1033,28 @@ exactly what runs and in what order, not a hand-maintained summary here.
 
 Installer diagnostics are enabled by default. Add `ncz_diag=0` to the installer boot options to disable them for that boot.
 
+### Remote access toggle (`ncz_remote_access`)
+
+One switch governs remote access **while the installer runs**: SSH into the live
+installer and the diagnostic telnet (and the diag http pull port). It defaults to
+**on** — exactly the previous behaviour, LAN-only. Set it off to install with no
+remote listener at all (local console / serial diagnostics only):
+
+- **Boot parameter:** `ncz_remote_access=off` (or `on`) on the kernel command
+  line. Synonyms `0/1`, `no/yes`, `false/true`, `disable/enable`,
+  `disabled/enabled` are accepted; the last valid token wins.
+- **Preseed:** `d-i ncz_remote_access string off` (see `preseed/preseed.cfg`).
+- **Interactive:** the installer asks an **"Installer remote access"** yes/no
+  screen in the component flow; the answer is recorded and honoured by every
+  later installer stage (including a partman restart).
+
+Precedence is kernel cmdline > recorded installer answer > d-i preseed > on.
+The same answer also forces the **installed system's SSH** off in
+`/etc/ncz/remote-access.conf` (an explicit `ncz_ssh=` on the cmdline still wins);
+telnet and the failsafe console on the installed system keep their own
+per-service choice. Turning the toggle off never changes any LAN-only binding —
+it only removes the listeners. See [Remote access](docs/REMOTE-ACCESS.md).
+
 ### Installed-system access posture (defaults)
 
 Sign in with the account you created during installation. Review SSH and recovery service settings before connecting to a shared network. See [Remote access](docs/REMOTE-ACCESS.md).
@@ -1248,8 +1291,8 @@ The latest is **[26.10 "Cygnus" Preview 5](docs/releases/26.10-cygnus-preview5.m
 are published on the [Releases page](https://github.com/ncz-os/cix-installer/releases). The earlier
 [26.10 images of 2026-10-13](docs/releases/26.10-cygnus-20261013.md) and
 [26.10 Preview 1](docs/releases/26.10-cygnus-preview1.md) notes (2026-10-12)
-are kept as a historical record; they describe the 7.3 kernel line, which is
-no longer maintained.
+are kept as a historical record; they describe the earlier 7.3 kernel builds, which
+stay retired.
 
 Earlier releases (26.7 "Maximilian" and before) are archived in
 [`docs/RELEASE-HISTORY.md`](docs/RELEASE-HISTORY.md). Every document in the

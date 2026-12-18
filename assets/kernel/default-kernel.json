@@ -2,15 +2,15 @@
   "schema": 2,
   "view": "desktop-default",
   "source": "assets/kernel/KERNEL-LINES",
-  "note": "COMPATIBILITY VIEW, not a source of truth. The per-arch kver/pkgversion below are the DESKTOP default derived from assets/kernel/KERNEL-LINES (read via build/lib/kernel-lines.sh); build/check-default-kernel.sh and build/check-kernel-lifecycle.py fail closed on any drift. Kept in the schema-1 shape (top-level amd64/arm64 keys) because build/build-image.sh ncz_resolve_kver and build/build-kernel-debs.sh still read it. The full two-line matrix (server default, extra entries, installer/recovery pins) lives in KERNEL-LINES; the server default is the stable line, NOT this view. Both lines are staged with real package versions (Sky1 next 7.4.0-rc6-sky1-ncz+r316, stable 7.3.8-sky1-ncz+r315; amd64 stable 7.3.8-1 / next 7.4.0-rc5-1); strict (build) mode passes on the recorded data.",
+  "note": "COMPATIBILITY VIEW, not a source of truth. The per-arch kver/pkgversion below are the DESKTOP default derived from assets/kernel/KERNEL-LINES (read via build/lib/kernel-lines.sh); build/check-default-kernel.sh and build/check-kernel-lifecycle.py fail closed on any drift. Kept in the schema-1 shape (top-level amd64/arm64 keys) because build/build-image.sh ncz_resolve_kver and build/build-kernel-debs.sh still read it. The full two-line matrix (server default, extra entries, installer/recovery pins) lives in KERNEL-LINES; the server default is the stable line, NOT this view. Both lines are staged with real package versions (Sky1 next 7.4.0-rc7-sky1-ncz+r321, stable 7.3.9-sky1-ncz+r319; amd64 stable 7.3.9-1 / next 7.4.0-rc7-1); strict (build) mode passes on the recorded data.",
   "policy": "Two kernel lines on every image (operator 2026-11-20/21): Desktop default = next line + 'Stable' extra entry = stable line; Server default = stable line + 'Edge' extra entry = next line; installer and recovery/rescue kernel = stable line on every image. 'Edge' is a boot-menu label only, never an apt channel. Packages are versioned and co-installable (linux-image-<KVER> / linux-headers-<KVER>).",
   "amd64": {
-    "kver": "7.4.0-rc6-t2-ncz",
-    "pkgversion": "7.4.0-rc6-1"
+    "kver": "7.4.0-rc7-t2-ncz",
+    "pkgversion": "7.4.0-rc7-1"
   },
   "arm64": {
-    "kver": "7.4.0-rc6-sky1-ncz",
-    "pkgversion": "7.4.0-rc6-sky1-ncz+r316"
+    "kver": "7.4.0-rc7-sky1-ncz",
+    "pkgversion": "7.4.0-rc7-sky1-ncz+r321"
   },
   "matrix": {
     "desktop": { "default_line": "next", "extra_line": "stable", "extra_label": "Stable" },

@@ -46,6 +46,7 @@ netcfg/dhcp_failed
 ncz_telnet
 ncz_ssh
 ncz_failsafe
+ncz_remote_access                # single installer remote-access toggle (diag-console.sh / component-selector.sh / late.sh); unset in preseed.cfg so the interactive installer asks
 netcfg/dhcp_timeout
 netcfg/dhcpv6_timeout
 netcfg/disable_autoconfig

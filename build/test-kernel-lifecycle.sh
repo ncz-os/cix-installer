@@ -73,8 +73,8 @@ if pkg=='PENDING': pkg=sa.replace('-t2-ncz','')+'-1'
 if pkg_next=='PENDING': pkg_next=na.replace('-t2-ncz','')+'-1'
 lines=open(k+'/KERNEL-LINES').read()
 import re
-pkg_arm_next=narm.replace('-sky1-ncz','')+'-1'
-pkg_arm_stable=sarm.replace('-sky1-ncz','')+'-1'
+pkg_arm_next=narm+'+r1'
+pkg_arm_stable=sarm+'+r1'
 lines=re.sub(r'^PKG_stable_amd64=.*$','PKG_stable_amd64='+pkg,lines,flags=re.M)
 lines=re.sub(r'^PKG_next_amd64=.*$','PKG_next_amd64='+pkg_next,lines,flags=re.M)
 lines=re.sub(r'^PKG_stable_arm64=.*$','PKG_stable_arm64='+pkg_arm_stable,lines,flags=re.M)
@@ -129,7 +129,7 @@ sky1_two_line() {
 import json,sys
 root,sk,nk=sys.argv[1:4]
 p=root+'/assets/kernel/sky1-manifest.json'
-sp=sk.replace('-sky1-ncz','')+'-1'; np_=nk.replace('-sky1-ncz','')+'-1'
+sp=sk+'+r1'; np_=nk+'+r1'
 sha='a'*64; shb='b'*64
 def line(k,pkg,sha):
     return {'kver':k,'package_version':pkg,

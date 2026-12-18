@@ -1,0 +1,3 @@
+# Paths excluded from the public-hygiene check: vendored upstream source (not our text).
+assets/kernel/**/src/**
+kernel-source/**

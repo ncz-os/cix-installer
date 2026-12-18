@@ -12,6 +12,8 @@ Type=simple
 Environment=NCZ_PERF_IDLE_SEC=120
 ExecStart=/usr/lib/ncz/ncz-perf-activity
 Restart=always
+# A stop must never hold up shutdown: the daemon exits on SIGTERM within a second.
+TimeoutStopSec=10
 RestartSec=5
 
 [Install]

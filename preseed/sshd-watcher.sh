@@ -25,6 +25,47 @@ set +e
 exec >> /var/log/early_command.log 2>&1
 echo "[watcher] start $(date -u +%FT%TZ) pid=$$"
 
+# Installer remote-access toggle (ncz_remote_access, see preseed/diag-console.sh):
+# when it is off, never patch or reload sshd — the diag module owns stopping the
+# listeners, and this watcher must not hand root login back to a stray sshd.
+# The parser below is copied VERBATIM from preseed/diag-console.sh (and
+# preseed/late.sh) so the watcher, the live installer and the installed system
+# all resolve the toggle identically; build/test-installer-remote-toggle.sh
+# fails if the copies drift. Re-evaluated on every poll tick, so an answer given
+# later in the installer flow takes effect without a restart.
+ncz_remote_access_state() {
+    # Canonical ncz_remote_access parser. This function is copied VERBATIM into
+    # preseed/diag-console.sh, preseed/sshd-watcher.sh and preseed/late.sh;
+    # build/test-installer-remote-toggle.sh fails if the copies drift.
+    # Precedence (same shape as the per-service keys in late.sh): the LAST valid
+    # ncz_remote_access= token on the kernel cmdline, then the recorded answer
+    # (component-selector.sh: dialog or preseed), then a d-i preseed value,
+    # then on. Invalid values are ignored at every level. NCZ_CMDLINE /
+    # NCZ_RA_STATE_FILE / NCZ_RA_TMP_FILE are test seams only.
+    _nra_val=""
+    for _nra_arg in $(cat "${NCZ_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
+        case "$_nra_arg" in
+            ncz_remote_access=0|ncz_remote_access=off|ncz_remote_access=no|ncz_remote_access=false|ncz_remote_access=disable|ncz_remote_access=disabled) _nra_val=off ;;
+            ncz_remote_access=1|ncz_remote_access=on|ncz_remote_access=yes|ncz_remote_access=true|ncz_remote_access=enable|ncz_remote_access=enabled) _nra_val=on ;;
+        esac
+    done
+    if [ -z "$_nra_val" ]; then
+        for _nra_rec in "${NCZ_RA_STATE_FILE:-/var/lib/ncz-components/INSTALLER_REMOTE_ACCESS}" "${NCZ_RA_TMP_FILE:-/tmp/ncz-installer-remote-access}"; do
+            [ -r "$_nra_rec" ] || continue
+            _nra_val=$(tr -d ' \t\r\n' < "$_nra_rec" 2>/dev/null)
+            case "$_nra_val" in on|off) break ;; *) _nra_val="" ;; esac
+        done
+    fi
+    if [ -z "$_nra_val" ] && command -v debconf-get >/dev/null 2>&1; then
+        _nra_val=$(debconf-get ncz_remote_access 2>/dev/null | tr -d ' \t\r' || true)
+        case "$_nra_val" in on|off) ;; *) _nra_val="" ;; esac
+    fi
+    printf '%s' "${_nra_val:-on}"
+}
+ncz_ra_off() {
+    [ "$(ncz_remote_access_state)" = off ]
+}
+
 # 2026-05-08 take19 (per review DNS deep dive in
 # the 2026-05-08 DNS investigation): the actual fix is to drop
 # scripts into d-i's documented hook directories so they run AT the
@@ -401,7 +442,7 @@ i=0
 # duration so belt-and-suspenders sync_target_resolv() never expires.
 while :; do
     sync_target_resolv
-    if [ "$SSHD_PATCHED" -eq 0 ] && [ -f /etc/ssh/sshd_config ] && pidof sshd >/dev/null 2>&1; then
+    if [ "$SSHD_PATCHED" -eq 0 ] && ! ncz_ra_off && [ -f /etc/ssh/sshd_config ] && pidof sshd >/dev/null 2>&1; then
         echo "[watcher] sshd live + sshd_config present at i=$i"
 
         sed -i \

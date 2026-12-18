@@ -52,7 +52,7 @@
 #   build/repin.sh [--arch both|amd64|arm64] [--snapshot S]
 #                  [--iso-amd64 FILE] [--iso-arm64 FILE] [--no-fetch]
 #                  [--accept-new-exceptions] [--defer-new-exceptions]
-#                  [--review-by DATE]
+#                  [--review-by DATE] [--pin-coherence-phase pin|ledger]
 #                  [--build-inputs-dir DIR] [--defer-build-inputs]
 #                  [--commit | --no-commit] [--repo DIR] [--work DIR]
 #                  [--refresh-cmd CMD] [--classify-cmd CMD]
@@ -72,6 +72,9 @@
 #                     at the new pin: the re-pin is INCOMPLETE and returns 1 (it
 #                     is not a success), so --defer-build-inputs cannot present a
 #                     half re-pin as done.
+#   --pin-coherence-phase pin|ledger  select the kernel coherence phase for
+#                     the scratch gate (default ledger). Pin defers kernel deb
+#                     ledger checks; other coherence rules still apply.
 #   --commit          commit the changed pin files (default --no-commit: the
 #                     tree keeps the change for review).
 #   --repo DIR        the tree to re-pin (default: this checkout).
@@ -96,6 +99,7 @@ SNAP_REQ=""
 ISO_AMD64=""; ISO_ARM64=""; NO_FETCH=0
 ACCEPT_NEW=0; DEFER_NEW=0; SKIP_GATES=0; REVIEW_BY=""
 BUILD_INPUTS_DIR=""; DEFER_BUILD_INPUTS=0
+PIN_COHERENCE_PHASE=ledger
 COMMIT=0
 ROOT="$HERE/.."
 WORK=""
@@ -122,6 +126,7 @@ while [ $# -gt 0 ]; do
         --defer-new-exceptions) DEFER_NEW=1; shift ;;
         --skip-gates) SKIP_GATES=1; shift ;;   # TESTS ONLY: orchestration fixtures
         --review-by) need_value "$@"; REVIEW_BY="$2"; shift 2 ;;
+        --pin-coherence-phase) need_value "$@"; PIN_COHERENCE_PHASE="$2"; shift 2 ;;
         --build-inputs-dir) need_value "$@"; BUILD_INPUTS_DIR="$2"; shift 2 ;;
         --defer-build-inputs) DEFER_BUILD_INPUTS=1; shift ;;
         --commit) COMMIT=1; shift ;;
@@ -135,6 +140,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+case "$PIN_COHERENCE_PHASE" in
+    pin|ledger) ;;
+    *) die 2 "--pin-coherence-phase must be pin|ledger (got '$PIN_COHERENCE_PHASE')" ;;
+esac
 case "$ARCHS" in
     both|all) ARCH_LIST="amd64 arm64" ;;
     amd64|arm64) ARCH_LIST="$ARCHS" ;;
@@ -518,6 +527,8 @@ run_check() {  # label -- cmd...
     fi
     return "$rc"
 }
+# shellcheck source=build/lib/repin-coherence.sh
+. "$HERE/lib/repin-coherence.sh"
 if [ "$SKIP_GATES" = 1 ]; then
     # --skip-gates exists so a SYNTHETIC fixture repo (no assets, no real
     # keyring, no pinned snapshot) can exercise the orchestration without
@@ -526,7 +537,7 @@ if [ "$SKIP_GATES" = 1 ]; then
     say "--skip-gates: TEST ONLY, the repository gates were NOT run"
 else
     for arch in $ARCH_LIST; do
-        run_check "pin-coherence-$arch" bash build/check-pin-coherence.sh --root "$WORK" --arch "$arch" || true
+        run_check "pin-coherence-$arch" ncz_repin_pin_coherence "$WORK" "$arch" "$PIN_COHERENCE_PHASE" || true
         run_check "substrate-pin-$arch" bash build/check-substrate-pin.sh "$arch" || true
     done
     run_check "gen-base-pin" bash build/gen-base-pin.sh --check || true

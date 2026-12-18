@@ -164,6 +164,13 @@ if [ "$rc" = 1 ] && printf '%s' "$out" | grep -q 'ledger disagrees with itself';
     ok "conflicting hashes for one name+version+arch refused"
 else bad "conflicting duplicate rows not refused (rc=$rc)" "$out"; fi
 
+PNX="${KNX}+r1"
+r="$W/plus-r"; mkfixture "$r"
+sed "s/^PKG_next_amd64=.*/PKG_next_amd64=${PNX}/" "$r/assets/kernel/KERNEL-LINES" > "$r/lines.new"
+mv "$r/lines.new" "$r/assets/kernel/KERNEL-LINES"
+out=$(run_check "$r"); rc=$?
+[ "$rc" = 0 ] && ok "plus-r filenames and ledger rows pass" || bad "plus-r manifest check (rc=$rc)" "$out"
+
 echo
 echo "=== amd64-manifest-check: PASS=$PASS FAIL=$FAIL ==="
 [ "$FAIL" = 0 ]

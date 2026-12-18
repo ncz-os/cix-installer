@@ -1105,14 +1105,62 @@ def stage_console_saver(assets_dst: Path, arch: str) -> str | None:
     return ", ".join(names)
 
 
-def build_server_archives(assets_dir: Path, bundle: Path, pool: Path) -> tuple[list[str], Path]:
+def build_server_archives(assets_dir: Path, bundle: Path, pool: Path,
+                          *, converged_arch: str | None = None,
+                          base_layer: Path | None = None) -> tuple[list[str], Path]:
     """Package the server runtime assets and offline apt mirror in installer layout."""
     present = [name for name in SERVER_ONLINE_ASSET_DIRS if (assets_dir / name).is_dir()]
     if not present:
         raise RuntimeError(f"FATAL: no server runtime assets staged under {assets_dir}")
+    mirror, suite = offline_mirror_root()
+    full = os.environ.get("NCZ_SERVER_POOL_FULL") == "1"
+    if converged_arch and not full:
+        status = os.environ.get("NCZ_SERVER_POOL_BASE_STATUS", "").strip()
+        if status and not Path(status).is_file():
+            raise RuntimeError("FATAL: NCZ_SERVER_POOL_BASE_STATUS must name the base dpkg status")
+        if not status:
+            base_layer = base_layer or REPO_ROOT / "assets/squashfs/base.squashfs"
+            if not base_layer.is_file():
+                raise RuntimeError(f"FATAL: base squashfs missing for Server pool status: {base_layer}")
+            unsquashfs = shutil.which("unsquashfs")
+            if not unsquashfs:
+                raise RuntimeError("FATAL: unsquashfs is required to extract Server pool base dpkg status")
+        from importlib.util import module_from_spec, spec_from_file_location
+        spec = spec_from_file_location("server_pool_closure", REPO_ROOT / "build/server-pool-closure.py")
+        resolver = module_from_spec(spec)
+        spec.loader.exec_module(resolver)
+        seeds = resolver.server_seeds(REPO_ROOT, converged_arch)
+        external_list = os.environ.get("NCZ_SERVER_POOL_EXTERNAL_LIST", "").strip()
+        external_names = resolver.external_ncz_packages(
+            REPO_ROOT / "manifests/components.tsv", converged_arch,
+            Path(external_list) if external_list else None)
+        pool.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="server-pool-", dir=pool.parent) as tmp:
+            work = Path(tmp)
+            status_path = Path(status) if status else work / "base.status"
+            if not status:
+                try:
+                    with status_path.open("wb") as stream:
+                        subprocess.run([unsquashfs, "-cat", str(base_layer), "var/lib/dpkg/status"],
+                                       stdout=stream, stderr=subprocess.PIPE, check=True)
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    raise RuntimeError(f"FATAL: cannot extract base dpkg status from {base_layer}: {exc}") from exc
+            packages, base, external, absent = resolver.resolve(
+                mirror, status_path, converged_arch, seeds, external_names)
+            filtered = work / "repo"
+            resolver.write_repository(mirror, filtered, suite, converged_arch, packages)
+            make_targz(filtered, ["dists", "pool"], pool, arc_prefix=SERVER_POOL_REPO_DIR + "/", compresslevel=1)
+        report = {"arch": converged_arch, "seeds": resolver.seed_report(seeds), "base_satisfied": base,
+                  "external_ncz_apt": external,
+                  "hook_seeds_absent": absent,
+                  "packages": [{k: p[k] for k in ("Package", "Version", "Architecture", "Filename")} for p in packages]}
+        pool.with_name(pool.name + ".closure.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    else:
+        make_targz(mirror, ["dists", "pool"], pool, arc_prefix=SERVER_POOL_REPO_DIR + "/", compresslevel=1)
+        if converged_arch:
+            pool.with_name(pool.name + ".closure.json").write_text(
+                json.dumps({"arch": converged_arch, "mode": "full"}, indent=2, sort_keys=True) + "\n")
     make_targz(assets_dir.parent, [f"assets/{name}" for name in present], bundle)
-    mirror, _ = offline_mirror_root()
-    make_targz(mirror, ["dists", "pool"], pool, arc_prefix=SERVER_POOL_REPO_DIR + "/", compresslevel=1)
     return present, mirror
 
 
@@ -1205,7 +1253,10 @@ def stage_converged_payload(payload_dir: Path, medium_dir: Path, arch: str,
     server = [f"ncz-assets-{arch}.tar.gz", f"ncz-pool-{arch}.tar.gz"]
     if server_dir is None:
         server_dir = work_dir
-        build_server_archives(medium_dir / "assets", server_dir / server[0], server_dir / server[1])
+        build_server_archives(medium_dir / "assets", server_dir / server[0], server_dir / server[1],
+                              converged_arch=arch, base_layer=payload_dir / "base.squashfs")
+    elif os.environ.get("NCZ_SERVER_POOL_FULL") != "1":
+        raise RuntimeError("FATAL: prebuilt Server archives cannot be verified as filtered; build them here or set NCZ_SERVER_POOL_FULL=1")
 
     base = "base.squashfs"
     if online:
@@ -1213,6 +1264,9 @@ def stage_converged_payload(payload_dir: Path, medium_dir: Path, arch: str,
     else:
         for name in server:
             shutil.copy2(server_dir / name, medium_dir / name)
+        report = server_dir / (server[1] + ".closure.json")
+        if report.is_file():
+            shutil.copy2(report, medium_dir / report.name)
         pin_root = server_dir = medium_dir
     urls = {name: f"{prefix}/{name}" for name in [base, *desktop, *server]} if online else {}
     generator.generate(pin_root, medium_dir, base, desktop, server, urls, server_root=server_dir)
@@ -1236,6 +1290,9 @@ def stage_converged_payload(payload_dir: Path, medium_dir: Path, arch: str,
             export_assets_bundle(payload_dir / pin["path"], Path(export_dir), pin["sha256"], "layer")
         for pin in manifests["server"]["layers"]:
             export_assets_bundle(server_dir / pin["path"], Path(export_dir), pin["sha256"], "archive")
+        report = server_dir / (server[1] + ".closure.json")
+        if report.is_file() and report.resolve() != (Path(export_dir) / report.name).resolve():
+            shutil.copy2(report, Path(export_dir) / report.name)
     return manifests
 
 

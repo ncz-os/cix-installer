@@ -171,6 +171,9 @@ def verify_online(documents: dict, payload_dir: Path, arch: str,
     # files and their deterministic sha256sum sidecars belong here.
     names = {entry["path"] for entry in pins}
     allowed = names | {f"{name}.sha256" for name in names}
+    # The Server pool builder leaves its closure report beside the archive; it
+    # is an audit companion, not a pinned layer.
+    allowed.add(f"ncz-pool-{arch}.tar.gz.closure.json")
     for path in payload_dir.iterdir():
         if path.name not in allowed or path.is_symlink() or not path.is_file():
             raise ValueError(f"unexpected entry in the online payload directory: {path.name}")

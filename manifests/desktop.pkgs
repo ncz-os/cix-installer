@@ -548,7 +548,7 @@ python3-venv
 python3-pip
 
 # ---------------------------------------------------------------------------
-# HARDWARE ENABLEMENT AND WAYLAND/CLI TOOLING (audited on a live r239 install,
+# HARDWARE ACCESS AND WAYLAND/CLI TOOLING (audited on a live r239 install,
 # 2026-08-14). Everything below was MISSING from the shipped image while the
 # hardware or the desktop stack was already capable of using it.
 #

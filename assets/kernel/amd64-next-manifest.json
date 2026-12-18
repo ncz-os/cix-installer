@@ -2,156 +2,156 @@
   "schema": 2,
   "arch": "amd64",
   "line": "next",
-  "kver": "7.4.0-rc6-t2-ncz",
-  "package_revision": "7.4.0-rc6-1",
+  "kver": "7.4.0-rc7-t2-ncz",
+  "package_revision": "7.4.0-rc7-1",
   "channel": "next",
   "channel_pointer": "assets/kernel/KERNEL-LINES",
   "artifacts_status": "staged",
   "artifacts": {
     "KVER": {
-      "sha256": "1c6c46918d336a40fa528557b7d3cf61e36cadeb129a9d989cccdf21f69c6595",
+      "sha256": "ca81d424427af1f123327372665795b919fe537b6bf320e6baa831d82ae74d25",
       "size": 17
     },
     "Module.symvers": {
-      "sha256": "b332a5c6d8502f438530b36320bc7aaae8e276600c08717a7df949416c8e2b27",
-      "size": 2320180
+      "sha256": "5dd8bd39c52859b960385264d20d7d601cbf1e03d4db27c967980ff094ab17a4",
+      "size": 2320222
     },
-    "PROVENANCE-7.4.0-rc6-t2-ncz": {
-      "sha256": "d334b06831f7046c60355020456925ac456f6128e7fb1eb609bd23ac3b5b61e6",
-      "size": 4461
+    "PROVENANCE-7.4.0-rc7-t2-ncz": {
+      "sha256": "2747a0d1e9e474b6eca322931ad90197a24c90ce3d416975655c9ea134cbe42d",
+      "size": 3462
     },
     "SHA256SUMS": {
-      "sha256": "1f307852f9c9643f2f85bf54f3e3a859028ceef7c635e80af0eb1697c45594d6",
+      "sha256": "49a7b61ae398964e5e42b8fe0be2ec02c3cbb71769ff86246b19c435aa163a26",
       "size": 351
     },
     "STATUS.md": {
-      "sha256": "c0d113ca269e1f02445708acd47b06891444d55129ea7fa456ada7e044d2fd3e",
-      "size": 4035
+      "sha256": "43ae4e46e1e787f681afe0727a34aded0ef870fc68ab96ffd41a1dbb20af4457",
+      "size": 3943
     },
     "System.map": {
-      "sha256": "073dd1108e898cbd862e15008307ec150f903298347f594aea481b43887b6d4b",
-      "size": 10962781
+      "sha256": "946062a8a571c961c7232f122890e37565e75c2f7d0ed8ae24c044e6b1b2aa25",
+      "size": 10964872
     },
-    "kernel_config_7.4.0-rc6-t2-ncz": {
-      "sha256": "a9388abd32c418e190992ca1e1f932f0a0ce8d94adee44ba3b0b5e41991e4623",
+    "kernel_config_7.4.0-rc7-t2-ncz": {
+      "sha256": "a6e58f469fc53a380d06c8b10a1fe2d57f8fecb1a0ae636f923be14c8150348a",
       "size": 312451
     },
-    "linux-headers-7.4.0-rc6-t2-ncz_7.4.0-rc6-1_amd64.deb": {
-      "sha256": "27982892c7df177d0d6ce09f13303dc1838e9dde5e71012148d4c0cee50d0ff8",
-      "size": 10435648
+    "linux-headers-7.4.0-rc7-t2-ncz_7.4.0-rc7-1_amd64.deb": {
+      "sha256": "aed5e3bfdc66fa91d3b5268b40112f2407a768a5a731130f53413a9b9107572b",
+      "size": 10437480
     },
-    "linux-image-7.4.0-rc6-t2-ncz_7.4.0-rc6-1_amd64.deb": {
-      "sha256": "c623fc0ebf4bfc5d3b7f08dae0730aa81f3b102a7e4bc816b2efda31443f2b96",
-      "size": 125944120
+    "linux-image-7.4.0-rc7-t2-ncz_7.4.0-rc7-1_amd64.deb": {
+      "sha256": "9cc164cffa1ff01c7547865af39835b900d5eb18254e58cef4052aca980b0671",
+      "size": 126013644
     },
-    "linux-libc-dev_7.4.0-rc6-1-forky_amd64.deb": {
-      "sha256": "aa28f6d9e8983b2b9a071da65144d64155d993bf540b8bc1165f21a7cf987d20",
-      "size": 1533760
+    "linux-libc-dev_7.4.0-rc7-1-forky_amd64.deb": {
+      "sha256": "e90b9e10cd2363b09656ac25082080016e20a61229b5e14d64208c471e693452",
+      "size": 1533716
     },
     "sha256-forky": {
-      "sha256": "d425761015b0fd998648d57e7ae3443cc065b4795cbf229ae4015f06253a8227",
-      "size": 348
+      "sha256": "1392271e38e7a31f950b3cfdabdbe4a39617d59d3af00fef65d234d12b539f67",
+      "size": 109
     }
   },
   "identity": {
-    "kernel_release": "7.4.0-rc6-t2-ncz",
-    "image_deb_package": "linux-image-7.4.0-rc6-t2-ncz",
-    "headers_deb_package": "linux-headers-7.4.0-rc6-t2-ncz",
-    "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves (the pool's SHA256SUMS was checked against them, never trusted on its own). The running build-id is see PROVENANCE-7.4.0-rc6-t2-ncz (BUILD-IDS.txt and VERIFY.txt in the pool). vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.4.0-rc6-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives).",
-    "vmlinuz_sha256": "8fa2acf70222f90253279c402455fb6f742c81dba315c4137d78847bc79899ec"
+    "kernel_release": "7.4.0-rc7-t2-ncz",
+    "image_deb_package": "linux-image-7.4.0-rc7-t2-ncz",
+    "headers_deb_package": "linux-headers-7.4.0-rc7-t2-ncz",
+    "note": "versioned, co-installable packages; artifact sha256/size recomputed with sha256sum/stat from the staged files themselves. vmlinuz_sha256 is the sha256 of boot/vmlinuz-7.4.0-rc7-t2-ncz extracted from the pinned image deb (the kernel d-i boots and the installed system receives). Hardware: kexec boot on laptop-c (T2) and laptop-b (NVIDIA) 2026-12-14, apt install test on laptop-b.",
+    "vmlinuz_sha256": "4e44babb84b66474e2c29344fe6c2caa211b102a2cadb3006984bac3792e9f94"
   },
-  "staging_pool_relative": "projects/t2-kernel-stage/kernel-74-rc6-20261206",
+  "staging_pool_relative": "projects/t2-kernel-stage/kernel-74-rc7-20261214",
   "required_source": {
     "t2_cyclops_patch": "2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch",
     "t2_cyclops_patch_sha256": "74e6742a962bbac0e62fa8737770a8095da3bc00d11c98c1289e149912662f0b",
     "skipped_patches": "<none>",
     "patch_series": "7.4",
-    "kernel_ref": "v7.4-rc6",
-    "source_commit": "292ac9b693fa0ccb541abb54c60a8507507ce364",
-    "t2_repo_branch": "origin/feat/amd64-7.4-rc5-20261129 base + series on v7.4-rc6",
+    "kernel_ref": "v7.4-rc7",
+    "source_commit": "0c2bc7e77f8a46125d6da37a048612fe7dd4be24",
+    "t2_repo_branch": "feat/amd64-7.4-rc7-20261213 (807336f9fa26) series on v7.4-rc7",
     "applied_patch_count": 32,
     "patch_list_sha256": "c97238184b44ad56767f4311f1438808b2cc1af0e7e9733ab5c4b1236268cbb1",
-    "note": "the staged 7.4.0-rc6-t2-ncz build is the 7.4 patch series (32 entries, 0 dropped) applied to v7.4-rc6 292ac9b693fa; see PROVENANCE-7.4.0-rc6-t2-ncz and STATUS.md in the pool."
+    "note": "the staged 7.4.0-rc7-t2-ncz build is the 7.4 patch series (32 entries, 0 dropped) applied to v7.4-rc7 0c2bc7e77f8a; see PROVENANCE-7.4.0-rc7-t2-ncz and STATUS.md in the pool."
   },
-  "note": "amd64 NEXT line pin: 7.4.0-rc6-t2-ncz, package revision 7.4.0-rc6-1, derived from assets/kernel/KERNEL-LINES (KVER_next_amd64 / PKG_next_amd64). The next line is the Desktop default and the Server \"Edge\" extra entry (boot-menu label only, never an apt channel). STAGED 2026-12-06 in projects/t2-kernel-stage/kernel-74-rc6-20261206 on the build store: artifacts{} records every staged file's sha256 and size recomputed from the pool's own files. Same schema as amd64-stable-manifest.json; the superseded 7.4.0-rc5-t2-ncz record is kept under previous_build for audit.",
-  "staged_utc": "2026-12-07",
+  "note": "amd64 NEXT line pin: 7.4.0-rc7-t2-ncz, package revision 7.4.0-rc7-1, derived from assets/kernel/KERNEL-LINES (KVER_next_amd64 / PKG_next_amd64). The next line is the Desktop default and the Server \"Edge\" extra entry (boot-menu label only, never an apt channel). STAGED 2026-12-14 in projects/t2-kernel-stage/kernel-74-rc7-20261214 on the build store: artifacts{} records every staged file's sha256 and size recomputed from the pool's own files. Same schema as amd64-stable-manifest.json; the superseded 7.4.0-rc6-t2-ncz record is kept under previous_build for audit.",
+  "staged_utc": "2026-12-14",
   "previous_build": {
+    "schema": 2,
     "arch": "amd64",
+    "line": "next",
+    "kver": "7.4.0-rc6-t2-ncz",
+    "package_revision": "7.4.0-rc6-1",
+    "channel": "next",
+    "channel_pointer": "assets/kernel/KERNEL-LINES",
     "artifacts": {
-      "BUILD-IDS.txt": {
-        "sha256": "1797bf47dc683d45c4efc90a6739c4ca1f75c16e87ce927d05abde9a6aeb44c9",
-        "size": 2167
+      "KVER": {
+        "sha256": "1c6c46918d336a40fa528557b7d3cf61e36cadeb129a9d989cccdf21f69c6595",
+        "size": 17
       },
       "Module.symvers": {
-        "sha256": "19ecfac1f10eca77a2384e7b56a27404d4d8ab65e150c5e105cf336d775e22ba",
-        "size": 2319759
+        "sha256": "b332a5c6d8502f438530b36320bc7aaae8e276600c08717a7df949416c8e2b27",
+        "size": 2320180
       },
-      "PROVENANCE-7.4.0-rc5-t2-ncz": {
-        "sha256": "a79be1c51f66331cf80b63b0d91db4ac9d74216433bc167dcc1c342a5576f397",
+      "PROVENANCE-7.4.0-rc6-t2-ncz": {
+        "sha256": "d334b06831f7046c60355020456925ac456f6128e7fb1eb609bd23ac3b5b61e6",
         "size": 4461
       },
       "SHA256SUMS": {
-        "sha256": "45a11ae7ff9c30ee3e497688a9e7f55c8f4fbdc82325a186cf396b580bf658d4",
+        "sha256": "1f307852f9c9643f2f85bf54f3e3a859028ceef7c635e80af0eb1697c45594d6",
         "size": 351
       },
       "STATUS.md": {
-        "sha256": "7a642ec100eb25124f7b3511757fba8d3e28790d24ff12a279326f04eb0282c1",
-        "size": 3778
+        "sha256": "c0d113ca269e1f02445708acd47b06891444d55129ea7fa456ada7e044d2fd3e",
+        "size": 4035
       },
       "System.map": {
-        "sha256": "25195c54e7d071a4a77a8c4e48ef4ebdfc45db7e9f321f52dcee4a3fa74224e6",
-        "size": 10959525
+        "sha256": "073dd1108e898cbd862e15008307ec150f903298347f594aea481b43887b6d4b",
+        "size": 10962781
       },
-      "VERIFY.txt": {
-        "sha256": "1d3b05dc3d30c7ba6145e7cd1850b3236f21ed9beae2b6f38eb178c810fefa7e",
-        "size": 1981
-      },
-      "kernel_config_7.4.0-rc5-t2-ncz": {
-        "sha256": "f76d8424fda5ac89d74e5c3cb4d93bbfb56d0fdd69eff2744ed1e707611ee64e",
+      "kernel_config_7.4.0-rc6-t2-ncz": {
+        "sha256": "a9388abd32c418e190992ca1e1f932f0a0ce8d94adee44ba3b0b5e41991e4623",
         "size": 312451
       },
-      "linux-headers-7.4.0-rc5-t2-ncz_7.4.0-rc5-1_amd64.deb": {
-        "sha256": "f5d08e7563d61611e61d38377e282a330843525fb63bc305020f0164c47cf440",
-        "size": 10434852
+      "linux-headers-7.4.0-rc6-t2-ncz_7.4.0-rc6-1_amd64.deb": {
+        "sha256": "27982892c7df177d0d6ce09f13303dc1838e9dde5e71012148d4c0cee50d0ff8",
+        "size": 10435648
       },
-      "linux-image-7.4.0-rc5-t2-ncz_7.4.0-rc5-1_amd64.deb": {
-        "sha256": "b62e64cdd4004cff20131a6d115c6414e265af050de8580df113be0ba4c4dd70",
-        "size": 125925424
+      "linux-image-7.4.0-rc6-t2-ncz_7.4.0-rc6-1_amd64.deb": {
+        "sha256": "c623fc0ebf4bfc5d3b7f08dae0730aa81f3b102a7e4bc816b2efda31443f2b96",
+        "size": 125944120
       },
-      "linux-libc-dev_7.4.0-rc5-1-forky_amd64.deb": {
-        "sha256": "7ebcfa6b5c15851108b384a2c91f15f13c88575dba8b92ac61b8dd502f16e5bf",
-        "size": 1533728
+      "linux-libc-dev_7.4.0-rc6-1-forky_amd64.deb": {
+        "sha256": "aa28f6d9e8983b2b9a071da65144d64155d993bf540b8bc1165f21a7cf987d20",
+        "size": 1533760
+      },
+      "sha256-forky": {
+        "sha256": "d425761015b0fd998648d57e7ae3443cc065b4795cbf229ae4015f06253a8227",
+        "size": 348
       }
     },
-    "build_evidence": "projects/t2-kernel-stage/kernel-74-rc5-20261129 (SHA256SUMS verified, KVM kernel gate PASS, kexec boot on two T2 hosts)",
-    "channel": "next",
-    "channel_pointer": "assets/kernel/KERNEL-LINES",
     "identity": {
-      "headers_deb_package": "linux-headers-7.4.0-rc5-t2-ncz",
-      "headers_deb_version": "7.4.0-rc5-1",
-      "image_deb_package": "linux-image-7.4.0-rc5-t2-ncz",
-      "image_deb_version": "7.4.0-rc5-1",
-      "kernel_release": "7.4.0-rc5-t2-ncz",
-      "vmlinuz_sha256": "3152258ca35f9ff999c88d890c76a8ef924b2abdbaf2ea4ce13fed9f05c6215e"
+      "headers_deb_package": "linux-headers-7.4.0-rc6-t2-ncz",
+      "headers_deb_version": "7.4.0-rc6-1",
+      "image_deb_package": "linux-image-7.4.0-rc6-t2-ncz",
+      "image_deb_version": "7.4.0-rc6-1",
+      "kernel_release": "7.4.0-rc6-t2-ncz",
+      "vmlinuz_sha256": "8fa2acf70222f90253279c402455fb6f742c81dba315c4137d78847bc79899ec"
     },
-    "kver": "7.4.0-rc5-t2-ncz",
-    "note": "SUPERSEDED BUILD RECORD (audit only). Previous amd64 next pin 7.4.0-rc5-t2-ncz; replaced by 7.4.0-rc6-t2-ncz on 2026-12-07. Not the current pin.",
-    "package_revision": "7.4.0-rc5-1",
+    "staging_pool_relative": "projects/t2-kernel-stage/kernel-74-rc6-20261206",
     "required_source": {
       "t2_cyclops_patch": "2010-vga-switcheroo-keep-boot-gpu-guard-on-non-t2-apple.patch",
       "t2_cyclops_patch_sha256": "74e6742a962bbac0e62fa8737770a8095da3bc00d11c98c1289e149912662f0b",
       "skipped_patches": "<none>",
       "patch_series": "7.4",
-      "kernel_ref": "v7.4-rc5",
-      "source_commit": "fe6ff8d5d675c01793b9f051d16055dd4aa75244",
-      "packaging_base_commit": "d5a81df47cb9b05f3f0bafb47d2c33f79db91a54",
-      "t2_repo_branch": "feat/amd64-7.4-rc5-20261129",
-      "t2_repo_commit": "ff2d929c2c4cb0560f446246b3b8aec6a42c9a56",
+      "kernel_ref": "v7.4-rc6",
+      "source_commit": "292ac9b693fa0ccb541abb54c60a8507507ce364",
+      "t2_repo_branch": "origin/feat/amd64-7.4-rc5-20261129 base + series on v7.4-rc6",
       "applied_patch_count": 32,
       "patch_list_sha256": "c97238184b44ad56767f4311f1438808b2cc1af0e7e9733ab5c4b1236268cbb1",
-      "note": "the staged 7.4.0-rc5-t2-ncz build carries the 2010 boot-GPU fix (pre-T2 single-GPU Macs starve the boot GPU without it); PROVENANCE-7.4.0-rc5-t2-ncz in the pool records patch 2010 sha256 74e6742a962bbac0e62fa8737770a8095da3bc00d11c98c1289e149912662f0b, skipped_patches=<none>, patch series 7.4, 32 patches applied, patch_list_sha256 c97238184b44ad56767f4311f1438808b2cc1af0e7e9733ab5c4b1236268cbb1. Source: kernel v7.4-rc5 @ fe6ff8d5d675c01793b9f051d16055dd4aa75244, the build store amd64-kernel-t2.git branches t2-rc5-ports-20261129 @d5a81df47cb9b05f3f0bafb47d2c33f79db91a54 and feat/amd64-7.4-rc5-20261129 @ff2d929c2c4cb0560f446246b3b8aec6a42c9a56."
+      "note": "the staged 7.4.0-rc6-t2-ncz build is the 7.4 patch series (32 entries, 0 dropped) applied to v7.4-rc6 292ac9b693fa; see PROVENANCE-7.4.0-rc6-t2-ncz and STATUS.md in the pool."
     },
-    "staged_utc": "2026-11-29",
-    "staging_pool_relative": "projects/t2-kernel-stage/kernel-74-rc5-20261129"
+    "note": "SUPERSEDED BUILD RECORD (audit only). Previous amd64 next pin 7.4.0-rc6-t2-ncz; replaced by 7.4.0-rc7-t2-ncz on 2026-12-14. Not the current pin.",
+    "staged_utc": "2026-12-07",
+    "build_evidence": "projects/t2-kernel-stage/kernel-74-rc6-20261206 (SHA256SUMS verified, KVM kernel gate PASS, kexec boot on two T2 hosts)"
   }
 }

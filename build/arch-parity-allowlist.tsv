@@ -24,8 +24,8 @@ desktop	libze1	amd64-only	Level Zero loader for the Intel GPU/NPU stack; only th
 desktop	gnome-online-accounts	amd64-only	Online Accounts backend; published for amd64 only (absent from the arm64 index), and 20-desktop.sh only needs it where the Online Accounts UI ships
 installer-base	cixmini-boot	arm64-only	cixmini bootloader glue
 installer-base	gcc-aarch64-linux-gnu	arm64-only	cross toolchain for Sky1 kernel module builds
-installer-base	linux-image-7.3.8-sky1-ncz	arm64-only	Sky1 stable-line kernel
-installer-base	linux-image-7.4.0-rc6-sky1-ncz	arm64-only	Sky1 next-line kernel
+installer-base	linux-image-7.3.9-sky1-ncz	arm64-only	Sky1 stable-line kernel
+installer-base	linux-image-7.4.0-rc7-sky1-ncz	arm64-only	Sky1 next-line kernel
 installer-base	ncz-usb-recovery	arm64-only	Sky1 transition package required by cixmini-boot
 installer-base	bolt	amd64-only	Thunderbolt authorization (T2 Macs)
 rescue	device-tree-compiler	arm64-only	DT editing for Sky1

@@ -523,6 +523,24 @@ apt_unmount(){ local c="$1"
   done
   sudo rmdir "$c/mnt/$m" 2>/dev/null || true; }
 
+# Duplicate-content gate (2026-12-18): an overlay delta must not re-ship
+# files whose path AND content already exist in a lower layer -- that is pure
+# squashfs thickness with zero installed-system effect (the hotfix layer
+# re-shipped ~340 MB of byte-identical desktop files before this gate existed).
+# Runs on the STAGED tree, after staging completes and before mksquashfs, so a
+# thick delta fails the build here instead of inflating every image silently.
+# Limit is configurable: NCZ_LAYER_DUP_LIMIT_BYTES (default 1 MiB).
+ncz_layer_dup_check() {  # <label> <upper> [extra args: --lower DIR / --protect PREFIX]
+  local label="$1" upper="$2"; shift 2
+  log "$label: duplicate-content check (limit ${NCZ_LAYER_DUP_LIMIT_BYTES:-1048576} bytes)"
+  if ! sudo python3 "$ROOT/build/check-layer-duplicates.py" --upper "$upper" "$@" \
+      --limit-bytes "${NCZ_LAYER_DUP_LIMIT_BYTES:-1048576}"; then
+    log "ERROR: $label re-ships lower-layer content above the duplicate limit -- refusing to squash"
+    log "       Drop unchanged files before squashing (build/check-layer-duplicates.py --prune)"
+    return 1
+  fi
+}
+
 # build a ROLE delta layer: overlay(base=lower) + apt-install the package set into
 # the upperdir, then squash ONLY the upperdir (the delta). NO NCZ desktop hooks.
 build_layer(){ local role="$1" manifest="$2"
@@ -971,6 +989,33 @@ with open(output, "w", encoding="utf-8") as stream:
 print(f"overlay manifest: {len(set(operations))} operation(s); "
       f"{user_opaque_new} user-opaque dir(s) absent from base (no-op, not recorded)")
 PYOVERLAY
+  # Drop unchanged files before squashing (2026-12-18). mkosi's dedup pass
+  # strips most package copy-ups, but the brand-hook staging above re-copies
+  # post-install/, manifests/ and branding assets that base already ships
+  # byte-identical -- tens of MB of pure thickness in every desktop delta.
+  # Pruning is safe ONLY outside opaque directories that exist in the lower:
+  # the installer rm -rf's every manifest path BEFORE extracting the delta
+  # (preseed/extract-rootfs.sh), so an identical file under such a directory
+  # must keep shipping or the wipe would lose it. Protect exactly those
+  # prefixes; everything else identical to base is dropped and the gate below
+  # proves the staged delta is under the duplicate limit.
+  local -a dup_protect=()
+  local _op _rel
+  while IFS=$'\t' read -r _op _rel; do
+    [ "$_op" = opaque ] || continue
+    # sudo: $L is a root-owned staging tree. An unprivileged [ -e ] on a path
+    # inside a root-only directory (e.g. mode 0700) fails with EACCES and would
+    # silently drop the prefix from dup_protect -- the identical files under it
+    # would then be pruned and the install-time opaque rm -rf would delete them.
+    # -e || -L mirrors os.path.lexists (a dangling symlink still exists).
+    if sudo test -e "$L/$_rel" || sudo test -L "$L/$_rel"; then
+      dup_protect+=(--protect "$_rel")
+    fi
+  done < "$OUT/$role.overlay-manifest"
+  log "$role: prune files identical to the lower layer (${#dup_protect[@]} protected opaque prefix(es))"
+  sudo python3 "$ROOT/build/check-layer-duplicates.py" --upper "$U" --lower "$L" \
+    --prune "${dup_protect[@]}" || { log "ERROR: $role dedup failed"; return 1; }
+  ncz_layer_dup_check "$role" "$U" --lower "$L" "${dup_protect[@]}" || return 1
   log "$role: mksquashfs upperdir delta -> $OUT/$role.squashfs"
   # One -xattrs-exclude regex, NCZ_LAYER_XATTRS_EXCLUDE (mksquashfs keeps only
   # the last flag; the old pair here never excluded trusted.overlay.*).
@@ -1947,6 +1992,56 @@ ensure_wallpaper_packs(){
   log "wallpaper-debs: staged $(ls "$ROOT/assets/wallpaper-debs/"*.deb | wc -l) pack(s)"
 }
 
+# Replay the desktop overlay contract onto the hotfix lower union (2026-12-18).
+# desktop.squashfs is a raw upperdir: its opaque wipes and whiteouts live in
+# desktop.overlay-manifest, and the trusted.overlay.* xattrs that would carry
+# them are excluded from the archive. The installer rm -rf's every manifest
+# path on the base tree BEFORE extracting desktop, then removes the whiteout
+# marker nodes AFTER. Mirror both here so the dedup comparison sees what the
+# installed system actually holds: without this, a base file wiped by an opaque
+# desktop dir (or a whiteout) still sits in hf_lower/base, and a hotfix file
+# identical to it would be pruned as a duplicate and go missing on the target.
+hf_replay_desktop_manifest(){  # <hf_lower> <manifest>
+  local hf_lower="$1" manifest="$2"
+  local _kind _rel
+  while IFS=$'\t' read -r _kind _rel; do
+    case "$_kind" in
+      ''|'#'*) continue ;;
+      whiteout|opaque) ;;
+      *) log "ERROR: invalid desktop overlay operation '$_kind' in $manifest"; return 1 ;;
+    esac
+    case "$_rel" in
+      ''|.|..|/*|./*|../*|*/./*|*/../*|*/.|*/..)
+        log "ERROR: unsafe desktop overlay path '$_rel' in $manifest"; return 1 ;;
+    esac
+    # Both opaque and whiteout remove the base copy (the installer rm -rf's
+    # every manifest path before extracting the delta).
+    hf_replay_rm "$hf_lower/base" "$_rel" || return 1
+    # A whiteout also leaves a char-device 0:0 marker in the desktop upperdir;
+    # the installer removes it after extraction, so drop it from the union too.
+    if [ "$_kind" = whiteout ]; then
+      hf_replay_rm "$hf_lower/desktop" "$_rel" || return 1
+    fi
+  done < "$manifest"
+}
+
+# rm -rf <root>/<rel> only when every parent component of rel is a real
+# directory inside <root>. A symlinked parent is not followed: nothing in this
+# tree sits at that path (the dedup tool never follows symlinks either), so
+# there is nothing to remove, and following it could leave the tree.
+hf_replay_rm(){  # <root> <rel>
+  local root="$1" rel="$2" cur="$1" part
+  local -a parts
+  IFS=/ read -r -a parts <<< "$rel"
+  for part in "${parts[@]:0:${#parts[@]}-1}"; do
+    cur="$cur/$part"
+    if sudo test -L "$cur" || ! sudo test -d "$cur"; then
+      return 0
+    fi
+  done
+  sudo rm -rf -- "$root/$rel"
+}
+
 build_hotfix(){
   log "HOTFIX: stage ncz-singularity-desktop /opt/singularity + /etc/ld.so.conf.d/singularity.conf"
   # Pick the LATEST ncz-singularity-desktop .deb from assets/cix-debs/ by version
@@ -2004,6 +2099,73 @@ build_hotfix(){
   sudo install -d -o root -g root -m 0755 "$WORK/hotfix/etc/ld.so.conf.d"
   printf '/opt/singularity/lib\n' | sudo tee "$WORK/hotfix/etc/ld.so.conf.d/singularity.conf" >/dev/null
   sudo chmod 0644 "$WORK/hotfix/etc/ld.so.conf.d/singularity.conf"
+  # --- Drop unchanged files against the union of lower layers (2026-12-18) --
+  # The hotfix payload is a raw dpkg-deb extraction of ncz-singularity-desktop,
+  # and the desktop layer already apt-installs that same package: without this
+  # step the hotfix re-ships every byte-identical /opt/singularity file
+  # (~340 MB measured on the 2026-12-12 layer set). Prune them before squashing
+  # so the hotfix carries only changed/new files. The overlay manifest is
+  # regenerated by the same step: the historical `opaque opt/singularity` wipe
+  # would DELETE the kept lower files at install time, so it becomes per-path
+  # whiteouts for exactly the stale paths (lower-union paths under
+  # opt/singularity that the payload does not carry). Net installed result is
+  # unchanged: stale paths removed, identical files kept from the lower layer,
+  # changed/new files extracted from the delta.
+  local hf_lower="$WORK/hotfix-lower"
+  sudo rm -rf "$hf_lower"
+  local -a hf_lower_args=()
+  local hf_have_desktop=0
+  local _art _name _top
+  for _art in "$OUT/desktop.squashfs" "$OUT/base.squashfs"; do
+    if [ ! -s "$_art" ]; then
+      log "HOTFIX: $(basename "$_art") absent -- not part of the lower union"
+      continue
+    fi
+    _name="$(basename "$_art" .squashfs)"
+    # Extract ONLY the subtrees the hotfix actually carries (opt, etc): a full
+    # desktop extraction would cost tens of GB of scratch for no comparison
+    # benefit. unsquashfs exits 0 with an empty tree for absent paths.
+    while IFS= read -r _top; do
+      sudo unsquashfs -f -d "$hf_lower/$_name" "$_art" "$_top" >/dev/null 2>&1 || {
+        log "ERROR: could not extract $_top from $_art for the hotfix dedup comparison"
+        exit 1
+      }
+    done < <(sudo find "$WORK/hotfix" -mindepth 1 -maxdepth 1 -printf '%f\n')
+    hf_lower_args+=(--lower "$hf_lower/$_name")
+    if [ "$_name" = desktop ]; then hf_have_desktop=1; fi
+  done
+  # The desktop layer's overlay contract (opaque wipes + whiteouts) is NOT in
+  # its squashfs -- replay it onto the union so the comparison matches the
+  # installed result (see hf_replay_desktop_manifest). A missing manifest is
+  # fatal here exactly as it is at install time (preseed/extract-rootfs.sh).
+  if [ "$hf_have_desktop" -eq 1 ]; then
+    if [ ! -s "$OUT/desktop.overlay-manifest" ]; then
+      log "ERROR: desktop.overlay-manifest absent -- cannot replay the desktop overlay contract onto the hotfix lower union"
+      exit 1
+    fi
+    hf_replay_desktop_manifest "$hf_lower" "$OUT/desktop.overlay-manifest" || exit 1
+  fi
+  if [ "${#hf_lower_args[@]}" -gt 0 ]; then
+    log "HOTFIX: prune files identical to the lower layers (nearest first)"
+    sudo python3 "$ROOT/build/check-layer-duplicates.py" \
+      --upper "$WORK/hotfix" "${hf_lower_args[@]}" \
+      --prune --manifest-out "$OUT/desktop-hotfix.overlay-manifest" \
+      --opaque-scope opt/singularity || {
+        log "ERROR: hotfix dedup failed -- refusing to publish an inconsistent layer"
+        exit 1
+      }
+    ncz_layer_dup_check hotfix "$WORK/hotfix" "${hf_lower_args[@]}" || exit 1
+    sudo rm -rf "$hf_lower"
+  else
+    # No lower layers on disk (standalone hotfix before any desktop/base
+    # build): nothing to compare against -- ship the full payload with the
+    # historical opaque wipe.
+    log "HOTFIX: no lower layers available -- shipping the full payload (no dedup possible)"
+    cat > "$OUT/desktop-hotfix.overlay-manifest" <<'HOTFIX_MANIFEST'
+# NCZ overlay manifest v1
+opaque	opt/singularity
+HOTFIX_MANIFEST
+  fi
   # mksquashfs inherits the staging dir's root entry's mode verbatim
   # (verified by assert_squashfs_root_mode below). The chmod above is the
   # belt; this assert is the braces. -comp zstd + -Xcompression-level 15
@@ -2025,20 +2187,17 @@ build_hotfix(){
   # env -u SOURCE_DATE_EPOCH: see the desktop-layer call above (mksquashfs>=4.7).
   sudo env -u SOURCE_DATE_EPOCH mksquashfs "$WORK/hotfix" "$OUT/desktop-hotfix.squashfs" -comp zstd -Xcompression-level 15 -all-time 0 -fstime 0 -processors 1 -xattrs-exclude "$NCZ_LAYER_XATTRS_EXCLUDE" -noappend -no-progress 2>&1 | tail -2
   verify_squashfs "$OUT/desktop-hotfix.squashfs" "desktop-hotfix"
-  # Write the overlay manifest. The install-time stub applies the manifest
-  # BEFORE unsquashfs extraction (see preseed/extract-rootfs.sh's
-  # `while IFS=$OVERLAY_TAB read -r kind rel` loop), so the opaque
-  # /opt/singularity entry wipes everything under /opt/singularity that
-  # the previous layer (desktop.squashfs) installed, and then the
-  # unsquashfs delta lays down the new tree. If the manifest is missing
-  # or wrong, the overlay semantics don't fire and stale files from the
-  # previous layer remain in /opt/singularity on the installed system --
-  # exactly the failure mode that hides a fix.
-  cat > "$OUT/desktop-hotfix.overlay-manifest" <<'HOTFIX_MANIFEST'
-# NCZ overlay manifest v1
-opaque	opt/singularity
-HOTFIX_MANIFEST
-  log "HOTFIX: wrote overlay manifest ($OUT/desktop-hotfix.overlay-manifest)"
+  # The overlay manifest was written by the dedup step above (before
+  # mksquashfs). The install-time stub applies it BEFORE unsquashfs extraction
+  # (see preseed/extract-rootfs.sh's `while IFS=$OVERLAY_TAB read -r kind rel`
+  # loop): each whiteout path is rm -rf'd, removing exactly the stale
+  # /opt/singularity content the new payload no longer carries, while files
+  # identical to the desktop layer stay in place and changed/new files arrive
+  # with the delta. If the manifest is missing or wrong, the overlay semantics
+  # don't fire and stale files from the previous layer remain in
+  # /opt/singularity on the installed system -- exactly the failure mode that
+  # hides a fix.
+  log "HOTFIX: overlay manifest ($OUT/desktop-hotfix.overlay-manifest): $(grep -c '^whiteout' "$OUT/desktop-hotfix.overlay-manifest" || true) whiteout, $(grep -c '^opaque' "$OUT/desktop-hotfix.overlay-manifest" || true) opaque operation(s)"
   # Provenance summary: log what the artifact was rebuilt from so a future
   # audit can answer "where did this hotfix come from?" without grepping
   # git history. The honest answer is "the latest committed

@@ -210,7 +210,7 @@ case "${_NEXT_REV}" in *[!0-9]*) _NEXT_REV="" ;; esac
 # _NEXT_REV used to skip the downgrade guard below and leave CIXMINI_BOOT_VER
 # falling back to the staged-directory revision (or an invalid "1.9+r").
 if [ -z "$_NEXT_REV" ]; then
-    echo "ERROR: PKG_next_arm64 ($_PKG_NEXT) carries no +rNNN packaging revision; refusing to build (cixmini-boot and the epoch freeze key on it)" >&2
+    echo "ERROR: PKG_next_arm64 ($_PKG_NEXT) carries no +rNNN packaging revision; refusing to build" >&2
     exit 1
 fi
 # The stable line sorts independently: extract its revision the same way and
@@ -302,7 +302,7 @@ fi
 # packaged with the mainline pointer's rNNN; the stable line sorts
 # independently at its own PKG_stable_arm64 revision). _NEXT_REV is guaranteed
 # non-empty above -- no silent fallback to the staged-directory revision.
-CIXMINI_BOOT_VER="1.9+r${_NEXT_REV}"
+CIXMINI_BOOT_VER="1.9+$(ncz_kl_get BOOT_REV_arm64)"
 # The image/headers Depends floor is a constant, NOT the next-line revision: the
 # cixmini-boot payload is the same transition package at every 1.9+rNNN, so any
 # 1.9 build at or above the first two-line revision (r310) satisfies it. Tying
@@ -326,6 +326,13 @@ CIXMINI_BOOT_MIN_VER="1.9+r310"
 _SNAPSHOT_EPOCH="$SOURCE_DATE_EPOCH"
 kernel_deb_epoch() {
     # $1 = package version (<kver>+rNNN) of the line being packaged.
+    # Final Sky1 releases from 7.4.0 use per-KVER revisions; do not
+    # collide with historical wildcard revision entries below.
+    if [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9]+)?-sky1-ncz\+r[0-9]+$ ]]; then
+        if (( 10#${BASH_REMATCH[1]} > 7 || (10#${BASH_REMATCH[1]} == 7 && 10#${BASH_REMATCH[2]} >= 4) )); then
+            printf '%s\n' "$_SNAPSHOT_EPOCH"; return
+        fi
+    fi
     case "$1" in
         *+r289) printf '%s\n' 1791201600 ;;   # 2026-10-05T12:00:00Z (ledger rows for r289)
         *+r290) printf '%s\n' 1791772496 ;;   # 2026-10-12T02:34:56Z, base.pin arm64 snapshot (ledger rows for r290)
@@ -371,6 +378,14 @@ kernel_deb_epoch() {
         # r316 (7.4.0-rc6-sky1-ncz: r313 source = arm-dma350 command-link window fix, plus the dptx
         # audio-enable fix, CMA 256 MB, SBSA watchdog) replaces r310 as the next line (2026-12-11).  Same frozen epoch.
         *+r316) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next line, ledger rows for r316)
+        # r318 (7.4.0-rc7-sky1-ncz: v7.4-rc7 rebase of the r316 line plus the scmi-hwmon fix that keeps sensors on a config_set error) replaces r316 as the next line (2026-12-14).  Same frozen epoch.
+        *+r318) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next line, ledger rows for r318)
+        # r319 (7.3.9-sky1-ncz) replaces r315 as the stable line (2026-12-14).  Same frozen base.pin arm64 epoch.
+        *+r319) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (stable line, ledger rows for r319)
+        # r320 (7.3.9-sky1-ncz: r319 plus the arm-dma350 command-link window and coherency fixes and the dptx audio-enable fix) replaces r319 as the stable line (2026-12-15).  Same frozen base.pin arm64 epoch.
+        *+r320) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (stable line, ledger rows for r320)
+        # r321 (7.4.0-rc7-sky1-ncz: r318 plus the arm-dma350 source-trigger-bit and channel-coherency fixes that r320 carries) replaces r318 as the next line (2026-12-15).  Same frozen base.pin arm64 epoch.
+        *+r321) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next line, ledger rows for r321)
         *) printf '%s\n' "$_SNAPSHOT_EPOCH" ;;
     esac
 }
@@ -380,7 +395,7 @@ case "${NCZ_KERNEL_DEB_EPOCH:-}" in
     *[!0-9]*) echo "ERROR: NCZ_KERNEL_DEB_EPOCH must be an integer" >&2; exit 1 ;;
     *) _EPOCH_NEXT="$NCZ_KERNEL_DEB_EPOCH"; _EPOCH_STABLE="$NCZ_KERNEL_DEB_EPOCH" ;;
 esac
-# cixmini-boot follows the next line, so the startup epoch is next's.
+# cixmini-boot retains the next line epoch for reproducible packaging.
 SOURCE_DATE_EPOCH="$_EPOCH_NEXT"
 export SOURCE_DATE_EPOCH
 if [ "$_PRINT_DEB_EPOCH" = 1 ]; then

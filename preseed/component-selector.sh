@@ -525,6 +525,87 @@ if [ "$_wrote" != 1 ]; then
 fi
 [ "${1:-}" = "--prompt" ] && : > "$DONE"
 
+# --- installer remote-access toggle -------------------------------------------
+# ONE switch for remote access WHILE THE INSTALLER RUNS: SSH into the live
+# installer and the diagnostic telnet (preseed/diag-console.sh reads the record
+# written here on every respawn tick). An explicit off also forces SSH off on
+# the installed system (preseed/late.sh). Default on = today's behaviour.
+# Precedence: kernel cmdline ncz_remote_access=, then the interactive answer,
+# then a d-i preseed value (d-i ncz_remote_access), then on. A preseed value
+# pre-answers the question, so no dialog is shown for it. The record is only
+# written for an EXPLICIT answer; with no answer anywhere, no record exists and
+# every consumer applies its default (on), exactly as before.
+NCZ_IRA_REC="$NCZ_COMP_STATE/INSTALLER_REMOTE_ACCESS"
+NCZ_IRA_TMP="$NCZ_TMP/ncz-installer-remote-access"
+_ira_cmd=""
+_ira_unattended=0
+for _tok in $CMD; do
+    case "$_tok" in ncz_remote_access=*) _ira_cmd=${_tok#ncz_remote_access=} ;; esac
+    case "$_tok" in ncz_remote_access=*|ncz_ssh=*|ncz_telnet=*|ncz_failsafe=*|ncz_components=*) _ira_unattended=1 ;; esac
+done
+case "$_ira_cmd" in
+    0|off|no|false|disable|disabled) _ira_cmd=off ;;
+    1|on|yes|true|enable|enabled)    _ira_cmd=on ;;
+    *) _ira_cmd="" ;;
+esac
+_ira_pre=$(debconf-get ncz_remote_access 2>/dev/null | tr -d ' \t\r')
+case "$_ira_pre" in on|off) ;; *) _ira_pre="" ;; esac
+_ira_val=""
+if [ -n "$_ira_cmd" ]; then
+    _ira_val=$_ira_cmd
+    log "installer remote access: $_ira_val (kernel cmdline)"
+elif [ "${1:-}" = "--prompt" ] && [ "$_ira_unattended" = 0 ] && [ ! -s "$NCZ_IRA_REC" ]; then
+    _ira_def=true
+    [ "$_ira_pre" = off ] && _ira_def=false
+    cat > "$NCZ_TMP/ncz-installer-remote-access.templates" <<TPL
+Template: ncz/installer-remote-access
+Type: boolean
+Default: ${_ira_def}
+Description: $(ncz_ui_step 5)$(ncz_ui_brand) - installer remote access
+ Allow remote access to the installer while it runs: SSH login and the
+ diagnostic telnet console, on the local network only. Turning this off
+ also turns SSH off on the installed system. The local console and the
+ installer's local diagnostics keep working either way.
+ .
+ $(ncz_ui_id)
+TPL
+    _ira_ok=0
+    if debconf-loadtemplate ncz "$NCZ_TMP/ncz-installer-remote-access.templates" 2>/dev/null; then
+        _try=0
+        while [ "$_try" -lt 3 ] && [ "$_ira_ok" = 0 ]; do
+            _try=$((_try + 1))
+            db_set      ncz/installer-remote-access "$_ira_def" 2>/dev/null || true
+            db_fset     ncz/installer-remote-access seen false 2>/dev/null || true
+            db_settitle ncz/installer-remote-access 2>/dev/null || true
+            if db_input critical ncz/installer-remote-access && db_go && db_get ncz/installer-remote-access; then
+                case "$RET" in
+                    true)  _ira_val=on;  _ira_ok=1 ;;
+                    false) _ira_val=off; _ira_ok=1 ;;
+                esac
+            fi
+        done
+    fi
+    if [ "$_ira_ok" != 1 ]; then
+        log "WARNING: installer remote-access dialog was not answered; default (on) applies"
+    fi
+elif [ -n "$_ira_pre" ]; then
+    _ira_val=$_ira_pre
+    log "installer remote access: $_ira_val (preseed)"
+fi
+if [ -n "$_ira_val" ]; then
+    if _ncz_write "$NCZ_IRA_REC" "$_ira_val"; then
+        _ncz_write "$NCZ_IRA_TMP" "$_ira_val" || true
+    else
+        log "WARNING: could not record the installer remote-access answer; default (on) applies"
+    fi
+fi
+# Effective toggle for the per-service screen below: this run's answer, or the
+# record a previous run wrote (partman restart re-runs this script).
+_ira_effective=$_ira_val
+if [ -z "$_ira_effective" ] && [ -r "$NCZ_IRA_REC" ]; then
+    _ira_effective=$(tr -d ' \t\r\n' < "$NCZ_IRA_REC" 2>/dev/null)
+fi
+
 # --- remote access selection ------------------------------------------------
 # A second, independent multiselect (ssh / telnet / failsafe), kept apart from
 # ncz_components so an unattended `ncz_components=` list never changes remote
@@ -543,6 +624,20 @@ if [ "${1:-}" = "--prompt" ] && [ "$_ra_unattended" = 0 ] && [ ! -s "$NCZ_RA_REC
         _v=$(debconf-get "ncz_$_k" 2>/dev/null | tr -d ' \t\r')
         case "$_v" in off) ;; *) _ra_def="${_ra_def:+$_ra_def, }$_k" ;; esac
     done
+    # The installer remote-access toggle governs SSH end to end: when it is off,
+    # SSH starts unticked here, and late.sh keeps it off on the installed system
+    # even if it is ticked again (an explicit ncz_ssh= cmdline value still wins).
+    if [ "$_ira_effective" = off ]; then
+        _ra_new=""
+        _ira_oldifs=$IFS; IFS=','
+        for _k in $_ra_def; do
+            _k=$(printf '%s' "$_k" | tr -d ' \t')
+            [ "$_k" = ssh ] && continue
+            [ -n "$_k" ] && _ra_new="${_ra_new:+$_ra_new, }$_k"
+        done
+        IFS=$_ira_oldifs
+        _ra_def=$_ra_new
+    fi
     cat > "$NCZ_TMP/ncz-remote-access.templates" <<TPL
 Template: ncz/remote-access
 Type: multiselect
@@ -554,7 +649,8 @@ Description: $(ncz_ui_step 5)$(ncz_ui_brand) - remote access
  all three on. Telnet and the failsafe console send passwords in plain
  text: turn them off on shared or untrusted networks. You can change this
  later with: sudo ncz-remote-access. The rescue partition keeps its own
- telnet console, as a recovery tool.
+ telnet console, as a recovery tool. SSH also follows the installer
+ remote-access toggle: when that is off, SSH stays off here too.
  .
  $(ncz_ui_id)
 TPL

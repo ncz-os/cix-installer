@@ -13,11 +13,18 @@
 #                     (so we get the failure even if we never log in)
 #   * DEBCONF_DEBUG=5 verbose d-i logging (set on the kernel cmdline by the build)
 #
-# TOGGLE / REMOVAL (two independent switches):
+# TOGGLE / REMOVAL (independent switches):
 #   1. Build         : build/iso/patch-initrd-t2-kernel.py bakes this module into
 #      the installer initrd; there is no build-time switch any more.
 #   2. Boot variable : `ncz_diag=0|off` on the kernel cmdline disables it even if
 #      staged; `ncz_diag=1` enables. Operators can flip it at the boot menu.
+#   3. Remote access : `ncz_remote_access=off` (kernel cmdline, d-i preseed
+#      `d-i ncz_remote_access string off`, or the installer's "installer remote
+#      access" dialog) turns off the NETWORK listeners only: telnet :23, SSH
+#      :22 and the http pull port :8080. Local serial diagnostics, the local
+#      console and local logging keep working. Default on = today's behaviour.
+#      The same answer forces SSH off on the installed system (preseed/late.sh).
+#      ncz_diag=0 still disables the whole module, remote access included.
 #   Tunables (kernel cmdline): ncz_diag_pw=<pw>  ncz_diag_log=<host[:port]>
 #   Login: root / rescue, the documented rescue-partition login
 #   (build/build-rescue-rootfs.sh, docs/RECOVERY-LOGINS.md); installer only, shown
@@ -87,6 +94,70 @@ RUN=/run/nczdiag
 TELNET_PORT=23
 HTTP_PORT=8080
 SSH_PORT=22
+
+# ---- installer remote-access toggle (ncz_remote_access) ---------------------
+# One switch for remote access while the installer runs: the telnet, SSH and
+# http listeners below. Default on = today's behaviour. The state is re-read on
+# every respawn tick, so an answer given later in the installer flow (the
+# "installer remote access" dialog in preseed/component-selector.sh) takes
+# effect without a reboot. Parsing lives in ncz_remote_access_state(), copied
+# verbatim into preseed/sshd-watcher.sh and preseed/late.sh so the live
+# installer and the installed system always agree (drift-checked by
+# build/test-installer-remote-toggle.sh).
+ncz_remote_access_state() {
+    # Canonical ncz_remote_access parser. This function is copied VERBATIM into
+    # preseed/diag-console.sh, preseed/sshd-watcher.sh and preseed/late.sh;
+    # build/test-installer-remote-toggle.sh fails if the copies drift.
+    # Precedence (same shape as the per-service keys in late.sh): the LAST valid
+    # ncz_remote_access= token on the kernel cmdline, then the recorded answer
+    # (component-selector.sh: dialog or preseed), then a d-i preseed value,
+    # then on. Invalid values are ignored at every level. NCZ_CMDLINE /
+    # NCZ_RA_STATE_FILE / NCZ_RA_TMP_FILE are test seams only.
+    _nra_val=""
+    for _nra_arg in $(cat "${NCZ_CMDLINE:-/proc/cmdline}" 2>/dev/null); do
+        case "$_nra_arg" in
+            ncz_remote_access=0|ncz_remote_access=off|ncz_remote_access=no|ncz_remote_access=false|ncz_remote_access=disable|ncz_remote_access=disabled) _nra_val=off ;;
+            ncz_remote_access=1|ncz_remote_access=on|ncz_remote_access=yes|ncz_remote_access=true|ncz_remote_access=enable|ncz_remote_access=enabled) _nra_val=on ;;
+        esac
+    done
+    if [ -z "$_nra_val" ]; then
+        for _nra_rec in "${NCZ_RA_STATE_FILE:-/var/lib/ncz-components/INSTALLER_REMOTE_ACCESS}" "${NCZ_RA_TMP_FILE:-/tmp/ncz-installer-remote-access}"; do
+            [ -r "$_nra_rec" ] || continue
+            _nra_val=$(tr -d ' \t\r\n' < "$_nra_rec" 2>/dev/null)
+            case "$_nra_val" in on|off) break ;; *) _nra_val="" ;; esac
+        done
+    fi
+    if [ -z "$_nra_val" ] && command -v debconf-get >/dev/null 2>&1; then
+        _nra_val=$(debconf-get ncz_remote_access 2>/dev/null | tr -d ' \t\r' || true)
+        case "$_nra_val" in on|off) ;; *) _nra_val="" ;; esac
+    fi
+    printf '%s' "${_nra_val:-on}"
+}
+# Stop every remote-access listener, including an sshd that early_command's own
+# bootstrap (or network-console) started before this module ran: kill by pidfile
+# AND by name, so "off" means no listener regardless of who started it. Every
+# pid is validated as a non-empty decimal before it is passed to kill, so an
+# empty or malformed pidof/pidfile result can never become a bare `kill` (a
+# usage error on some implementations) or signal an unintended process.
+stop_remote_access() {
+    for _ran in telnetd httpd sshd; do
+        _rap=$(cat "$RUN/$_ran.pid" 2>/dev/null)
+        case "$_rap" in ''|*[!0-9]*) ;; *) kill "$_rap" 2>/dev/null ;; esac
+        rm -f "$RUN/$_ran.pid"
+    done
+    if command -v pidof >/dev/null 2>&1; then
+        for _rap in $(pidof sshd 2>/dev/null); do
+            case "$_rap" in ''|*[!0-9]*) continue ;; esac
+            kill "$_rap" 2>/dev/null
+        done
+    fi
+    return 0
+}
+# Enforce before anything else: early_command may already have started sshd.
+if [ "$(ncz_remote_access_state)" = off ]; then
+    stop_remote_access
+    say "remote access off (ncz_remote_access): telnet/ssh/http listeners stopped; local console only"
+fi
 
 # ---- stage the static busybox + applet farm ---------------------------------
 # Self-describing at runtime via uname -m, not a build-time constant: the
@@ -592,10 +663,26 @@ EOF
     }
 }
 
+# Single enforcement point for the toggle. The state is read ONCE per call
+# (the respawn loop passes the value it already read for its transition log, so
+# the logged state and the enforced state can never diverge within a tick).
+# When off, every listener is stopped; when on, the missing ones are started.
+# The start_* helpers are idempotent (alive/pidfile guards), and this runs again
+# on every respawn tick, so a listener that slips in while the state flips is
+# stopped again within one tick (10 s) — there is no permanent window.
+remote_access_tick() {
+    _rat_state=${1:-$(ncz_remote_access_state)}
+    if [ "$_rat_state" = off ]; then
+        stop_remote_access
+        return 0
+    fi
+    start_telnetd
+    start_httpd
+    start_sshd
+}
+
 start_syslogd
-start_telnetd
-start_httpd
-start_sshd
+remote_access_tick
 
 # ---- banner (after best-effort network wait, for a real IP) -----------------
 # current_ip() defined above (busybox ifconfig — d-i's own `ip` is not
@@ -613,6 +700,10 @@ fi
 say "  ssh:    ssh root@${IP:-<host>}"
 say "  telnet: telnet ${IP:-<host>} ${TELNET_PORT}             (rich shell)"
 say "  pull:   wget http://${IP:-<host>}:${HTTP_PORT}/var/log/syslog"
+if [ "$(ncz_remote_access_state)" = off ]; then
+    say "  remote access DISABLED (ncz_remote_access=off): no ssh/telnet/http"
+    say "  listeners; use the local console (this VT) or the serial diagnostics"
+fi
 if [ -n "$LOGHOST" ]; then
     say "  logs ->  $LOGHOST:$LOGPORT (remote syslog)"
 else
@@ -630,12 +721,16 @@ if serial_diag_enabled && ! serial_owned_by_installer; then
 fi
 
 # ---- idempotent respawn for the life of the install -------------------------
+_ra_prev=$(ncz_remote_access_state)
 while :; do
     serial_tick
     diag_net_up >/dev/null 2>&1
     start_syslogd
-    start_telnetd
-    start_httpd
-    start_sshd
+    _ra_now=$(ncz_remote_access_state)
+    if [ "$_ra_now" != "$_ra_prev" ]; then
+        say "remote access now $_ra_now (ncz_remote_access)"
+        _ra_prev=$_ra_now
+    fi
+    remote_access_tick "$_ra_now"
     sleep 10
 done

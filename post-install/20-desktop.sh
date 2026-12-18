@@ -232,6 +232,14 @@ if [ -n "$_audio_root" ]; then
             /usr/share/doc/ncz-sky1-audio-autoswitch.md
     fi
     systemctl --global enable ncz-sky1-audio-autoswitch.service 2>&1 | tail -2 || true
+    # Keep the Sky1 HDMI/DP sink out of idle suspend (desktop only): the first
+    # sound after a pause otherwise waits for sink wake-up and display audio
+    # re-lock, heard as a gap at the start of browser playback.
+    if [ -f "$_audio_root/assets/audio/51-ncz-sky1-no-sink-suspend.conf" ]; then
+        install -d -m 0755 /etc/wireplumber/wireplumber.conf.d
+        install -m 0644 "$_audio_root/assets/audio/51-ncz-sky1-no-sink-suspend.conf" \
+            /etc/wireplumber/wireplumber.conf.d/51-ncz-sky1-no-sink-suspend.conf
+    fi
     echo "[20] Sky1 HDMI/DP audio autoswitch user service staged (from $_audio_root)"
 else
     echo "[20] WARN: Sky1 HDMI/DP audio autoswitch assets not found under /cdrom/ncz-payload or /usr/local/lib/cix-installer; the desktop will have a Dummy Output sink only" >&2

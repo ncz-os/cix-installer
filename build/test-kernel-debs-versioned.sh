@@ -3,7 +3,7 @@
 # and the Makefile kernel-debs reuse decision (2026-11-23 P2b fix): the reuse
 # branch must recognise the COMPLETE pinned set -- both versioned Sky1 pairs
 # (stable + next, image + headers) named by assets/kernel/KERNEL-LINES PKG_*
-# rows plus the cixmini-boot handoff at the next-line revision -- fail closed
+# rows plus the cixmini-boot handoff at its independent revision -- fail closed
 # on a missing member, on stale/extra .deb files, and on a named ledger that
 # is missing or unreadable, and refuse a set that carries only the legacy
 # linux-image-cixmini name.
@@ -64,9 +64,9 @@ mkfake "$B" "linux-image-$KVER_STABLE"   "$PKG_STABLE"
 mkfake "$B" "linux-headers-$KVER_STABLE" "$PKG_STABLE"
 mkfake "$B" "linux-image-$KVER_NEXT"     "$PKG_NEXT"
 mkfake "$B" "linux-headers-$KVER_NEXT"   "$PKG_NEXT"
-# cixmini-boot handoff at the next-line revision (the builder's formula:
+# cixmini-boot handoff at its independent revision (the builder's formula:
 # 1.9+r<the +rNNN of PKG_next_arm64>). The image debs Depends on it.
-BOOT_VER="1.9+r${PKG_NEXT##*+r}"
+BOOT_VER="1.9+$(ncz_kl_get BOOT_REV_arm64)"
 BOOT_PAT="${BOOT_VER//+/\\+}"   # escape the ERE '+' for the expect patterns
 mkfake "$B" "cixmini-boot" "$BOOT_VER"
 expect "complete pinned set (both pairs + cixmini-boot) passes" 0 "$B"
@@ -244,7 +244,7 @@ BIG="$W/big"; mkdir -p "$BIG"
 mkfake "$BIG" "linux-image-$KVER_STABLE"   "$PKG_STABLE"
 mkfake "$BIG" "linux-image-$KVER_NEXT"     "$PKG_NEXT"
 mkfake "$BIG" "linux-headers-$KVER_NEXT"   "$PKG_NEXT"
-mkfake "$BIG" "cixmini-boot" "1.9+r${PKG_NEXT##*+r}"
+mkfake "$BIG" "cixmini-boot" "${BOOT_VER}"
 br="$W/bigroot"; rm -rf "$br"; mkdir -p "$br/DEBIAN" "$br/usr/lib/modules/$KVER_STABLE/build/arch/arm64" "$br/usr/lib/modules/$KVER_STABLE/build/include"
 printf 'Package: linux-headers-%s\nVersion: %s\nArchitecture: arm64\nMaintainer: t <t@t>\nDescription: fixture\n' "$KVER_STABLE" "$PKG_STABLE" > "$br/DEBIAN/control"
 : > "$br/usr/lib/modules/$KVER_STABLE/build/arch/arm64/Makefile"
@@ -259,7 +259,7 @@ mkfake "$N" "linux-image-$KVER_STABLE"   "$PKG_STABLE"
 NOARCH=1 mkfake "$N" "linux-headers-$KVER_STABLE" "$PKG_STABLE"
 mkfake "$N" "linux-image-$KVER_NEXT"     "$PKG_NEXT"
 mkfake "$N" "linux-headers-$KVER_NEXT"   "$PKG_NEXT"
-mkfake "$N" "cixmini-boot" "1.9+r${PKG_NEXT##*+r}"
+mkfake "$N" "cixmini-boot" "${BOOT_VER}"
 expect "a headers deb without arch/arm64/Makefile fails" 1 "$N" 'HEADERS-NO-ARCH-MAKEFILE'
 # staged-pool equality: the headers deb's build/ file list must equal the staged tarball
 if command -v zstd >/dev/null 2>&1; then
@@ -270,7 +270,7 @@ if command -v zstd >/dev/null 2>&1; then
     G="$W/good2"; mkdir -p "$G"
     mkfake "$G" "linux-image-$KVER_STABLE" "$PKG_STABLE"; mkfake "$G" "linux-headers-$KVER_STABLE" "$PKG_STABLE"
     mkfake "$G" "linux-image-$KVER_NEXT" "$PKG_NEXT"; mkfake "$G" "linux-headers-$KVER_NEXT" "$PKG_NEXT"
-    mkfake "$G" "cixmini-boot" "1.9+r${PKG_NEXT##*+r}"
+    mkfake "$G" "cixmini-boot" "${BOOT_VER}"
     out="$(bash "$SCRIPT" "$G" "$ROOT" --staged-pool "$P" 2>&1)"; echo "$out" | grep -q "HEADERS-DIFFER-FROM-STAGED.*linux-headers-$KVER_STABLE" \
         && bad "an equal stable headers deb is reported as different" "$out" || ok "a headers deb equal to the staged tarball passes the equality check (stable)"
     printf 'x\n' > "$P/$REL/t/lib/modules/$KVER_STABLE/build/extra-file"; tar -C "$P/$REL/t" -cf - lib | zstd -q -f -o "$P/$REL/headers-cixmini.tar.zst"

@@ -36,8 +36,8 @@ for line in stable next; do
     kver="$(ncz_kl_kver "$line" arm64)" || exit 1; pkg="$(ncz_kl_pkg "$line" arm64)" || exit 1
     want+=("linux-image-$kver $pkg" "linux-headers-$kver $pkg")
 done
-nextpkg="$(ncz_kl_pkg next arm64)" || exit 1
-want+=("cixmini-boot 1.9+r${nextpkg##*+r}")
+bootrev="$(ncz_kl_get BOOT_REV_arm64)" || exit 1
+want+=("cixmini-boot 1.9+$bootrev")
 
 mkdir -p "$OUT" || exit 1
 rc=0

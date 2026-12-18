@@ -35,23 +35,28 @@
 #                    (name, version, arch) row in manifests/ncz-packages.tsv or
 #                    manifests/vendor-debs.tsv whose sha256 is the file's.
 #
-# Usage: build/check-pin-coherence.sh [--root DIR] [--arch amd64|arm64]
+# Usage: build/check-pin-coherence.sh [--root DIR] [--arch amd64|arm64] [--phase pin|ledger]
 #   --arch limits the per-arch rules (rootfs rows, sid rows, debs of that arch
 #   or "all"; the kernel rule runs for arm64 only).  Default: every arch.
+#   --phase pin checks kernel pins before debs exist; ledger (default) also
+#   requires kernel deb manifest and ledger agreement. Other checks run in both.
 # Exit: 0 coherent, 1 at least one FAIL, 2 usage error / not a repo tree.
 set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 ARCH=""
-usage() { echo "usage: $0 [--root DIR] [--arch amd64|arm64]" >&2; exit 2; }
+PHASE=ledger
+usage() { echo "usage: $0 [--root DIR] [--arch amd64|arm64] [--phase pin|ledger]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --root) [ $# -ge 2 ] || usage; ROOT="$2"; shift 2 ;;
         --arch) [ $# -ge 2 ] || usage; ARCH="$2"; shift 2 ;;
+        --phase) [ $# -ge 2 ] || usage; PHASE="$2"; shift 2 ;;
         -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
         *) echo "[pin-coherence] unknown argument: $1" >&2; usage ;;
     esac
 done
+case "$PHASE" in pin|ledger) ;; *) echo "[pin-coherence] bad --phase '$PHASE'" >&2; usage ;; esac
 case "$ARCH" in ""|amd64|arm64) ;; *) echo "[pin-coherence] bad --arch '$ARCH'" >&2; usage ;; esac
 [ -d "$ROOT/manifests" ] && [ -f "$ROOT/release.conf" ] \
     || { echo "[pin-coherence] $ROOT is not a repo tree (no manifests/ or release.conf)" >&2; exit 2; }
@@ -63,12 +68,12 @@ git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
 # '/' (or match nothing) and the rule would pass on zero debs.
 # The tracked-file list is read inside python (a single argv string is capped at 128 KiB and the
 # assets listing is now larger than that); the pathspec env vars are still unset for the call.
-exec python3 -I - "$ROOT" "$ARCH" <<'PY'
+exec python3 -I - "$ROOT" "$ARCH" "$PHASE" <<'PY'
 import hashlib, json, re, sys
 from pathlib import Path
 from urllib.parse import unquote
 
-root, arch = Path(sys.argv[1]), sys.argv[2]
+root, arch, phase = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 import os, subprocess
 _env = {k: v for k, v in os.environ.items() if k not in (
     "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_ICASE_PATHSPECS")}
@@ -190,8 +195,92 @@ if not bad:
 
 # --- kernel-revision --------------------------------------------------------
 ledger = rows("manifests/ncz-packages.tsv") or []
-if arch == "amd64":
-    say("SKIP", "kernel-revision", "the Sky1 kernel is arm64-only")
+# AMD64 debs live in separate per-line manifests, not kernel-manifest.json.
+# A legacy fixture without the contract keeps its historical behavior.
+if phase == "ledger" and arch != "arm64" and (root / "assets/kernel/KERNEL-LINES").is_file():
+    before = fails
+    try:
+        entries = {}
+        for line in (root / "assets/kernel/KERNEL-LINES").read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#"):
+                key, value = line.split("=", 1)
+                entries[key] = value
+        for ln in ("stable", "next"):
+            kver, version = entries.get(f"KVER_{ln}_amd64"), entries.get(f"PKG_{ln}_amd64")
+            if not kver or not version or version == "PENDING":
+                fail("kernel-revision", f"KERNEL-LINES {ln} amd64 package is missing or PENDING")
+                continue
+            manifest = json.loads((root / f"assets/kernel/amd64-{ln}-manifest.json").read_text(encoding="utf-8"))
+            if manifest.get("kver") != kver or manifest.get("package_revision") != version:
+                fail("kernel-revision", f"amd64-{ln}-manifest.json does not match KERNEL-LINES")
+            artifacts = manifest.get("artifacts") or {}
+            for kind in ("image", "headers"):
+                name = f"linux-{kind}-{kver}"
+                filename = f"{name}_{version}_amd64.deb"
+                artifact = artifacts.get(filename) or {}
+                sha = artifact.get("sha256")
+                matches = [c[3] for _, c in ledger if len(c) >= 4 and c[:3] == [name, version, "amd64"]]
+                if not sha or not re.fullmatch(r"[0-9a-f]{64}", sha):
+                    fail("kernel-revision", f"amd64-{ln}-manifest.json lacks a valid sha256 for {filename}")
+                elif sha not in matches:
+                    fail("kernel-revision", f"manifests/ncz-packages.tsv lacks {name} {version} amd64 with manifest sha256")
+    except (OSError, ValueError, UnicodeError, TypeError, AttributeError) as e:
+        fail("kernel-revision", f"cannot validate amd64 kernel ledger: {e}")
+    if fails == before:
+        say("OK", "kernel-revision", "amd64 current kernel pairs match their manifests and ledger")
+if phase == "pin":
+    bad_before = fails
+    kp = root / "assets/kernel/KERNEL-LINES"
+    copy = root / "packaging/ncz-boot-refresh/KERNEL-LINES"
+    try:
+        raw = kp.read_bytes()
+        if copy.read_bytes() != raw:
+            fail("kernel-revision", "KERNEL-LINES copies differ")
+        entries = {}
+        for line in raw.decode("utf-8").splitlines():
+            if line and not line.startswith("#"):
+                key, value = line.split("=", 1)
+                if key in entries:
+                    fail("kernel-revision", f"duplicate KERNEL-LINES key {key}")
+                entries[key] = value
+        lib = root / "build/lib/kernel-lines.sh"
+        env = dict(os.environ, NCZ_KERNEL_LINES_FILE=str(kp))
+        check = subprocess.run(["bash", "-c", '. "$1" && ncz_kl_validate --strict', "_", str(lib)],
+                               env=env, capture_output=True, text=True)
+        if check.returncode:
+            fail("kernel-revision", f"KERNEL-LINES validation failed: {check.stderr.strip()}")
+        default = entries.get("DEFAULT_LINE_desktop", "")
+        view = json.loads((root / "assets/kernel/default-kernel.json").read_text(encoding="utf-8"))
+        for a in ("amd64", "arm64"):
+            for key, prefix in (("kver", "KVER"), ("pkgversion", "PKG")):
+                expected = entries.get(f"{prefix}_{default}_{a}")
+                if not expected or view.get(a, {}).get(key) != expected:
+                    fail("kernel-revision", f"default-kernel.json {a}.{key} does not match KERNEL-LINES")
+        if arch != "amd64":
+            for line, filename in (("stable", "stable.release"), ("next", "mainline.release")):
+                kver = entries.get(f"KVER_{line}_arm64", "")
+                pkg = entries.get(f"PKG_{line}_arm64", "")
+                pm = re.fullmatch(re.escape(kver) + r"\+(r[0-9]+)", pkg) if kver else None
+                release = (root / "assets/kernel" / filename).read_text(encoding="utf-8").strip()
+                rm = re.fullmatch(r"(r[0-9]+)-" + re.escape(kver) + r"-[0-9]{8}", release) if kver else None
+                if not pm or not rm:
+                    fail("kernel-revision", f"{line} arm64 package or {filename} does not match KERNEL-LINES")
+                elif int(pm.group(1)[1:]) < int(rm.group(1)[1:]):
+                    fail("kernel-revision", f"{line} package revision is older than staged release")
+                if line == "next":
+                    deb_revision = root / "assets/kernel/mainline.deb-revision"
+                    if deb_revision.exists():
+                        values = [v.split("#", 1)[0].strip() for v in
+                                  deb_revision.read_text(encoding="utf-8").splitlines()]
+                        values = [v for v in values if v]
+                        if not pm or values != [pm.group(1)]:
+                            fail("kernel-revision", "mainline.deb-revision does not match next arm64 package revision")
+    except (OSError, ValueError, UnicodeError, TypeError, AttributeError) as e:
+        fail("kernel-revision", f"cannot validate kernel pins: {e}")
+    if fails == bad_before:
+        say("OK", "kernel-revision", "kernel pins agree; deb manifest and ledger deferred to ledger phase")
+elif arch == "amd64":
+    say("SKIP", "kernel-revision", "Sky1 kernel checks are arm64-only")
 else:
     bad = 0
     rel_p = root / "assets/kernel/mainline.release"
@@ -225,8 +314,8 @@ else:
     # Two-line model (docs/KERNEL-TWO-LINE-PLAN.md): KERNEL-LINES carries a
     # package version per line; the versioned per-line packages replace the
     # one-kernel linux-image-cixmini / linux-headers-cixmini pair.  Detected
-    # only when the ledger actually ships versioned per-line rows, so
-    # one-kernel trees (and their fixtures) keep the single-BUILD_REV rule.
+    # when KERNEL-LINES declares per-line packages; one-kernel trees without
+    # that contract keep the single-BUILD_REV rule.
     kl = {}
     kl_p = root / "assets/kernel/KERNEL-LINES"
     if kl_p.is_file():
@@ -239,6 +328,8 @@ else:
     line_staged = {}   # package name -> (rNNN, release) staged for ITS line
     for ln in ("stable", "next"):
         kver, pkg = kl.get(f"KVER_{ln}_arm64", ""), kl.get(f"PKG_{ln}_arm64", "")
+        if kl_p.is_file() and (not kver or not pkg or pkg == "PENDING"):
+            fail("kernel-revision", f"KERNEL-LINES {ln} arm64 package is missing or PENDING"); bad += 1
         if kver and pkg and pkg != "PENDING":
             line_pkgs[f"linux-image-{kver}"] = pkg
             line_pkgs[f"linux-headers-{kver}"] = pkg
@@ -250,7 +341,21 @@ else:
             lrel = lp.read_text(encoding="utf-8").strip() if lp.is_file() else ""
             lm = re.match(r"^(r[0-9]+)-", lrel)
             line_staged[f"linux-image-{kver}"] = line_staged[f"linux-headers-{kver}"] = (lm.group(1) if lm else None, lrel)
-    two_line = bool(line_pkgs) and any(len(c) >= 4 and c[0] in line_pkgs for _, c in ledger)
+    # A populated two-line contract requires both current package pairs,
+    # even if no new-version ledger or manifest entries have been written yet.
+    # Trees without a two-line contract retain the legacy one-kernel rule.
+    two_line = bool(line_pkgs)
+    if two_line:
+        manifest_packages = {split_deb(Path(str(d.get("file", ""))).name) for d in debs}
+        ledger_packages = {(c[0], c[1], c[2]) for _, c in ledger if len(c) >= 4}
+        required_pkgs = dict(line_pkgs)
+        required_pkgs["cixmini-boot"] = "1.9+" + kl.get("BOOT_REV_arm64", "")
+        for name, version in required_pkgs.items():
+            expected = (name, version, "arm64")
+            if expected not in ledger_packages:
+                fail("kernel-revision", f"manifests/ncz-packages.tsv lacks current {name} {version} arm64"); bad += 1
+            if expected not in manifest_packages:
+                fail("kernel-revision", f"assets/kernel-manifest.json lacks current {name} {version} arm64"); bad += 1
     lrows = {}
     for n, c in ledger:
         if len(c) >= 4 and (c[0] in KERNEL_PKGS or (two_line and c[0] in line_pkgs)):

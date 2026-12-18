@@ -310,7 +310,8 @@ class Refresh:
                  components=Path("/etc/cix-installer/COMPONENTS"),
                  medium_variant=Path("/usr/local/lib/cix-installer/MEDIUM_VARIANT"),
                  cmdline_dir=Path("/etc/kernel/cmdline.d"),
-                 flavour_file=Path("/etc/ncz/flavour")):
+                 flavour_file=Path("/etc/ncz/flavour"),
+                 build_variant=Path("/usr/local/lib/cix-installer/BUILD_VARIANT")):
         self.boot, self.esp, self.info, self.assets = map(Path, (boot, esp, info, assets))
         self.arch = arch
         self.dry_run = dry_run
@@ -318,12 +319,24 @@ class Refresh:
         self.medium_variant = medium_variant
         self.cmdline_dir = Path(cmdline_dir)
         self.flavour_file = Path(flavour_file)
+        self.build_variant = Path(build_variant)
         self.efivars = efivars
         self.dkms_dir = dkms_dir
         self.config = self.esp / "EFI/BOOT/refind.conf"
 
     def flavour(self):
-        """First line of the flavour marker; desktop when absent or unreadable."""
+        """First line of the flavour marker.
+
+        When the marker file does not exist the image's BUILD_VARIANT (the value the
+        installer's flavour marker step records) decides; desktop only when neither
+        is present or the marker is unreadable or invalid.
+        """
+        if not self.flavour_file.exists():
+            try:
+                variant = self.build_variant.read_text(encoding="utf-8").split()[0]
+            except (OSError, IndexError, UnicodeDecodeError):
+                return "desktop"
+            return {"server": "server", "headless": "server"}.get(variant, "desktop")
         try:
             # The marker contract is UTF-8: read it explicitly so a host locale
             # that decodes other bytes (e.g. latin-1) cannot turn invalid bytes

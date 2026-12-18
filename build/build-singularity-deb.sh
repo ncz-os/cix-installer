@@ -185,6 +185,13 @@ apply_depends_floors() {  # depends arch floors-file -> depends
     printf '%s' "$deps"
 }
 DEPENDS="$(apply_depends_floors "$DEPENDS" "$ARCH" "$FLOORS_FILE")" || exit 1
+# Packages the ELF closure cannot see. A SIT payload links libsit-1, not libgtk-4, but the image keeps stock GTK4
+# installed alongside it (operator 2026-12-11); name it so apt never removes it (e.g. "libgtk-4-1").
+if [ -n "${NCZ_SINGULARITY_EXTRA_DEPENDS:-}" ]; then
+    for _xd in $(printf '%s' "$NCZ_SINGULARITY_EXTRA_DEPENDS" | tr ',' ' '); do
+        case ", $DEPENDS," in *", $_xd,"*|*", $_xd ("*) ;; *) DEPENDS="$DEPENDS, $_xd" ;; esac
+    done
+fi
 [ -n "$DEPENDS" ] || { echo "ERROR: Depends empty after applying floors" >&2; exit 1; }
 
 # Recommends: runtime modules the shell dlopens or reaches over D-Bus/GIO.

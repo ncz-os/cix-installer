@@ -130,6 +130,13 @@ class OnlineScanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected entry"):
             M.verify_online(self.docs, self.payload, "amd64")
         spare.unlink()
+        report = self.payload / "ncz-pool-amd64.tar.gz.closure.json"
+        report.write_text("{}\n")
+        sidecar = self.payload / "base.squashfs.sha256"
+        sidecar.write_text(f"{self.docs['medium']['base']['sha256']}  base.squashfs\n")
+        self.assertEqual(self.names, M.verify_online(self.docs, self.payload, "amd64"))
+        sidecar.unlink()
+        report.unlink()
         sidecar = self.payload / "base.squashfs.sha256"
         sidecar.write_text("stale checksum\n")
         with self.assertRaisesRegex(ValueError, "checksum sidecar"):

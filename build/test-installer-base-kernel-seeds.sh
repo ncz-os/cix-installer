@@ -73,11 +73,11 @@ if [ "$rc" -ne 0 ] && grep -qiE 'no installation candidate|Unable to locate|virt
 
 
 echo "== the reuse gate's boot handoff has a reviewed ledger row =="
-# build/check-kernel-debs-versioned.sh expects cixmini-boot at 1.9+r<revision of PKG_next_arm64>. Without
+# build/check-kernel-debs-versioned.sh expects cixmini-boot at 1.9+BOOT_REV_arm64. Without
 # a ledger row for it the reviewed versioned kernel pair is rejected and stage 05 rebuilds it
 # (new bytes, arm64 run 75a).
-next_rev="$(sed -n 's/^PKG_next_arm64=.*+r\([0-9][0-9]*\)$/\1/p' "$LINES" | head -1)"
-boot_ver="1.9+r${next_rev}"
+boot_rev="$(sed -n 's/^BOOT_REV_arm64=//p' "$LINES" | head -1)"
+boot_ver="1.9+${boot_rev}"
 rows="$(awk -F '\t' -v v="$boot_ver" '$1=="cixmini-boot" && $2==v && $3=="arm64" && $4 ~ /^[0-9a-f]{64}$/' "$ROOT/manifests/ncz-packages.tsv" | wc -l | tr -d ' ')"
 if [ "$rows" = 1 ]; then ok "ledger has exactly one reviewed row for cixmini-boot $boot_ver"; else bad "ledger has $rows reviewed rows for cixmini-boot $boot_ver (want 1)"; fi
 

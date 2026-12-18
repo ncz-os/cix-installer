@@ -11,14 +11,15 @@
 #   PKG_* : package version of the linux-image-<KVER> / linux-headers-<KVER> pair;
 #           PENDING until the real packages exist (strict mode refuses PENDING)
 LINES_SCHEMA=1
-KVER_stable_amd64=7.3.8-t2-ncz
-PKG_stable_amd64=7.3.8-1
-KVER_next_amd64=7.4.0-rc6-t2-ncz
-PKG_next_amd64=7.4.0-rc6-1
-KVER_stable_arm64=7.3.8-sky1-ncz
-PKG_stable_arm64=7.3.8-sky1-ncz+r315
-KVER_next_arm64=7.4.0-rc6-sky1-ncz
-PKG_next_arm64=7.4.0-rc6-sky1-ncz+r316
+KVER_stable_amd64=7.3.9-t2-ncz
+PKG_stable_amd64=7.3.9-1
+KVER_next_amd64=7.4.0-rc7-t2-ncz
+PKG_next_amd64=7.4.0-rc7-1
+KVER_stable_arm64=7.3.9-sky1-ncz
+PKG_stable_arm64=7.3.9-sky1-ncz+r320
+KVER_next_arm64=7.4.0-rc7-sky1-ncz
+PKG_next_arm64=7.4.0-rc7-sky1-ncz+r321
+BOOT_REV_arm64=r321
 DEFAULT_LINE_desktop=next
 EXTRA_LINE_desktop=stable
 EXTRA_LABEL_desktop=Stable

@@ -2,62 +2,62 @@
   "arch": "arm64",
   "kernel_lines": {
     "stable": {
-      "kver": "7.3.8-sky1-ncz",
-      "image_package": "linux-image-7.3.8-sky1-ncz",
-      "headers_package": "linux-headers-7.3.8-sky1-ncz",
-      "package_version": "7.3.8-sky1-ncz+r315",
-      "image_sha256": "3311b6b88a1b4b474ca3aff61445b1dba77d33dc2e02fb09e0725a4ee44bfda3",
-      "headers_sha256": "81f21017db46fe3af5d7939ca4f084693b95860ee1b7c849857fab593cd50463",
-      "source": "linux-cix sky1-738-r315-20261211 89e7a44af0e8",
-      "staging": "kernel-staging/r315-7.3.8-sky1-ncz-20261211/debs",
+      "kver": "7.3.9-sky1-ncz",
+      "image_package": "linux-image-7.3.9-sky1-ncz",
+      "headers_package": "linux-headers-7.3.9-sky1-ncz",
+      "package_version": "7.3.9-sky1-ncz+r320",
+      "image_sha256": "7a71625a2cadb9fabe9b2934206966ee6879661e71c93ce2c92fc8c627c3418d",
+      "headers_sha256": "9e3171e0e0915450183ad303dc907e4defd492f5310487a47d06115ca879debb",
+      "source": "linux-cix sky1-739-r320-20261215 c31cce1f3da3",
+      "staging": "kernel-staging/r320-7.3.9-sky1-ncz-20261215/debs",
       "kvm_kernel_gate": "PASS",
       "gpu": "Mali only; no panthor"
     },
     "next": {
-      "kver": "7.4.0-rc6-sky1-ncz",
-      "image_package": "linux-image-7.4.0-rc6-sky1-ncz",
-      "headers_package": "linux-headers-7.4.0-rc6-sky1-ncz",
-      "package_version": "7.4.0-rc6-sky1-ncz+r316",
-      "image_sha256": "f185fe33e998ba6b66bccbf8352b704aed8f6bde66f4f9a0360c515b7d535036",
-      "headers_sha256": "28bc15c385d8eb50cf21a2b2c642e23727d6aedee29d0f0024ab6c4a9fa77fb6",
-      "source": "linux-cix sky1-rc6-r316-20261211 0681754a63ad",
-      "staging": "kernel-staging/r316-7.4.0-rc6-sky1-ncz-20261211/debs",
+      "kver": "7.4.0-rc7-sky1-ncz",
+      "image_package": "linux-image-7.4.0-rc7-sky1-ncz",
+      "headers_package": "linux-headers-7.4.0-rc7-sky1-ncz",
+      "package_version": "7.4.0-rc7-sky1-ncz+r321",
+      "image_sha256": "ed62471990c978fd45cc13021d78e6307c6cbbc39ab7206c7c8a2bb5c4d95037",
+      "headers_sha256": "a73ec1e49f8f902a3b216c330edc08b8a8c9f176ff889a16cf0299bcc63fcfe4",
+      "source": "linux-cix sky1-rc7-r321-20261215 67cf2b1b1f71",
+      "staging": "kernel-staging/r321-7.4.0-rc7-sky1-ncz-20261215/debs",
       "kvm_kernel_gate": "PASS",
       "gpu": "Mali only; no panthor"
     }
   },
-  "build_rev": "r315 stable / r316 next",
+  "build_rev": "r320 stable / r321 next",
   "channel": "stable + next (boot-menu labels only; no apt Edge channel)",
   "debs": {
-    "linux-image-7.3.8-sky1-ncz": {
-      "sha256": "3311b6b88a1b4b474ca3aff61445b1dba77d33dc2e02fb09e0725a4ee44bfda3",
-      "version": "7.3.8-sky1-ncz+r315"
+    "linux-image-7.3.9-sky1-ncz": {
+      "sha256": "7a71625a2cadb9fabe9b2934206966ee6879661e71c93ce2c92fc8c627c3418d",
+      "version": "7.3.9-sky1-ncz+r320"
     },
-    "linux-headers-7.3.8-sky1-ncz": {
-      "sha256": "81f21017db46fe3af5d7939ca4f084693b95860ee1b7c849857fab593cd50463",
-      "version": "7.3.8-sky1-ncz+r315"
+    "linux-headers-7.3.9-sky1-ncz": {
+      "sha256": "9e3171e0e0915450183ad303dc907e4defd492f5310487a47d06115ca879debb",
+      "version": "7.3.9-sky1-ncz+r320"
     },
-    "linux-image-7.4.0-rc6-sky1-ncz": {
-      "sha256": "f185fe33e998ba6b66bccbf8352b704aed8f6bde66f4f9a0360c515b7d535036",
-      "version": "7.4.0-rc6-sky1-ncz+r316"
+    "linux-image-7.4.0-rc7-sky1-ncz": {
+      "sha256": "ed62471990c978fd45cc13021d78e6307c6cbbc39ab7206c7c8a2bb5c4d95037",
+      "version": "7.4.0-rc7-sky1-ncz+r321"
     },
-    "linux-headers-7.4.0-rc6-sky1-ncz": {
-      "sha256": "28bc15c385d8eb50cf21a2b2c642e23727d6aedee29d0f0024ab6c4a9fa77fb6",
-      "version": "7.4.0-rc6-sky1-ncz+r316"
+    "linux-headers-7.4.0-rc7-sky1-ncz": {
+      "sha256": "a73ec1e49f8f902a3b216c330edc08b8a8c9f176ff889a16cf0299bcc63fcfe4",
+      "version": "7.4.0-rc7-sky1-ncz+r321"
     }
   },
   "identity": {
-    "kernel_release": "7.4.0-rc6-sky1-ncz",
-    "vmlinuz_sha256": "09a113cab204a0b82b69aee494a0c89c6e72c14f21ef31c21b8b60fbe8fb9f3e",
+    "kernel_release": "7.4.0-rc7-sky1-ncz",
+    "vmlinuz_sha256": "3e7ab8e9dd1db2198afd72f7aed6121541cbe05ead50bfc8031996e272f0f413",
     "package_identity": "Two versioned, co-installable image/header pairs; hashes and source revisions are in kernel_lines and debs.",
-    "installer_kernel": "7.3.8-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
-    "recovery_kernel": "7.3.8-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
-    "desktop_default": "7.4.0-rc6-sky1-ncz; Stable entry is 7.3.8-sky1-ncz",
-    "server_default": "7.3.8-sky1-ncz; Edge entry is 7.4.0-rc6-sky1-ncz",
+    "installer_kernel": "7.3.9-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
+    "recovery_kernel": "7.3.9-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
+    "desktop_default": "7.4.0-rc7-sky1-ncz; Stable entry is 7.3.9-sky1-ncz",
+    "server_default": "7.3.9-sky1-ncz; Edge entry is 7.4.0-rc7-sky1-ncz",
     "gpu": "Mali only; panthor is not shipped"
   },
-  "kver": "7.3.8-sky1-ncz + 7.4.0-rc6-sky1-ncz",
-  "note": "Sky1 arm64 ships both kernel lines as versioned, co-installable image and headers packages. The top-level kver is the joined two-line summary '7.3.8-sky1-ncz + 7.4.0-rc6-sky1-ncz'; kernel_lines records both lines independently. The next line 7.4.0-rc6-sky1-ncz is the desktop default, and the stable line 7.3.8-sky1-ncz is the server default and the installer/recovery kernel. Stable and next package versions and each package checksum are pinned independently. identity.vmlinuz_sha256 is the staged next-line Image hash; the stable-line Image hash is not recorded here (only a partial value is known -- never invented). Both kernels are Mali-only; per-KVER overlays are required.",
+  "kver": "7.3.9-sky1-ncz + 7.4.0-rc7-sky1-ncz",
+  "note": "Sky1 arm64 ships both kernel lines as versioned, co-installable image and headers packages. The top-level kver is the joined two-line summary '7.3.9-sky1-ncz + 7.4.0-rc7-sky1-ncz'; kernel_lines records both lines independently. The next line 7.4.0-rc7-sky1-ncz is the desktop default, and the stable line 7.3.9-sky1-ncz is the server default and the installer/recovery kernel. Stable and next package versions and each package checksum are pinned independently. identity.vmlinuz_sha256 is the staged next-line Image hash; the stable-line Image hash is not recorded here (only a partial value is known -- never invented). Both kernels are Mali-only; per-KVER overlays are required.",
   "policy": "assets/kernel/KERNEL-LINES is the sole version/default/label policy. Stable and next are package line identifiers. Edge is only a server boot-menu label; it is not an apt channel. Sky1 GPU uses Mali only, no panthor.",
   "schema": 2,
   "source": {
@@ -127,18 +127,18 @@
     "schema": 1,
     "source": {
       "applied_patches": [
-        "the maintainer line sky1-74rc3-20261116 a00a3186: r302 CIX-newest-driver line rebased onto v7.4-rc3 with the three Panthor commits dropped (Mali only)",
+        "sky1-74rc3-20261116 a00a3186: r302 CIX-newest-driver line rebased onto v7.4-rc3 with the three Panthor commits dropped (Mali only)",
         "one rebase conflict carried: drivers/hwmon/scmi-hwmon.c optional-config_set into the earlier-call loop",
         "0034 SCMI mailbox alias guard re-applied at the tip"
       ],
       "base_peel": "aebb7274476403040d582c61478df8f4a7bf9cd3",
       "base_tag": "v7.4-rc3",
       "build": {
-        "builder": "podman localhost/ncz-kernel-build:forky on an arm64 build host, Debian gcc 16.2.0 -- staged 2026-11-15",
+        "builder": "podman localhost/ncz-kernel-build:forky on arm-builder-a, Debian gcc 16.2.0 -- staged 2026-11-15",
         "config_sha256": "b7e255e75e629b94ef73d50bfb3f51fed8bff7828fd75d8dce1a5434618ee9d1",
         "dkms_abi_gate": "PASS (GATE 2)",
         "dtb_sha256": "see kernel-staging/r303-7.4.0-rc3-sky1-ncz-20261115 staging (sky1-orion-o6.dtb)",
-        "hardware_boot": "NOT done in this change: no kernel/image build and no host or boot-entry change (the O6N one-shot boot test is the maintainer's, per INSTALL-O6N.md)",
+        "hardware_boot": "NOT done in this change: no kernel/image build and no host or boot-entry change (the O6N one-shot boot test is a separate step, per INSTALL-O6N.md)",
         "headers_tar_sha256": "see kernel-staging/r303-7.4.0-rc3-sky1-ncz-20261115 SHA256SUMS",
         "image_sha256": "4081f44be6d3a1a9a12c4b64c810a0c7609ec483533b36f78ef03a7b2fde7caa",
         "kvm_kernel_gate": "PASS (stage-kernel acceptance gate, logs/stage-kernel-gates-r303.log)",

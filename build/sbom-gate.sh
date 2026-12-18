@@ -41,7 +41,26 @@ if not dt:sys.exit(1)
 if dt.tzinfo is None:dt=dt.replace(tzinfo=datetime.timezone.utc)
 sys.exit(0 if (datetime.datetime.now(datetime.timezone.utc)-dt).total_seconds() <= 7*86400 else 1)
 PY
-ACCEPT="${NCZ_SBOM_ACCEPTED_RISK:-$ROOT/build/sbom-accepted-risk.tsv}"
+# The real accepted-risk list is private (per-package CVE reasons are not published).
+# Order: explicit NCZ_SBOM_ACCEPTED_RISK, then the private ledger dir, then the empty
+# stub in the repo (a clean public checkout therefore accepts nothing).
+# An empty list fails closed: every scanner finding then counts as not accepted.
+# The private ledger directory is host configuration: NCZ_PRIVATE_LEDGER_DIR, else
+# the first line of ~/.config/ncz/private-ledger-dir (same site-file pattern as
+# build-inputs-dir), else none.
+LEDGER_SITE_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/ncz/private-ledger-dir"
+PRIV_LEDGERS="${NCZ_PRIVATE_LEDGER_DIR:-}"
+if [ -z "$PRIV_LEDGERS" ] && [ -r "$LEDGER_SITE_CONF" ]; then
+    PRIV_LEDGERS="$(head -n1 "$LEDGER_SITE_CONF" | tr -d '[:space:]')"
+fi
+if [ -n "${NCZ_SBOM_ACCEPTED_RISK:-}" ]; then ACCEPT="$NCZ_SBOM_ACCEPTED_RISK"
+elif [ -n "$PRIV_LEDGERS" ] && [ -r "$PRIV_LEDGERS/sbom-accepted-risk.tsv" ]; then ACCEPT="$PRIV_LEDGERS/sbom-accepted-risk.tsv"
+elif [ -n "${NCZ_PRIVATE_LEDGER_DIR:-}" ]; then
+    fail "NCZ_PRIVATE_LEDGER_DIR is set but $NCZ_PRIVATE_LEDGER_DIR/sbom-accepted-risk.tsv is unreadable"
+else
+    ACCEPT="$ROOT/build/sbom-accepted-risk.tsv"
+    echo "sbom-gate: WARNING: private ledger not found at ${PRIV_LEDGERS:-<not configured>}; using the empty public stub, so no known issue is accepted" >&2
+fi
 [ -r "$ACCEPT" ] || fail "accepted-risk list is unreadable"
 RECEIPT="$RUN_DIR/sbom-gate.receipt.json"
 profile_docs=()

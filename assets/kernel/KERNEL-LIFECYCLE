@@ -18,7 +18,7 @@ LIFECYCLE_SOURCE=two-line-policy-20261122
 # 7.3.7 (7.3.7-sky1-ncz) and amd64 now ships 7.3.8 (7.3.8-t2-ncz) as the stable
 # line, so the floor is 7.3.7; 7.3.7-t2-ncz, 7.3.6 and 7.3.5 on either arch are
 # superseded, not a fallback (operator 2026-12-06).
-MIN_VERSION=7.3.8
+MIN_VERSION=7.3.9
 
 STATE_stable_amd64=current
 STATE_next_amd64=current
@@ -44,14 +44,14 @@ STATE_next_arm64=current
 #          PREVIOUS_ records the previous next line 7.4.0-rc4-sky1-ncz and
 #          PREVIOUS_STABLE_ the previous stable build 7.3.5-sky1-ncz (replaced
 #          by 7.3.6-sky1-ncz+r306 and 7.4.0-rc5-sky1-ncz+r307).
-PREVIOUS_amd64=7.4.0-rc5-t2-ncz
-PREVIOUS_STABLE_amd64=7.3.7-t2-ncz,7.3.6-t2-ncz,7.3.5-t2-ncz,7.4.0-rc4-t2-ncz
-PREVIOUS_arm64=7.4.0-rc5-sky1-ncz
-PREVIOUS_STABLE_arm64=7.3.7-sky1-ncz,7.3.6-sky1-ncz,7.3.5-sky1-ncz,7.4.0-rc4-sky1-ncz
+PREVIOUS_amd64=7.4.0-rc6-t2-ncz
+PREVIOUS_STABLE_amd64=7.3.8-t2-ncz,7.3.7-t2-ncz,7.3.6-t2-ncz,7.3.5-t2-ncz,7.4.0-rc4-t2-ncz,7.4.0-rc5-t2-ncz
+PREVIOUS_arm64=7.4.0-rc6-sky1-ncz
+PREVIOUS_STABLE_arm64=7.3.8-sky1-ncz,7.3.7-sky1-ncz,7.3.6-sky1-ncz,7.3.5-sky1-ncz,7.4.0-rc4-sky1-ncz,7.4.0-rc5-sky1-ncz
 
 # Retired kernel versions (every revision of each). A retired kernel can never
 # be pinned again: no default, no extra entry, no installer, no recovery.
 # 7.3.6 is retired on both arches (superseded by 7.3.7 on 2026-11-30): 7.3.6-t2-ncz
 # and 7.3.6-sky1-ncz are recorded as superseded builds (PREVIOUS_STABLE_*) and may
 # never be pinned. 7.3.5 stays retired.
-RETIRED=7.3.0-t2-ncz,7.3.1-t2-ncz,7.3.2-t2-ncz,7.3.3-t2-ncz,7.3.4-t2-ncz,7.3.5-t2-ncz,7.3.6-t2-ncz,7.3.7-t2-ncz,7.4.0-rc2-t2-ncz,7.3.0-sky1-ncz,7.3.1-sky1-ncz,7.3.2-sky1-ncz,7.3.3-sky1-ncz,7.3.4-sky1-ncz,7.3.5-sky1-ncz,7.3.6-sky1-ncz,7.3.7-sky1-ncz,7.4.0-rc2-sky1-ncz
+RETIRED=7.3.0-t2-ncz,7.3.1-t2-ncz,7.3.2-t2-ncz,7.3.3-t2-ncz,7.3.4-t2-ncz,7.3.5-t2-ncz,7.3.6-t2-ncz,7.3.7-t2-ncz,7.3.8-t2-ncz,7.4.0-rc2-t2-ncz,7.3.0-sky1-ncz,7.3.1-sky1-ncz,7.3.2-sky1-ncz,7.3.3-sky1-ncz,7.3.4-sky1-ncz,7.3.5-sky1-ncz,7.3.6-sky1-ncz,7.3.7-sky1-ncz,7.3.8-sky1-ncz,7.4.0-rc2-sky1-ncz

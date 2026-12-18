@@ -219,7 +219,8 @@ fi
     def tool(self, dry_run=False):
         return refresh.Refresh(self.boot, self.esp, self.info, self.assets, self.arch, dry_run, self.efivars, self.root / "dkms", self.root / "COMPONENTS",
                                self.root / "MEDIUM_VARIANT", self.root / "cmdline.d",
-                               flavour_file=self.root / "flavour")
+                               flavour_file=self.root / "flavour",
+                               build_variant=self.root / "BUILD_VARIANT")
 
     @contextlib.contextmanager
     def run_env(self, updates):
@@ -1736,6 +1737,23 @@ if [ "$1" = -v ]; then cat '{listing}'; else printf '%s\n' "$*" >> '{actions}'; 
                               f.tool().active_menu().read_text(), re.MULTILINE)[1]
         self.assertIn(stable, selection)
         self.assertNotIn(version, selection)
+
+    def test_flavour_falls_back_to_build_variant_when_marker_absent(self):
+        # A host whose /etc/ncz/flavour was never written must still get its image
+        # flavour from BUILD_VARIANT instead of silently defaulting to desktop.
+        f = Fixture(self.root / "variant-fallback", "amd64", flavour="server")
+        marker = f.root / "flavour"
+        marker.unlink(missing_ok=True)
+        for variant, want in (("server", "server"), ("headless", "server"),
+                              ("desktop", "desktop"), ("junk", "desktop")):
+            (f.root / "BUILD_VARIANT").write_text(variant + "\n")
+            self.assertEqual(f.tool().flavour(), want, variant)
+        (f.root / "BUILD_VARIANT").unlink()
+        self.assertEqual(f.tool().flavour(), "desktop")
+        # an existing marker always wins over BUILD_VARIANT
+        (f.root / "BUILD_VARIANT").write_text("desktop\n")
+        marker.write_text("server\n")
+        self.assertEqual(f.tool().flavour(), "server")
 
     def test_run_does_not_override_flavour_through_env(self):
         # Refresh.flavour() reads only flavour_file; NCZ_FLAVOUR is not a tool

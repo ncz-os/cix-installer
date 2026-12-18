@@ -2552,6 +2552,29 @@ stage_sbom_gate() {
 # ---------------------------------------------------------------------------
 # Stage 90 -- KVM gate (includes the installer UI/screens check)
 # ---------------------------------------------------------------------------
+# HARD RULE (operator 2026-12-16): an online image's payload must already be
+# uploaded and live at its published base URL BEFORE the KVM gate runs. The
+# gate's local HTTP server would otherwise hide a missing upload: every gate
+# passes, the image is released, and the install then fails at the base fetch
+# (the 2026-12-07 incident). There is no override: upload the payload (secret
+# scan and sbom gate have already passed by this stage), then resume with
+# --resume-from kvm-gate. A self-contained server medium has no URL and is exempt.
+ncz_require_payload_published() {
+    local result="$RUN_DIR/payload.result" base
+    [ "${NCZ_VARIANT:-}" = server ] && [ "${NCZ_SERVER_PAYLOAD:-online}" = medium ] && return 0
+    base="$(sed -n 's/^base_url=//p' "$result" 2>/dev/null | head -1)"
+    if [ -z "$base" ]; then
+        echo "[kvm-gate] FAIL: no base_url in $result; cannot prove the payload is published" >&2
+        return 1
+    fi
+    if ! python3 -I "$ROOT/build/check-payload-published.py" --payload-dir "$MAGNETAR_DIR" --base-url "$base"; then
+        echo "[kvm-gate] FAIL: the payload in $MAGNETAR_DIR is not live at $base." >&2
+        echo "[kvm-gate] Upload it to R2 first (payload/<id>/<arch>/), then rerun with --resume-from kvm-gate." >&2
+        return 1
+    fi
+    sed -i.bak 's/^published=.*/published=yes/' "$result" && rm -f "$result.bak"
+}
+
 stage_kvm_gate() {
     local log="$1"
     local img; img="$(cat "$RUN_DIR/image.path" 2>/dev/null || true)"
@@ -2560,6 +2583,7 @@ stage_kvm_gate() {
         img="$(ncz_find_image "$BUILD" "$ARCH" "$GIT_SHA" "$NCZ_VARIANT")"
     fi
     [ -n "$img" ] && [ -f "$img" ] || { echo "[kvm-gate] FAIL: no image found for $ARCH $GIT_SHA (pass --image)" >&2; return 1; }
+    ncz_require_payload_published || return 1
     local pyvenv="/root/ncz-pyte-venv"
     if ! [ -x "$pyvenv/bin/python" ]; then
         if [ "$OFFLINE" = "1" ]; then

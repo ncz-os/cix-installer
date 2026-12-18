@@ -80,6 +80,9 @@ def is_retired(tree: dict, kver: str, rev: str | None) -> bool:
 
 def pkgversion(kver: str, rev: str) -> str:
     m = re.match(r"^(\d+\.\d+\.\d+(?:-rc\d+)?)", kver)
+    if m and (tuple(map(int, m.group(1).split("-", 1)[0].split("."))) > (7, 4, 0)
+              or (m.group(1) == "7.4.0")):
+        return f"{kver}+{rev}"
     return f"{m.group(1)}-{rev}" if m else rev
 
 
@@ -94,6 +97,7 @@ def committed(root: pathlib.Path, arch: str) -> dict:
             rd("assets/kernel/amd64-stable/PKGVERSION"),
         )
         rev = (
+            pv[len(kver) + 1 :] if pv.startswith(kver + "+r") else
             pv[len(kver.split("-t2")[0]) + 1 :]
             if pv.startswith(kver.split("-t2")[0] + "-")
             else pv
@@ -174,7 +178,8 @@ def resolve(
         "staged_dir": b.get("staged_dir") or "",
         "release": (b.get("source") or {}).get("release") or "",
         "retired": retired_of(tree),
-        "pkgversion": pkgversion(b["kver"], b["rev"]) if arch == "amd64" else "",
+        "pkgversion": (pins["pkgversion"] if (pins["kver"], pins["rev"]) == (b["kver"], b["rev"])
+                       else b.get("pkgversion") or pkgversion(b["kver"], b["rev"])) if arch == "amd64" else "",
     }
     if arch == "arm64" and not out["release"]:
         raise Refused(f"registry current {cur} has no Sky1 staging release name")

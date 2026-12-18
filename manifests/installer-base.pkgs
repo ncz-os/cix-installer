@@ -153,8 +153,8 @@ zstd
 # in step with it). The legacy one-kernel package name linux-image-cixmini no longer exists:
 # seeding it made the profile closure fail with "virtual package ... no installation
 # candidate" (arm64 image run 75a). cixmini-boot stays: the boot helper, independent revision.
-linux-image-7.3.8-sky1-ncz
-linux-image-7.4.0-rc6-sky1-ncz
+linux-image-7.3.9-sky1-ncz
+linux-image-7.4.0-rc7-sky1-ncz
 cixmini-boot
 
 # --- locales ---------------------------------------------------------------

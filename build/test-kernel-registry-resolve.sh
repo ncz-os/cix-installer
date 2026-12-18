@@ -60,6 +60,11 @@ res --arch amd64 --registry "$W/reg.json" --allow-committed-manifests >/dev/null
 mkroot 7.3.1-t2-ncz 7.3.1-r295
 out="$(res --arch amd64 --registry "$W/reg.json" --allow-committed-manifests)" && grep -qx "NCZ_KERNEL_KVER=7.3.1-t2-ncz" <<<"$out" \
     && ok "fallback accepts a live committed pin" || no "live fallback: $out $(cat "$W/err")"
+mkroot 7.4.0-t2-ncz 7.4.0-t2-ncz+r1
+mkreg "$W/new.json" "7.4.0-t2-ncz+r1" ""
+out="$(res --arch amd64 --registry "$W/new.json" --allow-committed-manifests)" && grep -qx 'NCZ_KERNEL_PIN_DRIFT=0' <<<"$out" && ok 'plus-r committed revision resolves without drift' || no 'plus-r committed revision'
+mkroot 7.3.1-t2-ncz 7.3.1-r295
+out="$(res --arch amd64 --registry "$W/new.json")" && grep -qx 'NCZ_KERNEL_PKGVERSION=7.4.0-t2-ncz+r1' <<<"$out" && ok 'final registry version uses plus-r' || no 'final registry version'
 rm -f "$W/root/assets/kernel/amd64-stable/KVER"
 res --arch amd64 --registry "$W/reg.json" --allow-committed-manifests >/dev/null; [ $? -eq 3 ] \
     && ok "fallback with no committed pin is refused" || no "empty pin accepted"

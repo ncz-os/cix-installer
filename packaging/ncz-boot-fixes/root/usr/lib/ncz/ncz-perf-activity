@@ -211,6 +211,16 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
+    # Python retries select() after a signal handler returns (PEP 475), so a
+    # handler that only sets a flag leaves SIGTERM waiting out the rest of the
+    # idle window (up to NCZ_PERF_IDLE_SEC). During a shutdown that stalled the
+    # whole system until systemd gave up and sent SIGKILL. A wakeup pipe makes
+    # select() return as soon as any signal arrives.
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_r, False)
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w, warn_on_full_buffer=False)
+
     fds = open_input_devices()
     if not fds:
         log("no /dev/input/event* devices; refusing to run blind")
@@ -228,7 +238,7 @@ def main():
     while running["go"]:
         timeout = max(0.5, IDLE_SEC - (time.monotonic() - last_input))
         try:
-            r, _, _ = select.select(list(fds), [], [], timeout)
+            r, _, _ = select.select(list(fds) + [wake_r], [], [], timeout)
         except (OSError, select.error):
             for fd in list(fds):
                 try:
@@ -237,6 +247,15 @@ def main():
                     pass
             fds = open_input_devices()
             continue
+
+        if wake_r in r:
+            try:
+                os.read(wake_r, 64)
+            except OSError:
+                pass
+            r = [fd for fd in r if fd != wake_r]
+            if not running["go"]:
+                break
 
         now = time.monotonic()
 

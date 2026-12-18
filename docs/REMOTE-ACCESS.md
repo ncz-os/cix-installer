@@ -188,6 +188,35 @@ the kernel command line (`ncz_ssh=`, `ncz_telnet=`, `ncz_failsafe=`), then a
 d-i preseed value (`d-i ncz_ssh string off`, and so on), then on. An
 `ncz_components=` list never changes remote access.
 
+### One switch for the live installer (`ncz_remote_access`)
+
+The per-service choice above is about the **installed system**. A separate,
+single toggle governs remote access **while the installer itself is running**:
+SSH into the live installer, the diagnostic telnet, and the diag http pull port.
+It defaults to **on** (the previous behaviour, LAN-only). Turn it off to install
+with no remote listener — local console and serial diagnostics only:
+
+| Set it by | How |
+|---|---|
+| Boot parameter | `ncz_remote_access=off` (or `on`) on the kernel command line |
+| Preseed | `d-i ncz_remote_access string off` |
+| Interactive | the **"Installer remote access"** yes/no screen in the component flow |
+
+Synonyms `0/1`, `no/yes`, `false/true`, `disable/enable`, `disabled/enabled` are
+accepted; the last valid token on the cmdline wins. Precedence is kernel
+cmdline > recorded installer answer > d-i preseed > on, resolved identically by
+the diag console (`preseed/diag-console.sh`), the sshd watcher
+(`preseed/sshd-watcher.sh`) and `preseed/late.sh` (one shared parser, drift-checked
+by `build/test-installer-remote-toggle.sh`). The answer is recorded once and
+re-read on every respawn tick, so a choice made later in the flow takes effect
+without a reboot, and an **off** choice stops any listener another stage started.
+
+The same answer forces the installed system's **SSH** off in
+`/etc/ncz/remote-access.conf`; an explicit `ncz_ssh=` on the cmdline still wins
+over the toggle. The installed system's telnet and failsafe console keep their
+own per-service choice (above). The toggle only ever removes listeners — it
+never weakens the LAN-only binding.
+
 ## Other access choices
 
 ### Everything at once

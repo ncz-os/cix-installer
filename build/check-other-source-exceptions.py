@@ -17,8 +17,30 @@ def rows(path):
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser()
-    ap.add_argument('--ledger', default=os.path.join(root, 'manifests/other-source-exceptions.tsv'))
-    ap.add_argument('--risk', default=os.path.join(root, 'build/sbom-accepted-risk.tsv'))
+    # Real ledgers are private; fall back to the empty stubs in the repo.
+    # Host configuration: NCZ_PRIVATE_LEDGER_DIR, else the first line of
+    # ~/.config/ncz/private-ledger-dir, else none.
+    priv = os.environ.get('NCZ_PRIVATE_LEDGER_DIR', '')
+    explicit = 'NCZ_PRIVATE_LEDGER_DIR' in os.environ
+    if not priv:
+        conf = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),
+                            'ncz', 'private-ledger-dir')
+        try:
+            with open(conf, encoding='utf-8') as f:
+                priv = f.readline().strip()
+        except OSError:
+            priv = ''
+    def pick(name, stub):
+        p = os.path.join(priv, name) if priv else ''
+        if p and os.access(p, os.R_OK):
+            return p
+        if explicit:
+            print(f'check-other-source-exceptions: NCZ_PRIVATE_LEDGER_DIR is set but {p} is unreadable', file=sys.stderr)
+            sys.exit(2)
+        print(f'check-other-source-exceptions: WARNING: private ledger {p or "(not configured)"} not found; using the empty public stub', file=sys.stderr)
+        return os.path.join(root, stub)
+    ap.add_argument('--ledger', default=pick('other-source-exceptions.tsv', 'manifests/other-source-exceptions.tsv'))
+    ap.add_argument('--risk', default=pick('sbom-accepted-risk.tsv', 'build/sbom-accepted-risk.tsv'))
     ap.add_argument('--today', default=dt.date.today().isoformat())
     a = ap.parse_args()
     try:

@@ -230,6 +230,15 @@ for row in csv.reader(open(ledger), delimiter="\t"):
 assert set(seen) == want, f"missing ledger rows: {sorted(want - set(seen))}"
 PY
 
+# Exercise a future plus-r version with synthetic bytes and ledger rows.
+PNX="${KNX}+r1"
+mkpool next "$KNX" "$PNX" future
+r="$W/plus-r"; mkrepo "$r"
+sed "s/^PKG_next_amd64=.*/PKG_next_amd64=${PNX}/" "$r/assets/kernel/KERNEL-LINES" > "$r/lines.new"
+mv "$r/lines.new" "$r/assets/kernel/KERNEL-LINES"
+out=$(stage "$r"); rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$r/assets/kernel/amd64-next/PKGVERSION")" = "$PNX" ] && ok "plus-r image and headers stage against ledger" || bad "plus-r stage (rc=$rc)" "$out"
+
 echo
 echo "=== summary: PASS=$PASS FAIL=$FAIL ==="
 [ "$FAIL" = 0 ]

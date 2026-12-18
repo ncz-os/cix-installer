@@ -20,7 +20,7 @@ Run phases 0, 0.5, and 1 through 6 in order. PR5 includes Phases 0, 0.5 and 1 pl
 | Release | Image-first scope |
 |---|---|
 | PR5 | Phases 0, 0.5 and 1 plus the Phase 2 ESP refresh behind its gate, subject to PR5 scope decisions and gates. Phase 0.5 and the ESP gate below precede any PR5 apt upgrade claim. The image-line test suite must be green, or each remaining failure explained and accepted, before the PR5 image build (punch list, Phase 0 gate). |
-| PR6 | Phase 0 tooling and only the fix packages already planned for PR6, subject to its own gates. |
+| PR6 | Phase 0 tooling, including the [kernel update pipeline](KERNEL-UPDATE-PIPELINE.md), and only the fix packages already planned for PR6, subject to its own gates. |
 | PR7 | Target for Phases 2 to 6 and orchestration-only late.sh if the full evidence gate passes; the Phase 2 ESP refresh is included in PR5 behind its gate. |
 | Next major version | Cutover window if PR7 cannot complete Phases 2 to 6; the Phase 2 ESP refresh is included in PR5 behind its gate. Carry forward qualified work and rerun the gates against the actual predecessor and candidate. |
 

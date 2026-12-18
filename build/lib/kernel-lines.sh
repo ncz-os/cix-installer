@@ -125,11 +125,26 @@ ncz_kl_validate() {
             v="$(ncz_kl_get "PKG_${line}_${arch}" 2>/dev/null)" || { echo "kernel-lines: PKG_${line}_${arch} missing" >&2; rc=1; continue; }
             if [ "$v" = PENDING ] && [ "$strict" = 1 ]; then
                 echo "kernel-lines: PKG_${line}_${arch} is PENDING" >&2; rc=1
+            elif [ "$arch" = amd64 ] && [ "$v" != PENDING ]; then
+                local base="${k%-t2-ncz}" rev=""
+                case "$v" in
+                    "$k"+r*) rev="${v#"$k"+r}" ;;
+                    "$base"-*) rev="${v#"$base"-}" ;;
+                esac
+                case "$rev" in
+                    ''|*[!0-9]*) echo "kernel-lines: PKG_${line}_${arch} does not match KVER and a numeric revision" >&2; rc=1 ;;
+                esac
+            elif [ "$arch" = arm64 ] && [ "$v" != PENDING ]; then
+                local rev=""
+                case "$v" in "$k"+r*) rev="${v#"$k"+r}" ;; esac
+                case "$rev" in ''|*[!0-9]*) echo "kernel-lines: PKG_${line}_${arch} does not match KVER and a numeric revision" >&2; rc=1 ;; esac
             fi
         done
         [ "$(ncz_kl_get "KVER_stable_${arch}" 2>/dev/null)" != "$(ncz_kl_get "KVER_next_${arch}" 2>/dev/null)" ] \
             || { echo "kernel-lines: stable and next kernel are identical for $arch" >&2; rc=1; }
     done
+    v="$(ncz_kl_get BOOT_REV_arm64 2>/dev/null)" || v=""
+    case "$v" in r[0-9]*) case "${v#r}" in *[!0-9]*) rc=1 ;; esac ;; *) echo "kernel-lines: invalid BOOT_REV_arm64" >&2; rc=1 ;; esac
     for flavour in desktop server; do
         dl="$(ncz_kl_get "DEFAULT_LINE_${flavour}" 2>/dev/null)" || { echo "kernel-lines: DEFAULT_LINE_${flavour} missing" >&2; rc=1; continue; }
         el="$(ncz_kl_get "EXTRA_LINE_${flavour}" 2>/dev/null)" || { echo "kernel-lines: EXTRA_LINE_${flavour} missing" >&2; rc=1; continue; }

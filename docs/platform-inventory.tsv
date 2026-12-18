@@ -36,6 +36,7 @@ build/test-sky1-mali-only-74.sh	common	-	sky1 7.4 line: Mali-only kernel pin, no
 build/test-priv-xtrace.sh	common	-	the sudo password must never reach an xtrace log
 build/test-publish-release-gitlab.sh	common	-	mocked-curl regression test for tools/publish-release-gitlab.sh (dry run, per-architecture packages and link folders, sha256 verification, layout refusals, idempotent re-run, stable link paths, per-package retention, token handling)
 build/test-release-parity.sh	common	-	mocked GitHub+GitLab regression test for tools/check-release-parity.sh, tools/sync-release-pages.sh and tools/check-release-links.sh (parity diffs, release layout and group order, one release page per forge, gates, retirement, stable links, join script, token handling)
+build/test-remote-release.sh	common	-	dry run of a remote-image release (tools/stage-remote-release.sh): release pages carry NOTES.md and SHA256SUMS and link the images; publishes nothing
 build/test-ncz-cli-basics.sh	common	-	shell-level test for the embedded ncz CLI (parses, help, exit codes, status on non-systemd hosts)
 build/test-ncz-compat-paths.sh	common	-	legacy-path compat contract (fresh symlink, upgrade merge, no-overwrite, idempotence, repair)
 build/test-ncz-cli-embedder.sh	common	-	embedder/model-pull/status wiring for ncz install mnemos (HuggingFace sha256, SQLite backfill, status labels)
@@ -760,7 +761,6 @@ build/test-native-apt-overrides.sh	common	-	native package namespace and archite
 build/test-rescue-network-owner.sh	common	-	container-only actual rescue systemctl ownership fixtures
 build/test-t2-native-packages.sh	amd64	t2	native T2 acquisition, simulation refusal, source cleanup and staged firmware fixtures
 packages/apple-t2-audio-config/	amd64	t2	independent MIT T2 UCM generator, facts, package recipe and route contract tests
-FIX-REPORT.md	common	-	Intel NPU (component D) packaging fix report
 build/check-hook-registration.sh	common	-	gate: every post-install hook is registered in run-all.sh (fails on orphans)
 build/test-installer-disk-labels.sh	common	-	test: human-readable labels in the installer disk selector
 build/lib/magnetar_substrate.py	common	-	Magnetar server substrate selection: parses the d-i keep-manifest, splits kept vs dropped udebs by anna/main-menu load path, and computes the compressed-medium budget used by build/iso/write-usb-image.py
@@ -773,17 +773,6 @@ post-install/lib/ncz-brand.sh	common	-	the one place that names the Magnetar Ser
 build/test-server-branding.sh	common	-	Magnetar Server branding + no component selector on a server medium, desktop strings unchanged: renders every server/desktop string from the real helpers (d-i dialogs, late.sh, os-release/issue/motd, issue.d, rEFInd titles, ESP info line, ncz version) and the gate's installed-system assertion
 build/check-server-codename.sh	common	-	static guard: no non-comment "Cygnus" in Magnetar Server install-path files outside manifests/server-codename-allowlist.tsv (stale rows fail)
 manifests/server-codename-allowlist.tsv	common	-	allow-list for build/check-server-codename.sh with a reason per row
-evidence/UI-STATE-FLOORS-8BF4E6E9.md	common	-	ui-state floor investigation: cadence vs truncation evidence for the 14-state Preview4 capture
-evidence/review-reviewer.json	common	-	ui-state floor: first review verdict (request_changes, superseded by r2/r3)
-evidence/review-reviewer-r2.json	common	-	ui-state floor: second review verdict
-evidence/review-reviewer-r3.json	common	-	ui-state floor: third review verdict (approve)
-evidence/verify-r3-round2-20261130.txt	common	-	round-3 line verification: per-script pass/fail vs base, no regression, one base fix
-evidence/VERIFICATION_REPORT_lane-a-round-4.json	common	-	the lane install-speed round 4 verification report (suite parity on base/head, no regression)
-evidence/VERIFICATION_REPORT_lane-a-round-4-r2.json	common	-	the lane install-speed round 4 r2 verification report (dependency isolation, no regression)
-evidence/VERIFICATION_REPORT_lane-a-round-4-r3.json	common	-	the lane install-speed round 4 r3 verification report (watchdog sleeper capture fix, suite parity)
-reviews/sinty-r1-20261201.verdict.json	common	-	Sinty scheduler wiring review: structured verdict (changes requested) with findings, tests run and not-verified list
-reviews/iride-r1-20261201.verdict.json	common	-	iride app icons: adversarial review verdict (changes_requested) for iride-r2-20261201 at 1420c865, 4 findings
-reviews/fix-pin-coherence-baseline-20261210.verdict.json	common	-	pin-coherence baseline fix: structured review verdict (zoder, non-author)
 build/iso/ncz_ssdt.py	common	-	NPU ACPI SSDT stager: compiles the MS-R1 table from the committed .asl, stages .aml + early CPIO, hard-fails when it cannot (called by write-usb-image.py)
 build/test-no-lan-urls.sh	common	-	HARD RULE: no image carries a LAN URL (writer refusal + shipped-surface scan)
 post-install/58-screensaver-shader.sh	common	-	installs the current black-hole shader + probe tooling (card, flight plans, VT323) over the package
@@ -851,7 +840,6 @@ build/test-substrate-ci-http.sh	common	-	substrate-ci: exercise preflight over r
 build/test-substrate-ci.sh	common	-	substrate-ci: decision core + stage-0 scheduled job (design 7b6d81ce)
 build/test-verify-build-input.sh	common	-	M9: the Python fetch trusts its pin instead of the network
 build/warm-debootstrap-cache.sh	common	-	build: warm the debootstrap cache from a failed run instead of re-running it
-evidence/host-ready/M5-baseproof-20261102.txt	common	-	evidence: M5 host-ready base-proof for the parent commit
 PLAN-FB152.md	common	-	FB152: static gate over post-install scripts
 build/check-kernel-lifecycle.py	common	-	kernel lifecycle gate: pins must equal the promoted CURRENT kernel in assets/kernel/KERNEL-LIFECYCLE, not RETIRED, not below MIN_VERSION
 build/test-kernel-lifecycle.sh	common	-	fixture tests for check-kernel-lifecycle.py (retired, too old, unpromoted, inconsistent pins; real tree)
@@ -886,7 +874,6 @@ build/check-t2-dkms-for-kernels.sh	amd64	-	T2 DKMS coverage check for every inst
 build/check-t2-dkms-modules.sh	mixed	t2	KVM-gate DKMS assertion (ORDER #27(2)/#30(3)): amd64 proves the forced 56-t2-dkms build installed t2smc+t2gmux for the shipped kernel; arm64 asserts its 6 out-of-tree modules (aipu amvx mali_kbase memory_group_manager protected_memory_allocator panthor) via the first-boot probe (SKIP-blacklist is a skip, not a failure)
 build/test-late-t2-force.sh	amd64	t2	proves preseed/late.sh translates the ncz_t2_dkms_force=1 cmdline token into NCZ_T2_DKMS_FORCE=1 via the t2-dkms-force-env marker block (NCZ_CMDLINE_FILE override), tokens are exact matches, other tokens never force
 build/test-ncz-cli-models-catalog.sh	common	-	behavioural tests for ncz models add <url> --sha256 <hex> user-supplied model catalog entries (NG-NC-36)
-evidence/probe/	common	-	per-branch host-ready verification probe records (JSON: branch, base_sha, host, kernel banner, probe_utc, status)
 build/test-bh-flightplan-path.sh	common	-	flight-plan rotate script must search the path hook 58 installs flight-plans.json to (service failed every 5 min on installed images); proven red on the old script
 build/build-ncz-boot-refresh-debs.sh	common	-	builds the ESP refresh and boot install packages
 build/test-esp-power-loss.py	common	-	tests ESP refresh recovery after interrupted writes
@@ -958,11 +945,24 @@ build/restore-deb-setid.py	common	-	re-applies the set-id modes each installed p
 build/test-diagnostics-kernel-banner.sh	common	-	test: install diagnostics record /proc/version ahead of the dmesg tail
 build/test-refind-icon-gate.py	common	-	test: rEFInd icon gate accepts branded absolute icons and rejects stock, missing or relative ones
 build/test-remote-access-select.sh	common	-	proves the installer Remote access selection (ssh/telnet/failsafe): dialog record, late.sh conf precedence and default-on, and that 35/36/37 hooks honour on/off
+build/test-installer-remote-toggle.sh	common	-	proves the single installer remote-access toggle (ncz_remote_access): shared parser drift, both states + precedence, safe pid-only stop, single enforcement tick, watcher agreement, late.sh conf and the component-selector dialog/record
 build/test-extract-kernel-headers.sh	common	-	contract test: the staged kernel headers carry the arch asm-offsets sources and kernel.release matches the pinned kernel
 manifests/other-source-exceptions.tsv	common	-	ledger of packages that come from outside the pinned forky suite (source, pin, reason, review-by), checked against the SBOM accepted-risk rows
 build/check-other-source-exceptions.py	common	-	consistency check of the other-source exceptions ledger against the SBOM accepted-risk rows
 build/test-greetd-locale-pam.sh	common	-	greetd PAM session reads /etc/default/locale (22 hook, idempotent)
+build/kernel-bump.sh	common	-	single entry point: bump a kernel line pin, ledger and manifests together
+build/lib/kernel-bump.py	common	-	kernel-bump implementation (per-arch revision schemes, dpkg-order check)
+build/lib/repin-coherence.sh	common	-	pin/ledger coherence checks shared by kernel-bump and check-pin-coherence
+build/server-pool-closure.py	common	-	offline dependency closure of the Server seeds over the mirror indexes; filtered Server pool
+build/test-boot-refresh-version-order.py	common	-	ncz-boot-refresh version ordering versus dpkg for rc/final kernel names
+build/test-dkms-prep-prebuilt-collision.sh	common	-	dkms-prep hook: prebuilt module collision handling
+build/test-kernel-bump.sh	common	-	tests for kernel-bump
+build/test-pin-coherence-phase.sh	common	-	tests for the pin/ledger coherence phases
+build/test-repin-phase.sh	common	-	tests for the repin coherence phase
 build/test-cix-gpu-kmd-dkms-upgrade.sh	sky1	-	cix-gpu-kmd-dkms +ncz8 upgrade-path test (version override, ABI check wiring)
 build/test-dkms-abi-check.sh	sky1	-	mali DKMS struct-size ABI check test (ncz-dkms-abi-check.sh)
-build/test-dkms-prep-prebuilt-collision.sh	sky1	-	79-dkms-prep prebuilt-module collision test
 build/test-ncz-performance-mode-gpu-pin.sh	sky1	-	ncz-performance-mode GPU pin ordering and readback test (Mali devfreq, never NPU)
+.public-hygiene-ignore	common	-	paths the public hygiene scan skips (vendored kernel sources)
+THIRD-PARTY-NOTICES.md	common	-	third-party license notices
+build/check-layer-duplicates.py	common	-	squashfs layer duplicate-file check and prune manifest
+build/check-payload-published.py	common	-	release gate: payload uploaded and reachable before the KVM gate

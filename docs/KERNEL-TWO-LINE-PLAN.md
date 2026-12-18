@@ -1,5 +1,7 @@
 # Two kernel lines: design and gap inventory
 
+The standard update procedure is in [Kernel update pipeline](KERNEL-UPDATE-PIPELINE.md).
+
 ## Target behavior
 
 This is a design inventory only. It records the requested model: 7.3.5 stable plus the 7.4 edge entry, with recovery fixed to 7.3.5. “Edge” is a boot-menu label only; it must not create or imply an apt edge channel. Both architectures need both lines: amd64 `7.x-t2-ncz`, arm64 `7.x-sky1-ncz`.
@@ -87,3 +89,18 @@ The ESP refresh and apt path must map a package event to a line, not to an abstr
 ## Per-kernel release checklist
 
 For every architecture and each of the stable and 7.4 lines, require a single declared KVER/build revision shared by the image package, headers package, modules archive/tree, module symbols/config, initramfs, boot image/EFI assets and manifest. Record package versions and SHA-256 for every artifact, source/base reference and patch-series provenance without inferring unrecorded patch facts, build toolchain/host class, vermagic and ABI results, DKMS/overlay build results, and KVM boot-gate evidence. Verify the kernel release string is identical across artifacts; headers and `Module.symvers` correspond to the same build; every module's vermagic/ABI matches that KVER; initramfs and boot entry reference that KVER; package and manifest hashes match staged files. Separately pin and record the 7.3.5 installer/recovery build and prove normal line promotions do not change its partition or boot entry.
+
+## Package revision policy (2026-12-16)
+
+Both architectures use `<KVER>+rN` for final releases from 7.4.0, restarting
+at r1 per KVER and increasing within that KVER. Sky1 release candidates and
+7.3.x retain the historical global sequence, and all published pins and
+records remain valid. Sky1 staging directories use the image revision, for
+example `r1-7.4.0-sky1-ncz-20261216`.
+
+The shared cixmini-boot package has an independent monotonic revision in
+`BOOT_REV_arm64`, mirrored in the boot-refresh KERNEL-LINES copy. The image
+transition from rc7 r321 to final r1 advances boot from 1.9+r321 to 1.9+r322;
+the next image revision r2 advances it to 1.9+r323. Modern Sky1 final debs
+use the arm64 base.pin snapshot epoch; historical frozen cases remain intact.
+See [Kernel update pipeline](KERNEL-UPDATE-PIPELINE.md) for the bump workflow.

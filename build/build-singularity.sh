@@ -259,7 +259,7 @@ bash /ncz-build/apt-sim-zero-removals.sh /work/tmp/apt-sim.log \
     libglib2.0-bin \
     valac meson ninja-build pkg-config gettext \
     libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev \
-    libgtk-4-1 xvfb xauth \
+    libgtk-4-1 libgtk-4-bin xvfb xauth \
     libwayland-dev wayland-protocols \
     libvte-2.91-gtk4-dev libgtksourceview-5-dev \
     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
@@ -267,7 +267,7 @@ bash /ncz-build/apt-sim-zero-removals.sh /work/tmp/apt-sim.log \
     libpulse-dev libpolkit-gobject-1-dev libpolkit-agent-1-dev \
     libjson-glib-dev libpeas-2-dev libpipewire-0.3-dev \
     libgee-0.8-dev libsoup-3.0-dev libenchant-2-dev \
-    libgirepository-1.0-dev gobject-introspection \
+    libgirepository-1.0-dev libgirepository1.0-dev gobject-introspection gir1.2-upowerglib-1.0 \
     libupower-glib-dev \
     libatspi2.0-dev libcmocka-dev libdbusmenu-glib-dev libfontconfig-dev \
     libglib2.0-dev libgudev-1.0-dev libinput-dev libnm-dev \
@@ -297,6 +297,7 @@ bash /ncz-build/apt-sim-zero-removals.sh /work/tmp/apt-sim.log \
     libdisplay-info-dev \
     libseat-dev \
     libliftoff-dev \
+    flex bison help2man \
     cmake libcups2-dev libfuse3-dev libges-1.0-dev libgles-dev \
     libgnutls28-dev libharfbuzz-dev liblcms2-dev libsqlite3-dev zlib1g-dev \
     libgphoto2-dev libtiff-dev libwebp-dev \
@@ -344,6 +345,7 @@ if ! ls /usr/share/vala*/vapi/cups.vapi >/dev/null 2>&1; then
     export VALAFLAGS="--vapidir=/work/caches/vapi"
     echo "    NOTE: stub cups.vapi at /work/caches/vapi (no distro binding exists)"
 fi
+
 
 # vetro host tool (UI .vetro -> .ui transpiler). Go 1.24+.
 if [ "$NCZ_SINGULARITY_TRACK_HEAD" = 1 ]; then
@@ -542,6 +544,10 @@ if [ -z "${SINGULARITY_SOURCE_DIR:-}" ]; then
 python3 - <<'PY_NCZ_SHELL'
 import sys
 f = "subprojects/singularity-shell/src/core/main.vala"
+import os
+if not os.path.exists(f):
+    # Foundation shell (upstream 906245c, 2026-12-12): the Vala sources moved to legacy/, nothing to patch
+    print("    shell: no Vala main.vala (Foundation shell), launcher-popup fix not applicable"); raise SystemExit(0)
 s = open(f, encoding="utf-8").read()
 if "Close the launcher popup first" in s:
     print("    shell: launcher-popup fix already present"); raise SystemExit(0)
@@ -602,6 +608,27 @@ fi
 if grep -q "subproject('"'"'singularity-edit'"'"')" meson.build; then
     sed -i "/subproject('"'"'singularity-edit'"'"')/d" meson.build
     echo "    NOTE: singularity-edit skipped (tree-sitter vendor build fails under this GCC, unrelated to NCZ patches)"
+fi
+# SIT payloads (2026-12-12): apps that need a web view hard-require sit-web-view (Fotone, the WebKit
+# build upstream ships as webkitgtk-prebuilt in singularityos-lab/os) or the stock webkitgtk-6.0, which
+# cannot be mixed with SIT. NCZ has neither, so those apps are left out of a SIT payload and listed.
+if grep -q "dependency(.sit-1" subprojects/libsingularity/meson.build 2>/dev/null; then
+    for _mb in $(grep -l -E "dependency\(.(sit-web-view|webkitgtk-6\.0|vte-2\.91-gtk4).\)" subprojects/*/meson.build 2>/dev/null); do
+        _sp="$(basename "$(dirname "$_mb")")"
+        if grep -q "subproject(.$_sp.)" meson.build; then
+            sed -i "/subproject(.$_sp.)/d" meson.build
+            echo "    NOTE: $_sp skipped (needs a SIT web engine or SIT-built VTE; neither is in the payload build)"
+            echo "$_sp" >> /work/skipped-web-apps.txt
+        fi
+        # apps listed in apps.txt (the superproject foreach over app_entries) go the same way
+        for _lst in apps.txt apps.local.txt; do
+            if [ -f "$_lst" ] && grep -q "^$_sp[[:space:]]" "$_lst"; then
+                sed -i "/^$_sp[[:space:]]/d" "$_lst"
+                echo "    NOTE: $_sp skipped (needs sit-web-view/webkitgtk; removed from $_lst)"
+                echo "$_sp" >> /work/skipped-web-apps.txt
+            fi
+        done
+    done
 fi
 # The Makefile pulls the same bootstrap in independently of meson:
 #   Makefile:8   $(BUILD_DIR)/build.ninja: | gesture-runtime
@@ -697,6 +724,107 @@ fi
 # singularity-shell dropped its own iride option (the motion moved to
 # libsingularity:iride; pin da25158 has none), and meson refuses an unknown
 # subproject option, so pass it only when the pinned shell still defines it.
+# SIT (libsit-1), 2026-12-12: upstream libsingularity and the shell now depend on
+# sit-1 instead of gtk4, and the superproject Makefile builds subprojects/sit
+# only AFTER the top-level meson setup, which therefore cannot find sit-1.pc.
+# Build and stage SIT first (options as in the superproject Makefile), put
+# it in the disposable container prefix so pkg-config and the loader find it,
+# and merge the staged SIT into the payload after the main install. Pins from
+# before the SIT switch (libsingularity still on gtk4) skip all of this.
+NCZ_SIT_STAGE=""
+# Foundation SDK (2026-12-12): sit/meson.build runs foundationc-selfhost since sit 1d3fa5d
+# (2026-12-08). The host passes an unpacked upstream SDK (NCZ_FOUNDATION_SDK, mounted
+# read-only) and its bin/ goes on PATH; pinned tarballs live in the build store build-inputs
+# store (foundation/<version>/). SITs before 1d3fa5d ignore it.
+if [ -n "${NCZ_FOUNDATION_BIN:-}" ]; then
+    export PATH="$NCZ_FOUNDATION_BIN:$PATH"
+    echo "    Foundation: $(foundationc --version)"
+fi
+if grep -q "dependency(.sit-1" subprojects/libsingularity/meson.build 2>/dev/null && [ -f subprojects/sit/meson.build ]; then
+    # The superproject Makefile SIT_OPTIONS predate the SIT rename (it passes the
+    # removed -Dx11-backend), so the options are repeated here and only those
+    # the pinned SIT still defines are passed.
+    NCZ_SIT_ARGS=""
+    for _o in wayland-backend=true broadway-backend=false media-gstreamer=enabled print-cups=enabled colord=enabled vulkan=enabled introspection=enabled documentation=false screenshots=false man-pages=false build-demos=false build-testsuite=false build-examples=false build-tests=false; do
+        grep -q "option(.${_o%%=*}." subprojects/sit/meson.options 2>/dev/null && NCZ_SIT_ARGS="$NCZ_SIT_ARGS -D$_o"
+    done
+    NCZ_GLIB_MINOR="$(pkg-config --modversion glib-2.0 | cut -d. -f2)"
+    rm -rf build-sit gsv-build
+    # sit-host-compat.h pins old glibc symbol versions and clamps GLib to the host. SIT before the
+    # Foundation port took it through CFLAGS. Since sit 1d3fa5d the Foundation runtime (compiled with
+    # the same compiler command) defines _GNU_SOURCE/_POSIX_C_SOURCE itself under -Werror, so a
+    # preincluded features.h breaks it ("_POSIX_C_SOURCE redefined"). The payload is built and run on
+    # the same Debian release, so with foundationc on PATH the header is not passed.
+    if command -v foundationc-selfhost >/dev/null 2>&1 && grep -rqs --include=meson.build foundationc subprojects/sit; then
+        NCZ_SIT_CFLAGS="-DSIT_GLIB_MINOR=$NCZ_GLIB_MINOR"
+    else
+        NCZ_SIT_CFLAGS="-include $PWD/scripts/sit-host-compat.h -DSIT_GLIB_MINOR=$NCZ_GLIB_MINOR"
+    fi
+    # SIT bundles CRoaring, whose AVX-512 paths are runtime-dispatched but still put zmm code in the .so; the
+    # amd64 payload carries none (AVX-512 gate), so build the bundled copy without them.
+    NCZ_SIT_CFLAGS="$NCZ_SIT_CFLAGS -DCROARING_COMPILER_SUPPORTS_AVX512=0"
+    CFLAGS="$NCZ_SIT_CFLAGS" LDFLAGS=-lm \
+        meson setup build-sit subprojects/sit --prefix="'"$PREFIX"'" --libdir=lib --buildtype=release --wrap-mode=nofallback $NCZ_SIT_ARGS
+    xvfb-run -a meson compile -C build-sit
+    rm -rf "$PWD/build-sit/stage"
+    DESTDIR="$PWD/build-sit/stage" meson install -C build-sit --quiet
+    NCZ_SIT_STAGE="$PWD/build-sit/stage"
+    [ -f "$NCZ_SIT_STAGE'"$PREFIX"'/lib/pkgconfig/sit-1.pc" ] || { echo "ERROR: make sit did not stage sit-1.pc" >&2; exit 1; }
+    mkdir -p "'"$PREFIX"'"
+    cp -a "$NCZ_SIT_STAGE'"$PREFIX"'/." "'"$PREFIX"'/"
+    export PKG_CONFIG_PATH="'"$PREFIX"'/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    export LD_LIBRARY_PATH="'"$PREFIX"'/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    # SIT ships sit-1.vapi under share/vala/vapi (introspection stays off), which valac
+    # finds through XDG_DATA_DIRS.
+    export XDG_DATA_DIRS="'"$PREFIX"'/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    echo "    SIT staged: $(ls "$NCZ_SIT_STAGE'"$PREFIX"'/lib" | grep -c "libsit") libsit files, sit-1.pc $(grep -m1 ^Version "'"$PREFIX"'/lib/pkgconfig/sit-1.pc")"
+    # Upstream answer to the Gdk/Gsk vapi double definition (singularityos-lab/os, d4a18ac,
+    # buildroot-source-patches 0031 and 0032, measured 2026-12-12): Vala sees only the Sit
+    # namespace because (a) the C libraries libsingularity uses on top of the toolkit are
+    # rebuilt against SIT with sit-migrate (gtksourceview, with a pixbuf patch) and (b) Vala
+    # carries a patch that looks up Sit.Widget for the widget base type. Same here: Vala
+    # 0.56.18 (0.56.19 turned brightness_manager.vala:213 into an error) plus that patch,
+    # built from the pinned tarball, and gtksourceview 5.18.0 moved to SIT. Both tarballs
+    # and the two patches are pinned by sha256; the patches live in assets/singularity/sit-stack/.
+    NCZ_VALA_VER=0.56.18; NCZ_VALA_SHA=f2affe7d40ab63db8e7b9ecc3f6bdc9c2fc7e3134c84ff2d795f482fe926a382
+    NCZ_GSV_VER=5.18.0;   NCZ_GSV_SHA=051a78fe38f793328047e5bcd6d855c6425c0b480c20d9432179e356742c6ac0
+    _ncz_src_dir="$PWD"
+    mkdir -p /work/caches/sit-stack && cd /work/caches/sit-stack
+    curl -fsSL -o vala.tar.xz "https://download.gnome.org/sources/vala/0.56/vala-$NCZ_VALA_VER.tar.xz"
+    echo "$NCZ_VALA_SHA  vala.tar.xz" | sha256sum -c -
+    curl -fsSL -o gsv.tar.xz "https://download.gnome.org/sources/gtksourceview/${NCZ_GSV_VER%.*}/gtksourceview-$NCZ_GSV_VER.tar.xz"
+    echo "$NCZ_GSV_SHA  gsv.tar.xz" | sha256sum -c -
+    rm -rf vala-src gsv-src; mkdir vala-src gsv-src
+    tar -xJf vala.tar.xz -C vala-src --strip-components=1
+    tar -xJf gsv.tar.xz -C gsv-src --strip-components=1
+    (cd vala-src && patch -p1 < /ncz-sit-stack/vala-0001-sit-namespace.patch >/dev/null &&         ./configure --prefix=/work/caches/vala --disable-valadoc --disable-docs >/work/caches/sit-stack/vala-conf.log 2>&1 &&         make -j"$(nproc)" >/work/caches/sit-stack/vala-make.log 2>&1 && make install >/dev/null 2>&1)
+    export PATH="/work/caches/vala/bin:'"$PREFIX"'/bin:$PATH"
+    echo "    Vala for SIT: $(valac --version)"
+    # Foundation Build (the `foundation` CLI singularity-session and -calculator call from meson), built
+    # from the commit singularityos-lab/os pins, with the SDK compiler; tarball pinned by sha256. It resolves
+    # the packages a project needs from the Foundation registry by the digests the project lock pins.
+    if command -v foundationc >/dev/null 2>&1 && ! command -v foundation >/dev/null 2>&1; then
+        NCZ_FB_REV=ee67004c81394a2da46616a199ea145635c2deac; NCZ_FB_SHA=cc7a8600e3e0cf77d0675cf5a37c42577d5ddb3efb64cf3e037ec81d2caf65ae
+        curl -fsSL -o fb.tar.gz "https://github.com/mirkobrombin/foundation-build/archive/$NCZ_FB_REV.tar.gz"
+        echo "$NCZ_FB_SHA  fb.tar.gz" | sha256sum -c -
+        rm -rf fb-src; mkdir fb-src; tar -xzf fb.tar.gz -C fb-src --strip-components=1
+        (cd fb-src && HOME=/work/caches/sit-stack/fbhome FOUNDATION_BUILD_CACHE=/work/caches/sit-stack/fbcache \
+            foundationc build . -o /work/caches/vala/bin/foundation >/work/caches/sit-stack/fb-build.log 2>&1)
+        echo "    Foundation Build: $(command -v foundation)"
+    fi
+    (cd gsv-src && patch -p1 < /ncz-sit-stack/gtksourceview-0001-pixbuf.patch >/dev/null)
+    sit-migrate gsv-src >/dev/null
+    meson setup gsv-build gsv-src --prefix="'"$PREFIX"'" --libdir=lib --buildtype=release \
+        -Dintrospection=enabled -Dvapi=true -Dbuild-testsuite=false -Dsysprof=false -Ddocumentation=false
+    meson compile -C gsv-build
+    DESTDIR="$NCZ_SIT_STAGE" meson install -C gsv-build --quiet
+    cp -a "$NCZ_SIT_STAGE'"$PREFIX"'/." "'"$PREFIX"'/"
+    # sit-migrate and its tables are build-only; they do not ship in the payload
+    rm -f "$NCZ_SIT_STAGE'"$PREFIX"'/bin/sit-migrate"; rm -rf "$NCZ_SIT_STAGE'"$PREFIX"'/share/sit-1/migrate"
+    [ -f "'"$PREFIX"'/share/vala/vapi/gtksourceview-5.vapi" ] || { echo "ERROR: SIT-native gtksourceview vapi missing" >&2; exit 1; }
+    echo "    gtksourceview $NCZ_GSV_VER built against SIT"
+    cd "$_ncz_src_dir"
+fi
 SHELL_IRIDE_OPT=""
 if grep -qw iride subprojects/singularity-shell/meson_options.txt 2>/dev/null; then
     SHELL_IRIDE_OPT="-Dsingularity-shell:iride=enabled"
@@ -707,6 +835,7 @@ if grep -q lock_framesrc subprojects/singularity-shell/meson_options.txt 2>/dev/
 # illegal instruction on every Intel T2 test host (no AVX-512), and one built on an arm64 build host (Apple M) would carry the
 # features of that CPU onto the Sky1 boards. The baseline model is the generic x86_64 or aarch64 target, valid on every shipped board.
     meson setup build --prefix='"$PREFIX"' --libdir=lib --buildtype=release \
+        ${NCZ_SINGULARITY_APPS:+-Dapps=$NCZ_SINGULARITY_APPS} \
         -Dlibsingularity:zig-cpu=baseline \
         -Dlibsingularity:iride=enabled \
         ${SHELL_IRIDE_OPT:+"$SHELL_IRIDE_OPT"} \
@@ -715,6 +844,7 @@ if grep -q lock_framesrc subprojects/singularity-shell/meson_options.txt 2>/dev/
 else
     echo "    NOTE: singularity-shell has no lock_framesrc option (queue patch 0014 not applied); lock-saver plan inert"
     meson setup build --prefix='"$PREFIX"' --libdir=lib --buildtype=release \
+        ${NCZ_SINGULARITY_APPS:+-Dapps=$NCZ_SINGULARITY_APPS} \
         -Dlibsingularity:zig-cpu=baseline \
         -Dlibsingularity:iride=enabled \
         ${SHELL_IRIDE_OPT:+"$SHELL_IRIDE_OPT"} \
@@ -742,7 +872,16 @@ if [ -f Makefile ] && grep -q LABWC_BUILD Makefile; then
     # `meson install` put nothing at $PREFIX. Pass the payload prefix and the
     # relative localstatedir this payload has always used (state stays inside
     # $PREFIX; the tarball carries only $PREFIX).
-    xvfb-run -a make compile DEPLOY_PREFIX='"$PREFIX"' \
+    # SIT_ENABLED= : SIT was already built and staged above (the Makefile sit target would
+    # reconfigure it with the removed -Dx11-backend option and without -D_GNU_SOURCE, which the
+    # Foundation runtime compiled through the same CFLAGS needs).
+    # The SIT-side Vala (own prefix, not the distro one) has no upower-glib binding; the tree ships one.
+    if [ -d /work/caches/vala/share ] && [ -f subprojects/libsingularity/src/vapi/upower-glib.vapi ]; then
+        _vv=$(ls -d /work/caches/vala/share/vala-*/vapi | head -1)
+        cp subprojects/libsingularity/src/vapi/upower-glib.vapi "$_vv/"
+        echo "    NOTE: upower-glib.vapi added to the SIT-side Vala vapi dir"
+    fi
+    xvfb-run -a make compile DEPLOY_PREFIX='"$PREFIX"' ${NCZ_SIT_STAGE:+SIT_ENABLED=} ${NCZ_SINGULARITY_APPS:+APPS=$NCZ_SINGULARITY_APPS} \
         PREFIX_OPTIONS="-Dprefix='"$PREFIX"' -Dlibdir=lib -Dlocalstatedir=var"
 else
     xvfb-run -a ninja -C build
@@ -764,6 +903,10 @@ fi
 # Install into the DESTDIR stage.
 rm -rf /work/stage
 DESTDIR=/work/stage xvfb-run -a meson install -C build
+if [ -n "$NCZ_SIT_STAGE" ]; then
+    cp -a "$NCZ_SIT_STAGE'"$PREFIX"'/." "/work/stage'"$PREFIX"'/"
+    echo "    SIT merged into the payload stage"
+fi
 
 # labwc is a separate Meson project.  `make install` in the desktop tree is a
 # host-deployment helper and does not reliably honour DESTDIR, so it can leave
@@ -1029,6 +1172,8 @@ CE_ARGS=(--rm --network="$CONTAINER_NETWORK" -v "$OUT":/out \
 # freezes (build/patch-singularity-scenefx.sh honours it). Unset -> the helper
 # resolves labwc's scenefx.wrap revision itself.
 [ -n "${NCZ_SCENEFX_SHA:-}" ] && CE_ARGS+=(-e NCZ_SCENEFX_SHA="$NCZ_SCENEFX_SHA")
+# Which bundled apps to build (meson -Dapps: all, core, essential). Default: the superproject default (all).
+[ -n "${NCZ_SINGULARITY_APPS:-}" ] && CE_ARGS+=(-e NCZ_SINGULARITY_APPS="$NCZ_SINGULARITY_APPS")
 if [ "$TRACK_HEAD" != 1 ]; then
     CE_ARGS+=(-v "$PINS_FILE":/ncz-pins.tsv:ro -e NCZ_SINGULARITY_PINS=/ncz-pins.tsv)
     # Host-refreshed mirror at an explicitly computed path, mounted read-only
@@ -1059,6 +1204,13 @@ fi
 if "$CE" --version 2>/dev/null | grep -qi podman && [ "$(getenforce 2>/dev/null)" = Enforcing ]; then
     CE_ARGS+=(--security-opt label=disable)
     echo "   note: SELinux enforcing -- adding --security-opt label=disable for the /out mount"
+fi
+if [ -d "$REPO_ROOT/assets/singularity/sit-stack" ]; then
+    CE_ARGS+=(-v "$REPO_ROOT/assets/singularity/sit-stack":/ncz-sit-stack:ro)
+fi
+if [ -n "${NCZ_FOUNDATION_SDK:-}" ]; then
+    [ -x "$NCZ_FOUNDATION_SDK/bin/foundationc" ] || { echo "ERROR: NCZ_FOUNDATION_SDK=$NCZ_FOUNDATION_SDK has no bin/foundationc" >&2; exit 1; }
+    CE_ARGS+=(-v "$NCZ_FOUNDATION_SDK":/opt/foundation:ro -e NCZ_FOUNDATION_BIN=/opt/foundation/bin)
 fi
 if [ -n "$SRC_DIR" ]; then
     CE_ARGS+=(-v "$SRC_DIR":/src:ro -e SINGULARITY_SOURCE_DIR=/src)

@@ -143,19 +143,10 @@ for line in stable next; do
     done
 done
 
-# cixmini-boot: build-kernel-debs.sh builds it at 1.9+r<next revision> and the
-# versioned image debs Depend on it (>= CIXMINI_BOOT_MIN_VER). A set without it
-# (or with a stale one) must never be reused. Derive the revision exactly as
-# the builder does: the trailing +rNNN of PKG_next_arm64.
-next_pkgver="$(ncz_kl_pkg next arm64)" || { echo "FATAL: cannot resolve PKG for next/arm64" >&2; exit 2; }
-next_rev=""
-case "$next_pkgver" in *+r[0-9]*) next_rev="${next_pkgver##*+r}" ;; esac
-case "$next_rev" in *[!0-9]*) next_rev="" ;; esac
-if [ -z "$next_rev" ]; then
-    echo "FATAL: PKG_next_arm64 ($next_pkgver) carries no +rNNN revision; cannot derive the cixmini-boot version" >&2
-    exit 2
-fi
-boot_ver="1.9+r${next_rev}"
+# The boot transition package has its own monotonic revision.
+boot_rev="$(ncz_kl_get BOOT_REV_arm64)" || { echo "FATAL: missing BOOT_REV_arm64" >&2; exit 2; }
+case "$boot_rev" in r[0-9]*) case "${boot_rev#r}" in *[!0-9]*) exit 2 ;; esac ;; *) exit 2 ;; esac
+boot_ver="1.9+${boot_rev}"
 boot_deb="$DEB_DIR/cixmini-boot_${boot_ver}_arm64.deb"
 expected="${expected}cixmini-boot_${boot_ver}_arm64.deb "
 if [ ! -f "$boot_deb" ]; then

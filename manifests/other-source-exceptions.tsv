@@ -1,0 +1,14 @@
+# manifests/other-source-exceptions.tsv -- ledger of every package the image needs (or is
+# waiting for) from a source OTHER than the pinned forky snapshot: sid, trixie-security,
+# backports, rebuilt-from-source. Companion to manifests/sid-exceptions.tsv (installer
+# substrate udebs authorized by exact sha256) and manifests/vendor-debs.tsv (third-party debs).
+#
+# state: pending  = installed version is the forky one, a fixed build exists only in the wanted
+#                   source; the SBOM gate is passed through build/sbom-accepted-risk.tsv until it
+#                   is pulled or forky catches up.
+#        pulled   = the wanted-source build is installed (exact version in installed_version).
+# Resolution: when forky provides wanted_version (or later) drop the row and the matching
+# accepted-risk rows and re-pin; otherwise pull it from wanted_source at the next base rebuild.
+# build/check-other-source-exceptions.py fails on an accepted-risk row naming sid/forky that has
+# no row here, and on an expired review_by.
+package	installed_version	wanted_source	wanted_version	state	findings	review_by

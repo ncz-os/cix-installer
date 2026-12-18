@@ -471,3 +471,13 @@ exist and is not marked PENDING with a measure id.
 - The values a build depends on -- the current snapshot, the kernel packaging
   revision, the rootfs tarball hashes -- are operator decisions and are named
   in [BUILD-DECISIONS-NEEDED.md](BUILD-DECISIONS-NEEDED.md), not here.
+
+## Private ledgers
+
+The per-package accepted-risk list (`build/sbom-accepted-risk.tsv`) and the
+other-source ledger (`manifests/other-source-exceptions.tsv`) are kept outside
+this repository because they describe unpatched packages. The repo carries
+header-only stubs. `build/sbom-gate.sh` and `build/check-other-source-exceptions.py`
+read the real files from `NCZ_PRIVATE_LEDGER_DIR` (or, when that is unset, the
+directory named on the first line of `~/.config/ncz/private-ledger-dir`) and fall back
+to the stubs, so a clean public checkout accepts no known issue.
