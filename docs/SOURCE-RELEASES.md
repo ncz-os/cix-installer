@@ -293,6 +293,17 @@ that source available to anyone who received those binaries.
 
 ---
 
+## Kernel corresponding source: Sky1 7.3.10 and 7.4.0
+
+| Package | Upstream base | Complete patched source tree |
+|---|---|---|
+| `linux-image-7.3.10-sky1-ncz` and `linux-headers-7.3.10-sky1-ncz` `7.3.10-sky1-ncz+r322` | stable `v7.3.10`, commit `ea5adf2e9e933a41805de530979d773340ee0cc0` | [`ncz-os/linux-cix`](https://gitlab.com/ncz-os/linux-cix) tag `kernel-sky1-7.3.10-ncz-r322-src`, commit `d20b6c3e2a74745922642d45bb8d67e53b6e7429` |
+| `linux-image-7.4.0-sky1-ncz` and `linux-headers-7.4.0-sky1-ncz` `7.4.0-sky1-ncz+r1` | stable `v7.4`, commit `87b69755cfd30f028f8f8822a7f1ea88036f7d88` | [`ncz-os/linux-cix`](https://gitlab.com/ncz-os/linux-cix) tag `kernel-sky1-7.4.0-ncz-r1-src`, commit `85bf35bb3d49a7dee21d60093d558fec43c2a019` |
+
+The same tags are on the [GitHub mirror](https://github.com/ncz-os/linux-cix).
+The configuration of each build is installed by the image package as
+`/boot/config-<kernel release>`. License: GPL-2.0.
+
 ## Requesting source
 
 Everything in the source tables above is downloadable without an account. If
