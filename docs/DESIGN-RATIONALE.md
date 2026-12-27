@@ -4,8 +4,8 @@
 
 # NCZ-OS 26.7 — Design Rationale
 
-> Measurements below are from 26.7. Preview 5 ships two kernel lines per architecture (7.3.8 and 7.4.0-rc6). Sky1 uses Mali only. See
-> [releases/26.10-cygnus-preview5.md](releases/26.10-cygnus-preview5.md).
+> Measurements below are from 26.7. Preview 6 ships two kernel lines per architecture (7.3.10 and 7.4.0). Sky1 uses Mali only. See
+> [releases/26.10-cygnus-preview6.md](releases/26.10-cygnus-preview6.md).
 
 Why this distribution is built the way it is: the GPU stack, the media and
 codec path, the desktop, networking, the base distribution, and the initramfs.

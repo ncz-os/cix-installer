@@ -2,7 +2,7 @@
 
 # NCZ-OS 26.10 "Cygnus" — Preview 6
 
-> **Preview 6 is not yet confirmed on real hardware.** No Preview 6 image has been installed or booted on a physical machine. It passed the virtual-machine checks listed below. [Preview 5](https://gitlab.com/ncz-os/cix-installer/-/blob/main/docs/releases/26.10-cygnus-preview5.md) stays available, and is the build to use if you need one that has run on hardware.
+> **Preview 6 is the current release and is confirmed on hardware:** amd64 on an Apple T2 MacBook and on an Intel laptop with NVIDIA graphics, and arm64 on a Radxa Orion O6N. It supersedes [Preview 5](https://gitlab.com/ncz-os/cix-installer/-/blob/main/docs/releases/26.10-cygnus-preview5.md).
 
 Preview 6 uses Debian Testing (Forky), package snapshot of December 26, 2026. Choose arm64 for CIX Sky1 or amd64 for Intel/AMD PCs and Apple T2 Macs. There is one installer image per architecture. You choose **Desktop** (the Singularity desktop) or **Server** (Magnetar, console only) in the first installer dialog.
 
@@ -61,11 +61,10 @@ Each image carries two kernels. The first row is the kernel the machine boots by
 ## How this preview was checked
 
 - **Virtual machines:** both images passed the automated virtual-machine gate, including the installer walk-through, installs on ext4 and btrfs, and a reinstall. The SBOM, secret-scan, provenance and layer checks also passed.
-- **Hardware:** **no Preview 6 image has been tried on a physical machine.** The NCZ Screensavers 0.8.46 package on its own was run on a Radxa Orion O6N with the Mali driver, where six screensavers drew and animated; that was not a Preview 6 installation.
+- **Hardware:** Preview 6 is confirmed on hardware: amd64 on an Apple T2 MacBook and on an Intel laptop with NVIDIA graphics, and arm64 on a Radxa Orion O6N.
 
 ## Known issues and limits
 
-- Not confirmed on hardware (see above).
 - Apple T2 MacBooks: system sleep is off by default.
 
 ## Not in this release

@@ -15,11 +15,13 @@ are not maintained.
 ## 26.10 "Cygnus" Preview 6 (2026-12-27)
 
 One converged online installer image per architecture, build `2026.12.27-51052b87c`
-for amd64 and arm64, on Linux 7.3.10 and 7.4.0. Not yet confirmed on real
-hardware; Preview 5 stays available. See the full notes:
+for amd64 and arm64, on Linux 7.3.10 and 7.4.0. Confirmed on hardware:
+amd64 on an Apple T2 MacBook and on an Intel laptop with NVIDIA graphics, and arm64 on a Radxa Orion O6N. See the full notes:
 [26.10-cygnus-preview6.md](releases/26.10-cygnus-preview6.md).
 
 ## 26.10 "Cygnus" Preview 5 (2026-12-12)
+
+Superseded by Preview 6.
 
 One converged online installer image per architecture,
 `ncz-os-amd64-20261212-f44e5d7d4-converged.img` (build `2026.12.12-f44e5d7d4`) and
