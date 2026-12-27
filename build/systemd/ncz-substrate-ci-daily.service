@@ -1,0 +1,21 @@
+[Unit]
+Description=NCZ automatic substrate CI (daily, read-only proposal)
+Documentation=file:docs/automatic-substrate-ci.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Host-specific paths come from the environment file, not from the unit: the
+# same unit works on any build host. %h and defaults live in ExecStart, where
+# systemd expands specifiers (EnvironmentFile is read literally).
+EnvironmentFile=-/etc/ncz/substrate-ci.env
+# The clone path defaults to %h/Projects/cix-installer and can be overridden
+# with NCZ_SUBSTRATE_CI_REPO in the env file.
+ExecStart=:/bin/bash -c 'repo=${NCZ_SUBSTRATE_CI_REPO:-$1}; if ! cd -- "$repo" 2>/dev/null || ! [ -r build/substrate-ci-daily.sh ]; then echo "substrate-ci-daily: REFUSED: no CI checkout at $repo" >&2; exit 3; fi; exec bash build/substrate-ci-daily.sh' _ "%h/Projects/cix-installer"
+# A refused run (build running, low disk) exits 3; that is a refusal, not a
+# failure of the unit -- the journal carries the reason.
+SuccessExitStatus=0 3
+TimeoutStartSec=6h
+# Never let a stuck run hold the busy marker forever.
+RuntimeMaxSec=6h

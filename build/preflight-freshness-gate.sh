@@ -436,6 +436,7 @@ check_amd64_line() {
             _rel="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("staging_pool_relative") or "")' assets/kernel/amd64-stable-manifest.json 2>/dev/null || true)"
         fi
         if [ -n "$_rel" ]; then
+            _rel="${_rel#yocto-shared/}"
             _cands=("$KERNEL_STAGING_DIR/${_rel#kernel-staging/}")
         fi
         for _d in "${_cands[@]}"; do
@@ -574,9 +575,8 @@ if [ -d "$KERNEL_STAGING_DIR" ]; then
     while IFS= read -r d; do
         [ -n "$d" ] || continue
         case "$(basename "$d")" in
-            # amd64: the single unified 7.3 line
-            # (2026-10-05). amd64-edge-* was retired.
-            amd64-stable-*) ;;
+            # amd64: both versioned kernel lines.
+            amd64-stable-*|amd64-next-*) ;;
             # arm64: the single live namespace -- r<N>-<kver>-sky1-ncz-<date>.
             # Allow board-specific suffixes in the kernel payload name.
             r[0-9]*-*-sky1-ncz*) ;;
@@ -601,7 +601,7 @@ EOF
     if [ -n "$orphans" ]; then
         echo "[3] FAIL: kernel-staging holds build(s) under a prefix nothing consumes:"
         for o in $orphans; do echo "          $o"; done
-        echo "          The amd64 branch globs amd64-stable-*;"
+        echo "          The amd64 staging script recognizes amd64-stable-* and amd64-next-*;"
         echo "          the arm64 branch globs r<digit>*-*-sky1-ncz*. Anything else"
         echo "          will NEVER be staged into an image."
         echo "          Rename to the correct line prefix, or republish with"

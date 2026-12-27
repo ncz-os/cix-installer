@@ -125,6 +125,32 @@ _long=$(printf '%s\n' "$ST" | awk 'length($0) > 61')
 [ "$(printf '%s\n' "$ST" | grep -c "^$SRV - ")" = "$(printf '%s\n' "$ST" | grep -c .)" ] && ok "every server title starts '$SRV - '" || bad "server titles: $ST"
 printf '%s\n' "$DT" | grep  "^\[6/8\] $DESK_LABEL - select the TARGET DISK (it will be ERASED)$" >/dev/null && ok "desktop disk title unchanged" || bad "desktop titles: $DT"
 
+# The numbered screens after the options page count up without a gap or a repeat on every medium: the real title
+# expressions of disk-fs-chooser.sh, in the order the operator sees them.
+mkdir -p "$W/conv"; echo converged > "$W/conv/MEDIUM_VARIANT"
+_dfs="$ROOT/preseed/disk-fs-chooser.sh"
+_desc() { grep -E "^Description: .*$1" "$_dfs" | sed 's/^Description: //'; }
+steps() { # medium converged(0|1) ndisk -> step numbers shown
+    local seq
+    if [ "$2" = 0 ]; then seq="$(_desc 'select the TARGET DISK'; _desc 'root \(/\) filesystem')"
+    elif [ "$3" -gt 1 ]; then seq="$(_desc 'select the TARGET DISK'; _desc 'partitioning method')"
+    else seq="$(_desc 'partitioning method')"; fi
+    if [ "$1" = "$W/srv" ]; then seq="$seq
+$(_desc 'Erase disk and install')"; else seq="$seq
+$(_desc 'ERASE and install')"; fi
+    {
+        echo ". '$ROOT/preseed/ncz-ui.sh'; CONVERGED=$2; NDISK=$3; NCZ_UI_DISK_COUNT=$3; OVR_DISK=''"
+        grep -E '^ *_method_step=' "$_dfs"
+        while IFS= read -r t; do printf 'echo "%s"\n' "$t"; done <<< "$seq"
+    } > "$W/steps.sh"
+    NCZ_MEDIA_DIR="$1" NCZ_UI_PAYLOAD="$1" NCZ_UI_RELEASE="$ROOT/release.conf" NCZ_UI_CMDLINE=/dev/null $DISH "$W/steps.sh" \
+        | sed -nE 's#^\[([0-9]+/[0-9]+)\].*#\1#p; s#.* - Step ([0-9]+) of ([0-9]+):.*#\1/\2#p' | tr '\n' ' '
+}
+eq "disk page steps: desktop medium" "$(steps "$W/desk" 0 1)" "6/8 7/8 8/8 "
+eq "disk page steps: server medium" "$(steps "$W/srv" 0 1)" "5/7 6/7 7/7 "
+eq "disk page steps: converged medium, one disk" "$(steps "$W/conv" 1 1)" "7/8 8/8 "
+eq "disk page steps: converged medium, several disks" "$(steps "$W/conv" 1 3)" "7/9 8/9 9/9 "
+
 # --- 3. the component selector ------------------------------------------------------------------
 cat > "$W/confmodule" <<'CM'
 db_set() { echo "SET $*" >> "$NCZ_TEST_DBLOG"; }
@@ -135,7 +161,7 @@ db_go() { return 0; }
 db_get() { RET="desktop, mgmt-container, rescue-partition"; return 0; }
 CM
 mkdir -p "$W/bin" "$W/nopci"
-printf '#!/bin/sh\ncp "$2" "$NCZ_TEST_DBLOG.tpl"\n' > "$W/bin/debconf-loadtemplate"; chmod +x "$W/bin/debconf-loadtemplate"
+printf '#!/bin/sh\ncp "$2" "$NCZ_TEST_DBLOG.$(basename "$2" .templates)"\n' > "$W/bin/debconf-loadtemplate"; chmod +x "$W/bin/debconf-loadtemplate"
 sel() { # name payload cmdline-text -> rc; leaves $W/sel-<name>/
     local d="$W/sel-$1"; rm -rf "$d"; mkdir -p "$d/tmp" "$d/state" "$d/target"
     printf '%s\n' "$3" > "$d/cmdline"; : > "$d/db.log"
@@ -148,9 +174,12 @@ sel() { # name payload cmdline-text -> rc; leaves $W/sel-<name>/
 }
 sel srv "$W/srv" "quiet"
 eq "selector, server medium: exit 0" "$(cat "$W/sel-srv/rc")" 0
-if grep  '^INPUT' "$W/sel-srv/db.log" >/dev/null || [ -e "$W/sel-srv/db.log.tpl" ]; then
-    bad "selector, server medium: the component dialog was shown ($(tr '\n' ' ' < "$W/sel-srv/db.log"))"
-else ok "selector, server medium: no component dialog"; fi
+# a server medium offers no optional component: its one screen has the three remote access boxes
+boxes() { sed -n 's/^Choices-C: //p' "$1/db.log.ncz-components" 2>/dev/null; }
+eq "selector, server medium: remote access boxes only" "$(boxes "$W/sel-srv")" "ssh, telnet, failsafe"
+eq "selector, server medium: one dialog" "$(grep '^INPUT' "$W/sel-srv/db.log")" "INPUT critical ncz/components"
+eq "selector, server medium: remote access title" "$(sed -n 's/^Description: //p' "$W/sel-srv/db.log.ncz-components")" "$SRV - remote access"
+nocyg "selector, server medium: remote access dialog" "$(cat "$W/sel-srv/db.log.ncz-components")"
 eq "selector, server medium: record" "$(cat "$W/sel-srv/state/COMPONENTS" 2>/dev/null)" "rescue-partition"
 eq "selector, server medium: /tmp mirror" "$(cat "$W/sel-srv/tmp/ncz-components" 2>/dev/null)" "rescue-partition"
 eq "selector, server medium: COMPONENTS_desktop" "$(cat "$W/sel-srv/target/etc/cix-installer/COMPONENTS_desktop" 2>/dev/null)" 0
@@ -158,9 +187,8 @@ eq "selector, server medium: COMPONENTS_rescue-partition" "$(cat "$W/sel-srv/tar
 # self-contained server medium: marker only, no fetch manifest and no brand lib
 sel srvmark "$W/srvmark-nolib" "quiet"
 eq "selector, MEDIUM_VARIANT server: exit 0" "$(cat "$W/sel-srvmark/rc")" 0
-if grep  '^INPUT' "$W/sel-srvmark/db.log" >/dev/null || [ -e "$W/sel-srvmark/db.log.tpl" ]; then
-    bad "selector, MEDIUM_VARIANT server: the component dialog was shown ($(tr '\n' ' ' < "$W/sel-srvmark/db.log"))"
-else ok "selector, MEDIUM_VARIANT server: no component dialog"; fi
+eq "selector, MEDIUM_VARIANT server: remote access boxes only" "$(boxes "$W/sel-srvmark")" "ssh, telnet, failsafe"
+eq "selector, MEDIUM_VARIANT server: one dialog" "$(grep '^INPUT' "$W/sel-srvmark/db.log")" "INPUT critical ncz/components"
 eq "selector, MEDIUM_VARIANT server: record" "$(cat "$W/sel-srvmark/state/COMPONENTS" 2>/dev/null)" "rescue-partition"
 [ -e "$W/sel-srv/tmp/.ncz-components-done" ] && ok "selector, server medium: answered once per boot" || bad "selector, server medium: no done marker"
 SEL_MEDIA_DIR="$W/srv" sel srvmd "$W/desk" "quiet"
@@ -175,7 +203,7 @@ eq "selector, server medium: the server gate's override" "$(cat "$W/sel-srvgate/
 sel desk "$W/desk" "quiet"
 grep  '^INPUT critical ncz/components' "$W/sel-desk/db.log" >/dev/null && ok "selector, desktop medium: dialog shown" || bad "selector, desktop medium: no dialog ($(cat "$W/sel-desk/out"))"
 eq "selector, desktop medium: record" "$(cat "$W/sel-desk/state/COMPONENTS" 2>/dev/null)" "desktop,browsers,wallpaper-rotator,mgmt-container,rescue-partition"
-eq "selector, desktop medium: dialog title" "$(sed -n 's/^Description: //p' "$W/sel-desk/db.log.tpl" 2>/dev/null)" "[5/8] $DESK_LABEL - optional components"
+eq "selector, desktop medium: dialog title" "$(sed -n 's/^Description: //p' "$W/sel-desk/db.log.ncz-components" 2>/dev/null)" "[5/8] $DESK_LABEL - optional components"
 
 # the erase confirmation on a server medium: no components, the download stated before the erase
 awk '/cat > \/tmp\/ncz-confirm.templates <<TPL/{n++} n==1{print} n==1 && /^TPL$/{exit}' "$ROOT/preseed/disk-fs-chooser.sh" \
@@ -488,6 +516,7 @@ mkdir -p "$W/dry/bin"; cp "$ROOT/build/kvm-install-gate-matrix.sh" "$W/dry/bin/"
 cat > "$W/dry/bin/kvm-install-gate-gpt.sh" <<'STUB'
 #!/bin/bash
 echo "STUB set=$(basename "$2") ui=$NCZ_GATE_UI_CHECK server=$NCZ_GATE_SERVER offline=$NCZ_GATE_SERVER_OFFLINE comps=$NCZ_GATE_COMPONENTS"
+echo "UI CHECK PASS (stub)"
 [ "$NCZ_GATE_SERVER_OFFLINE" = 1 ] && echo "GATE PASS (server-offline-negative): stub" || echo "GATE PASS (phase 1+2): stub"
 STUB
 chmod +x "$W/dry/bin/kvm-install-gate-gpt.sh"; : > "$W/dry/img.img"
@@ -519,7 +548,7 @@ _sr=$(bash -c "ncz_sudo_bash() { echo \"SUDO: \$*\"; echo 'MATRIX PASS'; }
 printf '%s\n' "$_sr" | grep '^SUDO: ' | grep  "NCZ_PYTE_PYTHON='/root/ncz-pyte-venv/bin/python'" >/dev/null \
     && ok "build-image: the server gate runner passes NCZ_PYTE_PYTHON through sudo (the UI check finds pyte)" \
     || bad "build-image: the server gate runner's sudo line has no NCZ_PYTE_PYTHON: $(printf '%s\n' "$_sr" | grep '^SUDO: ' | cut -c1-300)"
-grep  '^ui=server$' "$W/dry/kvm-gate.result" 2>/dev/null >/dev/null && ok "build-image: the server gate result records ui=server" || bad "build-image: kvm-gate.result ui field: $(grep '^ui=' "$W/dry/kvm-gate.result" 2>/dev/null)"
+grep  '^ui=PASS$' "$W/dry/kvm-gate.result" 2>/dev/null >/dev/null && ok "build-image: the server gate result records ui=PASS" || bad "build-image: kvm-gate.result ui field: $(grep '^ui=' "$W/dry/kvm-gate.result" 2>/dev/null)"
 # Same contract for NCZ_GATE_SERVER_ONLINE (cycle 879): the shadow-serve
 # (pre-upload, =0) and online-preflight (post-publish, =1) modes are selected by
 # this knob, and sudo's env_reset drops it unless the runner passes it on its

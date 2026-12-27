@@ -17,7 +17,7 @@
 #   1. a fixture payload's control Depends contains every package owning a
 #      soname the fixture links (computed independently with dpkg -S), the
 #      explicit runtime packages, and no payload-private library;
-#   2. Recommends is exactly the vetted +deps1 set;
+#   2. Recommends is exactly the vetted +deps1 set plus hyprpicker;
 #   3. the deb ships exactly the tarball's files (packaging adds only DEBIAN/);
 #   4. a sidecar for a different tarball is refused (no silent stale Depends);
 #   5. an external soname no package owns is a hard error;
@@ -128,7 +128,7 @@ else
 fi
 
 # 2. Recommends pinned to the +deps1 set
-want_rec="adwaita-icon-theme ca-certificates dconf-gsettings-backend glib-networking gsettings-desktop-schemas gstreamer1.0-gtk4 gstreamer1.0-libav gstreamer1.0-plugins-base gstreamer1.0-plugins-good xdg-desktop-portal"
+want_rec="adwaita-icon-theme ca-certificates dconf-gsettings-backend glib-networking gsettings-desktop-schemas gstreamer1.0-gtk4 gstreamer1.0-libav gstreamer1.0-plugins-base gstreamer1.0-plugins-good hyprpicker xdg-desktop-portal"
 got_rec="$(bare_list "$RECOMMENDS" | paste -sd' ' -)"
 if [ "$got_rec" = "$want_rec" ]; then pass "Recommends matches the +deps1 set"; else fail "Recommends drifted: '$got_rec'"; fi
 

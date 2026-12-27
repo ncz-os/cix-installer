@@ -24,7 +24,8 @@ With --kver, verifies DKMS status, module presence, vermagic and modprobe dry-ru
 for that kernel. --live-load must run on the target kernel and performs real
 modprobe insert/remove attempts, which is the check that catches MODVERSIONS
 symbol-CRC rejects.
---all-shipping checks the T2 and NVIDIA DKMS modules against both amd64 lines.
+--all-shipping checks T2 kernel or DKMS modules and NVIDIA DKMS modules
+against both amd64 lines.
 EOF
 }
 
@@ -286,13 +287,13 @@ runtime_check() {
 }
 
 amd64_shipping_check() {
-    local kver mod mods path vm status state_root version
+    local kver kver_list mod mods path vm status state_root version
     local -a kvers=()
     . "$REPO/build/lib/kernel-lines.sh"
-    mapfile -t kvers < <(ncz_kl_all_kvers amd64)
+    kver_list="$(ncz_kl_all_kvers amd64)" || die "cannot read the amd64 shipping kernel versions"
+    mapfile -t kvers <<< "$kver_list"
     command -v modinfo >/dev/null 2>&1 || die "modinfo binary not found"
     command -v modprobe >/dev/null 2>&1 || die "modprobe binary not found"
-    if [ "$ROOT" = "/" ]; then command -v dkms >/dev/null 2>&1 || die "dkms binary not found"; fi
     for kver in "${kvers[@]}"; do
         KVER="$kver"
         [ -d "$(strip_root "/lib/modules/$kver")" ] || [ -d "$(strip_root "/usr/lib/modules/$kver")" ] \
@@ -302,22 +303,27 @@ amd64_shipping_check() {
         mods="t2smc t2gmux"
         [ -d "$(strip_root /var/lib/dkms/nvidia)" ] && mods="$mods nvidia"
         for mod in $mods; do
-            if [ "$ROOT" = "/" ]; then
-                status="$(dkms status 2>/dev/null | grep -E "^${mod}(/|,)" | grep -F "$kver" || true)"
-            else
-                status=""
-                for version in $(find "$(strip_root "/var/lib/dkms/$mod")" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null); do
-                    state_root="$(strip_root "/var/lib/dkms/$mod/$version/$kver")"
-                    [ -d "$state_root" ] && { status="built"; break; }
-                done
-            fi
-            if [ -n "$status" ]; then ok "dkms has $mod for $kver"; else fail "DKMS NOT BUILT FOR $kver: $mod"; fi
             path="$(module_path "$mod")"
             if [ -z "$path" ] || [ ! -e "$path" ]; then
                 fail "MODULE NOT FOUND for $kver: $mod"
                 continue
             fi
-            assert_dkms_module_path "$mod" "$path" "shipping check"
+            if [[ "$mod" = t2smc || "$mod" = t2gmux ]] &&
+               [[ "$path" = */kernel/drivers/staging/t2-apple/"$mod".ko* ]]; then
+                ok "shipping check $mod resolves to in-tree path $path"
+            else
+                if [ "$ROOT" = "/" ]; then
+                    status="$(dkms status 2>/dev/null | grep -E "^${mod}(/|,)" | grep -F "$kver" || true)"
+                else
+                    status=""
+                    for version in $(find "$(strip_root "/var/lib/dkms/$mod")" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null); do
+                        state_root="$(strip_root "/var/lib/dkms/$mod/$version/$kver")"
+                        [ -d "$state_root" ] && { status="built"; break; }
+                    done
+                fi
+                if [ -n "$status" ]; then ok "dkms has $mod for $kver"; else fail "DKMS NOT BUILT FOR $kver: $mod"; fi
+                assert_dkms_module_path "$mod" "$path" "shipping check"
+            fi
             vm="$(modinfo -F vermagic "$path" 2>/dev/null | awk '{print $1}')"
             [ "$vm" = "$kver" ] || fail "VERMAGIC MISMATCH: $mod has '${vm:-<empty>}' expected $kver"
             modprobe_args=(-S "$kver" -n -v "$mod")

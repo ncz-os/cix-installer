@@ -110,6 +110,9 @@ def build_fixture_repo(root: Path) -> Path:
         "NCZ_RELEASE_VERSION=\"26.10\"\n"
         "NCZ_RELEASE_CODENAME=\"Cygnus\"\n")
     (root / "manifests").mkdir()
+    (root / "manifests/build-inputs.tsv").write_text("".join(
+        f"{arch}\tassets/rescue/rescue-rootfs-{arch}.tar.zst\t{hashlib.sha256(b'zst' * 2048).hexdigest()}\n"
+        for arch in ("amd64", "arm64")))
     (root / "manifests" / "ncz-timestamped.tsv").write_text("")
     # The converged medium carries the pinned static aria2c beside the fetch
     # helper (write-usb-image.py stage_fetch_aria2c): pin rows, binaries and
@@ -223,6 +226,7 @@ class ConvergedWriterTest(unittest.TestCase):
                "NCZ_ASSETS_EXPORT_DIR": str(self.export)}
         with mock.patch.dict(os.environ, env), mock.patch.object(MODULE, "REPO_ROOT", self.repo), \
              mock.patch.object(MODULE, "stage_ssplugin_deb", return_value=None), \
+             mock.patch.object(MODULE, "expanded_bytes", return_value=4096), \
              mock.patch.object(MODULE, "stage_console_saver", return_value=None):
             return MODULE.build_ncz_payload_tree(
                 self.stage, self.payload, self.arch, None, self.repo / "preseed",

@@ -382,12 +382,30 @@ if [ "$HAS_AMD" = 1 ]; then
     echo "[54] removed any legacy repo.radeon.com source, keyring, and RDNA1 override"
     apt-get update 2>&1 | tail -5
     ROCM_DEBIAN_PACKAGES="rocminfo rocm-smi rocm-opencl-icd rocm-device-libs-21 libamdhip64-6 hipcc rocm-cmake"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $ROCM_DEBIAN_PACKAGES 2>&1 | tail -12
-    ROCM_INSTALL_RC=${PIPESTATUS[0]}
-    if [ "$ROCM_INSTALL_RC" -eq 0 ]; then
-        echo "[54] AMD: Debian-native ROCm packages installed"
+    # Simulate first, with the same arguments as the real install. The packages
+    # come from the live Debian suite, which moves on after the image snapshot,
+    # so the resolver may answer a conflict by removing installed packages. Any
+    # removal, or a simulation that fails, means ROCm is not installed; the
+    # machine keeps what it has (same rule as the Intel and T2 firmware paths).
+    # shellcheck disable=SC2086
+    ROCM_SIM=$(LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get install -s -y --no-install-recommends $ROCM_DEBIAN_PACKAGES 2>&1)
+    ROCM_SIM_RC=$?
+    ROCM_REMOVALS=$(printf '%s\n' "$ROCM_SIM" | grep -c '^Remv ')
+    if [ "$ROCM_SIM_RC" -ne 0 ]; then
+        echo "[54] WARN: AMD: the ROCm install simulation failed (rc=$ROCM_SIM_RC); ROCm packages not installed"
+        printf '%s\n' "$ROCM_SIM" | tail -5 | sed 's/^/[54]   /'
+    elif [ "$ROCM_REMOVALS" -gt 0 ]; then
+        echo "[54] WARN: AMD: installing the ROCm packages would remove $ROCM_REMOVALS package(s); ROCm packages not installed"
+        printf '%s\n' "$ROCM_SIM" | grep '^Remv ' | head -10 | sed 's/^/[54]   /'
     else
-        echo "[54] WARN: Debian-native ROCm package installation was incomplete"
+        # shellcheck disable=SC2086
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $ROCM_DEBIAN_PACKAGES 2>&1 | tail -12
+        ROCM_INSTALL_RC=${PIPESTATUS[0]}
+        if [ "$ROCM_INSTALL_RC" -eq 0 ]; then
+            echo "[54] AMD: Debian-native ROCm packages installed"
+        else
+            echo "[54] WARN: Debian-native ROCm package installation was incomplete"
+        fi
     fi
     # rocminfo opens /dev/kfd and talks to the GPU: bounded, never fatal.
     if ! command -v rocminfo >/dev/null 2>&1; then

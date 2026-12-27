@@ -84,3 +84,19 @@ allowlist change: /path/or/glob: reason for the exact change
 For each hook retirement, confirm that a package owns its output, compare
 the previous and new image manifests, and review every difference. Keep the
 allowlist and manifests with the review evidence.
+
+# Hardware acceptance check
+
+`ncz-hw-check.sh` checks a freshly installed machine (Apple T2 Mac, amd64 PC,
+Radxa Orion O6N or CIX mini) against the hardware release criteria. Copy it to
+the machine and run it in a terminal on the desktop:
+
+```sh
+bash ncz-hw-check.sh --sudo
+```
+
+It prints PASS, FAIL or CHECK-BY-HAND for each check and saves the report in the
+home directory. The report is the only file it writes. `--sudo` is needed only to
+read the boot menu and the logs of earlier boots; without it those checks are
+left as CHECK-BY-HAND. The expected versions are pinned in the script, and
+`tools/tests/test_ncz_hw_check.py` fails when they differ from the image pins.

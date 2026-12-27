@@ -113,13 +113,10 @@ fi
 case "$2" in SOURCE) echo /dev/fake1 ;; FSTYPE) echo btrfs ;; FSROOT) echo /@ ;; esac
 ''')
         self.stub("blkid", "echo abcd-0001")
-        # rescue-mode file: absent = the partition has a GPT name; "label" = filesystem label only, the
-        # layout the real installer creates; "none" = no rescue partition on the disk
+        (root / "RESCUE_READY").write_text("PARTUUID=aaaaaaaa-bbbb-cccc-dddd-000000000002\n")
         self.stub("lsblk", f'''
-mode=$(cat '{root}/rescue-mode' 2>/dev/null)
 case "$2" in
-    PARTLABEL,PARTUUID) if [ -z "$mode" ]; then echo 'NCZRESCUE abcd-0002'; else echo ' abcd-0002'; fi ;;
-    LABEL,PARTUUID) if [ "$mode" = label ]; then echo 'NCZRESCUE abcd-0002'; fi ;;
+    PARTUUID,FSTYPE,LABEL) echo 'aaaaaaaa-bbbb-cccc-dddd-000000000002 ext4 NCZRESCUE' ;;
     PKNAME) echo fake ;;
     PARTN) echo 1 ;;
     PARTUUID) echo abcd-1234 ;;
@@ -496,20 +493,49 @@ class EspRefreshTests(unittest.TestCase):
                 self.assertIn("NCZ-OS Rescue Partition", config)
                 self.assertTrue(all("Magnetar Server" in entry[1] for entry in refresh.entries(config)))
 
-    def test_rescue_partition_is_found_by_filesystem_label(self):
-        # 2026-11-22 KVM gate: the installer sets label{ NCZRESCUE } on the filesystem and no GPT name, so a
-        # lookup by partition name alone never wrote the "NCZ-OS Rescue Partition" entry
+    def test_rescue_partition_update_requires_current_disk_evidence(self):
+        for mode in ("uppercase", "missing", "invalid", "mismatch", "probe-error"):
+            with self.subTest(mode=mode):
+                f = Fixture(self.root / mode, "amd64")
+                version = f.default_versions[("next", "amd64")]
+                f.kernel(version, b"first")
+                f.run(initialize=True)
+                self.assertIn("NCZ-OS Rescue Partition", f.tool().active_menu().read_text())
+                marker = f.root / "RESCUE_READY"
+                if mode == "missing":
+                    marker.unlink()
+                elif mode == "invalid":
+                    marker.write_text("PARTUUID=invalid\n")
+                elif mode == "mismatch":
+                    marker.write_text(marker.read_text().replace("0002", "0003"))
+                elif mode == "probe-error":
+                    probe = f.tools / "lsblk"
+                    f.stub("lsblk", 'if [ "$2" = PARTUUID,FSTYPE,LABEL ]; then exit 7; fi\n' + probe.read_text())
+                else:
+                    marker.write_text(marker.read_text().upper())
+                f.kernel(version, b"updated")
+                with patch.object(refresh, "log") as logged:
+                    f.run()
+                config = f.tool().active_menu().read_text()
+                self.assertEqual(config_pairs(f.tool())[0][0], b"updated")
+                self.assertIn('menuentry "NCZ-OS Rescue"', config)
+                self.assertEqual("NCZ-OS Rescue Partition" in config, mode == "uppercase")
+                if mode not in ("uppercase", "missing"):
+                    self.assertIn("omitting rescue partition", str(logged.call_args_list))
+
+    def test_rescue_partition_requires_matching_readiness_marker(self):
         for mode, expect in (("label", True), ("none", False)):
             with self.subTest(mode=mode):
                 f = Fixture(self.root / f"rescue-{mode}", "amd64")
-                (f.root / "rescue-mode").write_text(mode)
+                if not expect:
+                    (f.root / "RESCUE_READY").unlink()
                 (f.root / "COMPONENTS").write_text("rescue-partition\n")
                 f.kernel("7.4.0-rc3-t2-ncz", b"kernel")
                 f.run(initialize=True)
                 config = f.tool().active_menu().read_text()
                 self.assertEqual("NCZ-OS Rescue Partition" in config, expect)
                 if expect:
-                    self.assertIn("root=PARTUUID=abcd-0002", config)
+                    self.assertIn("root=PARTUUID=aaaaaaaa-bbbb-cccc-dddd-000000000002", config)
 
     SPLASH = "quiet loglevel=3 vt.global_cursor_default=0 systemd.show_status=false rd.systemd.show_status=false"
 
@@ -664,6 +690,97 @@ class EspRefreshTests(unittest.TestCase):
         default, pairs = config_pairs(f.tool())
         self.assertEqual(pairs["NCZ-OS Rescue"][0], b"only 7.4")
 
+    # --- upgrade from an earlier preview: kernels of the old release pair are installed, then the contract pair ---
+    PARTITION_ID = "PARTUUID=aaaaaaaa-bbbb-cccc-dddd-000000000002\n"
+
+    @staticmethod
+    def rescue_titles(f):
+        return sorted(e[1] for e in refresh.entries(f.tool().active_menu().read_text()) if "rescue" in e[1].lower())
+
+    def previous_release(self, name, arch, flavour):
+        f = Fixture(self.root / name, arch, flavour=flavour)
+        suffix = "t2-ncz" if arch == "amd64" else "sky1-ncz"
+        old = {"stable": f"7.3.8-{suffix}", "next": f"7.4.0-rc6-{suffix}"}
+        contract = f.default_versions
+        f.kernel(old["stable"], b"old stable")
+        f.kernel(old["next"], b"old next")
+        (f.root / "RESCUE_READY").write_text(self.PARTITION_ID + f"KVER={old['stable']}\nDEV=/dev/fake3\n")
+        f.default_versions = {(line, arch): old[line] for line in ("stable", "next")}
+        for line in ("stable", "next"):
+            other = "arm64" if arch == "amd64" else "amd64"
+            f.default_versions[(line, other)] = contract[(line, other)]
+        f.run(initialize=True)
+        f.default_versions = contract
+        return f, old
+
+    def test_upgrade_from_an_earlier_release_moves_the_default_and_keeps_every_rescue_entry(self):
+        for arch in ("amd64", "arm64"):
+            for flavour, line in (("desktop", "next"), ("server", "stable")):
+                with self.subTest(arch=arch, flavour=flavour):
+                    f, old = self.previous_release(f"up-{arch}-{flavour}", arch, flavour)
+                    default, pairs = config_pairs(f.tool())
+                    self.assertEqual(default[0], f"old {line}".encode())
+                    self.assertEqual(pairs["NCZ-OS Rescue Partition"][0], b"old stable")
+                    titles = self.rescue_titles(f)
+                    # The writer runs with the new contract before a new kernel is there.
+                    f.run()
+                    default, pairs = config_pairs(f.tool())
+                    self.assertEqual(default[0], f"old {line}".encode(), "the default stays on its line")
+                    self.assertEqual(self.rescue_titles(f), titles)
+                    f.kernel(f.default_versions[("stable", arch)], b"new stable")
+                    f.run()
+                    self.assertEqual(self.rescue_titles(f), titles)
+                    f.kernel(f.default_versions[("next", arch)], b"new next")
+                    f.run()
+                    default, pairs = config_pairs(f.tool())
+                    self.assertEqual(default[0], f"new {line}".encode())
+                    self.assertEqual(pairs["Previous kernel"][0], f"old {line}".encode())
+                    self.assertEqual(pairs["NCZ-OS Rescue"][0], b"new stable")
+                    self.assertEqual(pairs["NCZ-OS Rescue Partition"][0], b"old stable")
+                    self.assertEqual(self.rescue_titles(f), titles)
+                    # Removing the old kernel package leaves the partition entry on its ESP pair.
+                    release = old["stable"]
+                    (f.boot / f"vmlinuz-{release}").unlink()
+                    (f.boot / f"initrd.img-{release}").unlink()
+                    if arch == "amd64":
+                        (f.info / f"linux-image-{release}.list").unlink()
+                        (f.info / f"linux-image-{release}.md5sums").unlink()
+                    else:
+                        listing = f.info / "linux-image-cixmini.list"
+                        listing.write_text(listing.read_text().replace(f"/boot/vmlinuz-{release}\n", ""))
+                    f.run()
+                    self.assertEqual(config_pairs(f.tool())[1]["NCZ-OS Rescue Partition"][0], b"old stable")
+
+    def test_rescue_partition_entry_returns_to_the_kernel_of_its_modules(self):
+        f, old = self.previous_release("part-return", "amd64", "desktop")
+        stable = f.default_versions[("stable", "amd64")]
+        f.kernel(stable, b"new stable")
+        marker = f.root / "RESCUE_READY"
+        recorded = marker.read_text()
+        # An earlier writer moved the entry to the recovery kernel.
+        marker.write_text(self.PARTITION_ID)
+        f.run()
+        self.assertEqual(config_pairs(f.tool())[1]["NCZ-OS Rescue Partition"][0], b"new stable")
+        marker.write_text(recorded)
+        f.run()
+        self.assertEqual(config_pairs(f.tool())[1]["NCZ-OS Rescue Partition"][0], b"old stable")
+        before = {p: p.stat().st_mtime_ns for p in f.esp.rglob("*") if p.is_file()}
+        f.run()
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in f.esp.rglob("*") if p.is_file()})
+
+    def test_interim_default_follows_the_series_of_the_current_default(self):
+        versions = ["7.40.0-t2-ncz", "7.4.0-rc7-t2-ncz", "7.4.0-rc6-t2-ncz", "7.3.9-t2-ncz", "7.3.8-t2-ncz"]
+        def entry(title):
+            return refresh.entries(refresh.stanza(title, "/a", "/b", "root=x"))[0]
+        for title, expected in (("NCZ-OS 7.3.8-t2-ncz (Default) [A]", "7.3.9-t2-ncz"),
+                                ("NCZ-OS 7.4.0-rc6-t2-ncz (Default) [B]", "7.4.0-rc7-t2-ncz"),
+                                ("NCZ-OS 7.3.8-t2-ncz Console [A]", "7.3.9-t2-ncz"),
+                                ("NCZ-OS 6.1.0-t2-ncz (Default) [A]", "7.40.0-t2-ncz"),
+                                ("Something else", "7.40.0-t2-ncz")):
+            with self.subTest(title=title):
+                self.assertEqual(refresh.Refresh.interim_default(entry(title), versions), expected)
+        self.assertEqual(refresh.Refresh.interim_default(None, versions), versions[0])
+
     # --- graphical installed menu (first hardware install, 2026-11-24: no icons/ or themes/ on the ESP, so rEFInd
     # forced textonly; the installed refind.conf also lacked `resolution max` / `use_graphics_for`) ---
     @staticmethod
@@ -705,6 +822,52 @@ class EspRefreshTests(unittest.TestCase):
                 f.run()
                 self.assertEqual(before, {p: p.stat().st_mtime_ns for p in f.esp.rglob("*") if p.is_file()},
                                  "a second refresh rewrites nothing")
+
+    @staticmethod
+    def drawn_tools(menu, clears_defaults):
+        """The tools rEFInd 0.14.2 draws for this menu. Its built-in list has 12 slots; the arm64 binary clears
+        them before reading `showtools`, the x64 binary overwrites only the slots the line names."""
+        slots = ["shell", "memtest", "gdisk", "apple_recovery", "windows_recovery", "mok_tool",
+                 "about", "hidden_tags", "shutdown", "reboot", "firmware", "fwupdate"]
+        lines = [line for line in menu.splitlines() if line.startswith("showtools")]
+        assert len(lines) == 1, lines
+        names = lines[0].split(None, 1)[1].split(",")
+        slots = names + ([] if clears_defaults else slots[len(names):])
+        # these four need no extra file on the ESP, so they are always drawn
+        return [name for name in slots if name in ("about", "shutdown", "reboot", "firmware")]
+
+    def test_the_tool_row_shows_each_tool_once(self):
+        wanted = ["reboot", "shutdown", "firmware"]
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                f = Fixture(self.root / f"tools-{arch}", arch)
+                self.add_graphics(f)
+                f.kernel(f.default_versions[("stable", arch)], b"tools stable")
+                f.kernel(f.default_versions[("next", arch)], b"tools kernel")
+                f.run(initialize=True)
+                fresh = f.tool().active_menu().read_text()
+                self.assertEqual(self.drawn_tools(fresh, arch == "arm64"), wanted)
+                if arch == "arm64":
+                    self.assertIn("showtools reboot,shutdown,firmware\n", fresh)
+                    continue
+                # a menu written by an earlier version is corrected in place, once
+                menu = f.tool().active_menu()
+                old = re.sub(r"(?m)^showtools .*$", "showtools reboot,shutdown,firmware", fresh)
+                self.assertEqual(self.drawn_tools(old, False), wanted + ["about", "shutdown", "reboot", "firmware"])
+                menu.write_text(old)
+                f.run()
+                self.assertEqual(self.drawn_tools(f.tool().active_menu().read_text(), False), wanted)
+                before = {p: p.stat().st_mtime_ns for p in f.esp.rglob("*") if p.is_file()}
+                f.run()
+                self.assertEqual(before, {p: p.stat().st_mtime_ns for p in f.esp.rglob("*") if p.is_file()},
+                                 "a second refresh rewrites nothing")
+
+    def test_an_operator_tool_row_keeps_its_choice(self):
+        tool = Fixture(self.root / "tools-operator", "amd64").tool()
+        self.assertEqual(tool.with_tool_row("timeout 3\nshowtools about\nscanfor manual\n"),
+                         "timeout 3\nshowtools about" + ",gptsync" * 11 + "\nscanfor manual\n")
+        for kept in ("#showtools reboot\n", "showtools\n", "showtools " + ",".join(["about"] * 12) + "\n", "timeout 3\n"):
+            self.assertEqual(tool.with_tool_row(kept), kept)
 
     def test_every_ncz_entry_names_the_branded_icon(self):
         """Operator 2026-11-25: the installed menu showed the stock penguin
@@ -1138,7 +1301,7 @@ class EspRefreshTests(unittest.TestCase):
 if [ "$1" = -v ]; then cat '{listing}'; else printf '%s\n' "$*" >> '{actions}'; fi
 """)
         f.run(initialize=True)
-        self.assertEqual(actions.read_text(), "-b 0002 -B\n")
+        self.assertFalse(actions.exists())
 
     def test_efi_repair_creates_entry_when_only_rescue_label_matches_loader(self):
         f = Fixture(self.root / "efi-rescue-label", "amd64", flavour="server")
@@ -1849,7 +2012,11 @@ if [ "$1" = -v ]; then cat '{listing}'; else printf '%s\n' "$*" >> '{actions}'; 
         f = Fixture(self.root / "retag", "amd64", flavour="desktop")
         lines = refresh.KernelLines(REAL_LINES)
         extra = lines.kver("stable", "amd64")
-        older, newer = "7.4.0-t2-ncz", "7.5.0-t2-ncz"
+        # Neither release may be the contract default, which would win by itself.
+        contract = lines.kver("next", "amd64")
+        series = re.match(r"\d+\.\d+", contract)[0]
+        older, newer = f"{series}.0-rc1-t2-ncz", f"{series}.99-t2-ncz"
+        self.assertNotIn(contract, (older, newer))
         f.kernel(extra, b"stable payload")
         f.kernel(older, b"same payload")
         self.run_with_flavour(f, "desktop", initialize=True)

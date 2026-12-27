@@ -1,7 +1,7 @@
 #!/bin/bash
-# 56-t2-dkms.sh — build+install the Apple T2 DKMS modules on T2 Mac hardware.
+# 56-t2-dkms.sh — supply Apple T2 modules missing from the shipped kernels.
 #
-# WHY THIS EXISTS. We retired the in-tree applesmc driver in favour of t2smc
+# WHY THIS EXISTS. We retired the in-tree applesmc driver in favor of t2smc
 # (2026-09-28), and built t2smc/t2gmux/t2smp/t2thunderbolt as DKMS
 # modules. t2thunderbolt is built for each shipped kernel but remains
 # blacklisted by default because of its suspend/resume ordering quirk. The
@@ -61,7 +61,7 @@ else
     echo "[56] ERROR: T2 detection helper $T2_DETECT not readable" >&2
     exit 1
 fi
-# Default set. t2thunderbolt is opt-in only (see header). t2smp is
+# t2thunderbolt loading is opt-in (see header). t2smp is
 # permanently DROPPED: in-kernel patch 9001 owns Apple T2 CPU-hotplug
 # ordering on amd64 (2026-10-05; the vendored t2smp DKMS is a
 # byte-for-byte duplicate of 9001 -- same notifier priority, same
@@ -83,7 +83,7 @@ done
 # KVM-gate escape hatch (operator ORDER #27(2), 2026-11-14): the gate passes
 # ncz_t2_dkms_force=1 on the rEFInd Install entry options; preseed/late.sh
 # exports NCZ_T2_DKMS_FORCE=1 into the chrooted hook chain (where /proc is
-# not available) and the BUILD path runs even on QEMU, so
+# not available) and the module checks run even on QEMU, so
 # build/check-t2-dkms-modules.sh can assert t2gmux.ko/t2smc.ko exist for
 # the shipped kernel (the module-abi probe then modprobes them under the
 # real kernel). Hardware POLICY is unchanged under the force: the
@@ -99,11 +99,40 @@ else
     exit 0
 fi
 
-if ! command -v dkms >/dev/null 2>&1 && [ ! -x /usr/sbin/dkms ]; then
-    echo "[56] ERROR: dkms not present -- cannot install T2 modules" >&2
-    exit 1
-fi
 PATH="$PATH:/usr/sbin"   # dkms lives in /usr/sbin and is absent from some PATHs
+
+# Fan control daemon (ncz-t2-fancontrol), real T2 hardware only. It is installed
+# FIRST and on its own result: it needs nothing from the module loop below (the
+# unit runs `modprobe t2smc` itself at boot), and it is the thermal-safety part
+# of this hook. Before 2026-12-23 it sat after the loop's fatal exit, so a build
+# failure of any module, including t2thunderbolt, which is blacklisted and never
+# loaded, left the machine with no fan daemon. Every step is attempted; a failed
+# step is reported and makes the hook exit 1 at the end, after the modules.
+_fan_fail=0
+if [ "$_ncz_t2_real" = 1 ] && [ "$(dpkg --print-architecture)" = amd64 ]; then
+    # The installer configures this source for the media pool before running hooks.
+    # APT can read local files for the whole dependency closure through this source.
+    if ! DEBIAN_FRONTEND=noninteractive apt-get \
+        -o Dir::Etc::sourcelist=sources.list.d/cixmini-cdrom.list \
+        -o Dir::Etc::sourceparts=- \
+        install -y --no-install-recommends ncz-t2-fancontrol; then
+        echo "[56] ERROR: failed to install ncz-t2-fancontrol from the install media" >&2
+        _fan_fail=1
+    else
+        first_user=$(awk -F: '$3 >= 1000 && $3 < 65000 {print $1; exit}' "${NCZ_PASSWD_FILE:-/etc/passwd}")
+        if [ -z "$first_user" ] || ! usermod -aG ncz-t2-fancontrol "$first_user"; then
+            echo "[56] ERROR: could not grant the first local user access to ncz-t2-fancontrol" >&2
+            _fan_fail=1
+        fi
+        # Enabled even when the group step failed: the daemon drives the fans
+        # without the desktop app.
+        if ! systemctl --root=/ enable t2-fancontrol.service; then
+            echo "[56] ERROR: could not enable t2-fancontrol.service for first boot" >&2
+            _fan_fail=1
+        fi
+        [ "$_fan_fail" = 1 ] || echo "[56] ncz-t2-fancontrol installed from media and enabled for first boot"
+    fi
+fi
 
 # KVER selection: read KVER_LIST_AMD64 (the kernels the image actually
 # shipped via post-install/10-amd64-kernel.sh). Never read /lib/modules
@@ -150,7 +179,7 @@ for _required_kver in "$_stable" "$_next"; do
         exit 1
     fi
 done
-echo "[56] building t2smc/t2gmux against ${#TARGET_KVERS[@]} KVER(s) from $KVER_LIST"
+echo "[56] checking T2 modules for ${#TARGET_KVERS[@]} KVER(s) from $KVER_LIST"
 
 # t2smp: ALWAYS blacklisted. In-kernel patch 9001 is the canonical owner.
 # Run BEFORE the t2thunderbolt block so a single hook pass cleans both stale
@@ -211,17 +240,41 @@ install apple_gmux /bin/false
 EOC
 fi
 
+has_module() {
+    local file
+    for file in "$LIBMODULES/$KVER/$1/$2.ko"*; do
+        if [ -f "$file" ]; then return 0; fi
+    done
+    return 1
+}
+
 _ok=""; _fail=""
 for KVER in "${TARGET_KVERS[@]}"; do
-    if ! dpkg-query -W -f='${Status}' "linux-headers-$KVER" 2>/dev/null | grep -qx 'install ok installed'; then
-        echo "[56] ERROR: linux-headers-$KVER is not installed for $KVER" >&2
-        _fail="$_fail [$KVER: headers missing]"
-        continue
+    echo "[56] checking T2 modules for $KVER"
+    _in_tree=()
+    _dkms=()
+    for m in $MODULES; do
+        if has_module kernel/drivers/staging/t2-apple "$m"; then
+            _in_tree+=("$m")
+        else
+            _dkms+=("$m")
+        fi
+    done
+    if [ "${#_dkms[@]}" -gt 0 ]; then
+        if ! command -v dkms >/dev/null 2>&1; then
+            echo "[56] ERROR: dkms not present -- cannot install T2 modules for $KVER" >&2
+            _fail="$_fail [$KVER: dkms missing]"
+            continue
+        fi
+        if ! dpkg-query -W -f='${Status}' "linux-headers-$KVER" 2>/dev/null | grep -qx 'install ok installed'; then
+            echo "[56] ERROR: linux-headers-$KVER is not installed for $KVER" >&2
+            _fail="$_fail [$KVER: headers missing]"
+            continue
+        fi
     fi
-    echo "[56] installing T2 DKMS modules against $KVER"
     _okk=""
     _failk=""
-    for m in $MODULES; do
+    for m in "${_dkms[@]}"; do
         src="$ASSETS/$m"
         if [ ! -f "$src/dkms.conf" ]; then
             echo "[56]   $m: no dkms.conf in $src -- skipping"; _failk="$_failk $m"; continue
@@ -237,9 +290,19 @@ for KVER in "${TARGET_KVERS[@]}"; do
             mkdir -p "$USRSRC/$m-$ver/patches"
             cp -a "$src/patches/." "$USRSRC/$m-$ver/patches/"
         fi
-        if dkms add -m "$m" -v "$ver" >/dev/null 2>&1 || true; then :; fi
-        if dkms build -m "$m" -v "$ver" -k "$KVER" >/dev/null 2>&1 \
-           && dkms install -m "$m" -v "$ver" -k "$KVER" --force >/dev/null 2>&1; then
+        dkms add -m "$m" -v "$ver" >/dev/null 2>&1 || true
+        build_rc=0
+        dkms build -m "$m" -v "$ver" -k "$KVER" >/dev/null 2>&1 || build_rc=$?
+        if [ "$build_rc" -eq 77 ]; then
+            if has_module kernel/drivers/staging/t2-apple "$m"; then
+                _in_tree+=("$m")
+            else
+                echo "[56]   $m/$ver excluded from DKMS build for $KVER and no module is present" >&2
+                _failk="$_failk $m"
+            fi
+        elif [ "$build_rc" -eq 0 ] &&
+             dkms install -m "$m" -v "$ver" -k "$KVER" --force >/dev/null 2>&1 &&
+             has_module updates/dkms "$m"; then
             _okk="$_okk $m/$ver"
         else
             echo "[56]   $m/$ver FAILED to build against $KVER" >&2
@@ -248,6 +311,12 @@ for KVER in "${TARGET_KVERS[@]}"; do
     done
     if [ -n "$_failk" ]; then
         _fail="$_fail [$KVER: $_failk]"
+        echo "[56] WARN: NOT installed for $KVER:$_failk" >&2
+        case " $_failk " in
+            *" t2smc "*)
+                echo "[56] WARN: t2smc is MISSING for $KVER -- the two chassis fans cannot be driven" >&2
+                echo "[56]       and the machine will heat until it thermal-throttles." >&2 ;;
+        esac
         continue
     fi
     if ! command -v update-initramfs >/dev/null 2>&1; then
@@ -255,26 +324,22 @@ for KVER in "${TARGET_KVERS[@]}"; do
         _fail="$_fail [$KVER: initramfs refresh unavailable]"
         continue
     fi
-    if ! update-initramfs -u -k "$KVER" >/dev/null 2>&1 || [ ! -s "/boot/initrd.img-$KVER" ]; then
+    if ! update-initramfs -u -k "$KVER" >/dev/null 2>&1 || [ ! -s "${NCZ_BOOT:-/boot}/initrd.img-$KVER" ]; then
         echo "[56] ERROR: DKMS initramfs refresh failed for $KVER" >&2
         _fail="$_fail [$KVER: initramfs refresh failed]"
         continue
     fi
-    _ok="$_ok [$KVER: $_okk]"
-
+    _ok="$_ok [$KVER:${_okk}${_in_tree[*]:+ ${_in_tree[*]} (in-tree)}]"
+    for m in "${_in_tree[@]}"; do
+        echo "[56] provided in-tree for $KVER: $m"
+    done
     [ -n "$_okk" ]   && echo "[56] installed for $KVER:$_okk"
-    [ -n "$_failk" ] && echo "[56] WARN: NOT installed for $KVER:$_failk" >&2
-
-    # t2smc is the one that matters for thermal safety -- say so loudly if absent.
-    case " $_failk " in
-        *" t2smc "*)
-            echo "[56] WARN: t2smc is MISSING for $KVER -- the two chassis fans cannot be driven" >&2
-            echo "[56]       and the machine will heat until it thermal-throttles." >&2 ;;
-    esac
 done
 
 [ -n "$_ok" ]   && echo "[56] installed total:$_ok"
 [ -n "$_fail" ] && echo "[56] WARN: NOT installed total:$_fail" >&2
+if [ -n "$_fail" ] || [ "$_fan_fail" = 1 ]; then
+    exit 1
+fi
 echo "[56] DONE"
-[ -n "$_fail" ] && exit 1
 exit 0

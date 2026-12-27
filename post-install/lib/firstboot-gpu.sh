@@ -123,8 +123,8 @@ fbg_configure() {
     mkdir -p "$(dirname "$NCZ_FBG_LOG")" "$NCZ_FBG_RUN" 2>/dev/null || true
     cls=$(ncz_dkms_classify "$NCZ_FBG_ROOT" "$NCZ_FBG_KVER")
     if [ -z "$cls" ]; then
-        "$NCZ_FBG_DPKG" --configure -a 2>/dev/null || true
-        return 0
+        "$NCZ_FBG_DPKG" --configure -a >> "$NCZ_FBG_LOG" 2>&1
+        return $?
     fi
     printf '%s\n' "$cls" >> "$NCZ_FBG_LOG" 2>/dev/null || true
     failed=$(printf '%s\n' "$cls" | awk -F'|' '$1 == "failed" { print $2 }')
@@ -182,7 +182,7 @@ fbg_configure() {
     if [ -n "$relay" ]; then kill -TERM "$relay" 2>/dev/null; wait "$relay" 2>/dev/null; fi
     FBG_BG_PIDS=""; trap - EXIT TERM INT
 
-    [ -n "$needed" ] || return 0
+    [ -n "$needed" ] || return "$rc"
     while IFS='|' read -r st p n v k why; do
         [ "$st" = needed ] || continue
         if _fbg_module_built "$n" "$v"; then
@@ -201,7 +201,7 @@ fbg_configure() {
             fbg_say "$(ncz_dkms_failed_line "$NCZ_FBG_ROOT" "$p" "$n" "$v" "$why")"
         fi
     done <<< "$cls"
-    return 0
+    return "$rc"
 }
 
 case "${1:-}" in

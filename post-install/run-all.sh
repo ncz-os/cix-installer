@@ -57,7 +57,7 @@ CRITICAL_HOOK_FAILURES=""
 # and is never dispatched through lib/bounded-run.sh. Do not move it back
 # into MACHINE_HOOKS_RE (build/check-hook-registration.sh enforces single
 # registration).
-CRITICAL_OPTIONAL_HOOKS_RE='^(20-desktop|19-sinty-nm|55-greeter|72-rescue-partition|61-ncz-console-saver)\.sh$'
+CRITICAL_OPTIONAL_HOOKS_RE='^(23-base-apt-sources|20-desktop|19-sinty-nm|55-greeter|72-rescue-partition|61-ncz-console-saver)\.sh$'
 # 2026-09-28 arm64 ship-critical expansion: on arm64, a failure of
 # 12-sky1-firmware (no VPU codecs / DSP fw / Mali CSF) or 25-cix-proprietary
 # (no GPU userland, no NPU DKMS) is just as un-shippable as a missing greeter.
@@ -82,7 +82,7 @@ fi
 _NCZ_SYSTEM_ARCH="${_NCZ_SYSTEM_ARCH:-$(dpkg --print-architecture 2>/dev/null || true)}"
 case "$_NCZ_SYSTEM_ARCH" in
     arm64)
-        CRITICAL_OPTIONAL_HOOKS_RE='^(20-desktop|19-sinty-nm|55-greeter|72-rescue-partition|12-sky1-firmware|25-cix-proprietary|80-npu)\.sh$'
+        CRITICAL_OPTIONAL_HOOKS_RE='^(23-base-apt-sources|20-desktop|19-sinty-nm|55-greeter|72-rescue-partition|12-sky1-firmware|25-cix-proprietary|80-npu)\.sh$'
         ;;
     amd64|"")
         # amd64: leave CRITICAL_OPTIONAL_HOOKS_RE untouched. Empty detection
@@ -484,10 +484,10 @@ _SKIP_DESKTOP_RE='^(20-desktop|45-wallpaper-rotator|49-artist-pack-browser|52-vi
 # gate, every option off).
 # Per-toggle skips (work whether desktop is ON or OFF).
 _SKIP_BROWSERS_RE='^(52-vivaldi|53-chrome)\.sh$'
-# The ncz-recovery management container option carries both recovery-console
-# tiers: the nspawn container (38) and the static busybox console on :2323 (37).
-# Neither is installed when the option is unticked (operator decision
-# 2026-10-14: the failsafe console is part of that install option).
+# The one hook tied to the ncz-recovery management container option: the static
+# busybox console on :2323 (37). The container itself is gated by the packaged
+# units (ncz-recovery-selected). Without the option the console is installed only
+# when it was chosen on its own (FAILSAFE_SELECTED, below).
 _SKIP_MGMT_RE='^(37-failsafe-access)\.sh$'
 _SKIP_RESCUE_RE='^(72-rescue-partition)\.sh$'
 _SKIP_WALLPAPER_RE='^(45-wallpaper-rotator)\.sh$'
@@ -508,7 +508,9 @@ if [ "$_CBRW" = 0 ] && [ -n "$OPT_HOOKS" ]; then
         OPT_HOOKS=$(printf '%s\n' $OPT_HOOKS | grep -vE "$_SKIP_BROWSERS_RE" || true)
     fi
 fi
-if [ "$_CMGMT" = 0 ] && [ -n "$OPT_HOOKS" ]; then
+# The failsafe box in the installer selects the console without the container
+# (preseed/late.sh writes the marker).
+if [ "$_CMGMT" = 0 ] && [ ! -e "${NCZ_FAILSAFE_SELECTED:-/etc/cix-installer/FAILSAFE_SELECTED}" ] && [ -n "$OPT_HOOKS" ]; then
     _drop=$(printf '%s\n' $OPT_HOOKS | grep -E "$_SKIP_MGMT_RE" || true)
     if [ -n "$_drop" ]; then
         _tty_skip "component-selector: mgmt-container OFF — skipping:$_drop"

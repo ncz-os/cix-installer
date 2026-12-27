@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Parity checks between the cixmini-boot manifest entries and the NCZ ledger.
+"""Parity checks between the Sky1 kernel manifests and the NCZ ledger.
+
+assets/kernel-manifest.json pins the exact deb files, cixmini-boot included.
+assets/kernel/sky1-manifest.json records the two kernel lines only (image and
+headers; build/check-kernel-lifecycle.py refuses any other deb there), so its
+entries are compared with the ledger and with kernel-manifest.json.
 
 Run from the repository root:
 
@@ -49,15 +54,23 @@ def load_ledger(path):
     return rows
 
 
+def load_ledger_pins(path):
+    """Every (name, version, arch) -> sha256 row; a package may have several."""
+    pins = {}
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            fields = line.rstrip("\n").split("\t")
+            if line.startswith("#") or len(fields) < 4:
+                continue
+            pins[tuple(fields[:3])] = fields[3]
+    return pins
+
+
 def boot_entry_from_kernel_manifest(manifest):
     for entry in manifest["kernel_debs"]:
         if os.path.basename(entry["file"]).startswith(BOOT_NAME + "_"):
             return entry
     raise AssertionError(f"no {BOOT_NAME} entry in kernel manifest")
-
-
-def boot_entry_from_sky1_manifest(manifest):
-    return manifest["debs"][BOOT_NAME]
 
 
 def version_from_deb_path(path):
@@ -85,16 +98,28 @@ def check_kernel_boot_entry(entry, version, sha256, path):
         )
 
 
-def check_sky1_boot_entry(entry, version, sha256):
-    """Sky1-manifest entries carry version+sha256 (no file path)."""
-    if entry.get("version") != version:
-        raise AssertionError(
-            "boot version {!r} != {!r}".format(entry.get("version"), version)
-        )
-    if entry.get("sha256") != sha256:
-        raise AssertionError(
-            "boot sha256 {!r} != {!r}".format(entry.get("sha256"), sha256)
-        )
+def check_sky1_debs(debs, pins, kernel_debs):
+    """Each sky1-manifest deb must be the ledger's and kernel-manifest's deb."""
+    if not debs:
+        raise AssertionError("sky1 manifest lists no debs")
+    if BOOT_NAME in debs:
+        raise AssertionError(f"{BOOT_NAME} is pinned in kernel-manifest.json only")
+    for name, entry in debs.items():
+        version, sha256 = entry.get("version"), entry.get("sha256")
+        ledger = pins.get((name, version, BOOT_ARCH))
+        if not sha256 or ledger != sha256:
+            raise AssertionError(
+                f"{name} {version}: sha256 {sha256!r} != ledger {ledger!r}"
+            )
+        path = f"build/kernel-debs/{name}_{version}_{BOOT_ARCH}.deb"
+        if kernel_debs.get(path) != sha256:
+            raise AssertionError(
+                f"{path}: sha256 {sha256!r} != kernel manifest {kernel_debs.get(path)!r}"
+            )
+    # ... and kernel-manifest.json has no kernel deb that sky1-manifest omits.
+    listed = {os.path.basename(p).split("_")[0] for p in kernel_debs} - {BOOT_NAME}
+    if listed != set(debs):
+        raise AssertionError(f"kernel debs differ: {sorted(listed ^ set(debs))}")
 
 
 class BootManifestParityTest(unittest.TestCase):
@@ -118,10 +143,15 @@ class BootManifestParityTest(unittest.TestCase):
         self.assertNotIn("version", entry)
         check_kernel_boot_entry(entry, self.version, self.sha256, self.path)
 
+    def sky1_inputs(self):
+        debs = load_json(SKY1_MANIFEST)["debs"]
+        kernel_debs = {
+            e["file"]: e["sha256"] for e in load_json(KERNEL_MANIFEST)["kernel_debs"]
+        }
+        return debs, load_ledger_pins(LEDGER), kernel_debs
+
     def test_sky1_manifest_matches_ledger(self):
-        manifest = load_json(SKY1_MANIFEST)
-        entry = boot_entry_from_sky1_manifest(manifest)
-        check_sky1_boot_entry(entry, self.version, self.sha256)
+        check_sky1_debs(*self.sky1_inputs())
 
     def test_kernel_manifest_mutations_are_rejected(self):
         manifest = load_json(KERNEL_MANIFEST)
@@ -143,19 +173,21 @@ class BootManifestParityTest(unittest.TestCase):
             check_kernel_boot_entry(entry, "0.0+r0", self.sha256, self.path)
 
     def test_sky1_manifest_mutations_are_rejected(self):
-        manifest = load_json(SKY1_MANIFEST)
-        entry = boot_entry_from_sky1_manifest(manifest)
-        check_sky1_boot_entry(entry, self.version, self.sha256)
-
-        bad_version = dict(entry)
-        bad_version["version"] = "0.0+r0"
+        debs, pins, kernel_debs = self.sky1_inputs()
+        for name in debs:
+            for key, value in (("version", "0.0+r0"), ("sha256", "0" * 64)):
+                bad = {**debs, name: {**debs[name], key: value}}
+                with (
+                    self.subTest(name=name, key=key),
+                    self.assertRaises(AssertionError),
+                ):
+                    check_sky1_debs(bad, pins, kernel_debs)
+            missing = {k: v for k, v in debs.items() if k != name}
+            with self.subTest(missing=name), self.assertRaises(AssertionError):
+                check_sky1_debs(missing, pins, kernel_debs)
+        boot = {**debs, BOOT_NAME: {"version": self.version, "sha256": self.sha256}}
         with self.assertRaises(AssertionError):
-            check_sky1_boot_entry(bad_version, self.version, self.sha256)
-
-        bad_hash = dict(entry)
-        bad_hash["sha256"] = "0" * 64
-        with self.assertRaises(AssertionError):
-            check_sky1_boot_entry(bad_hash, self.version, self.sha256)
+            check_sky1_debs(boot, pins, kernel_debs)
 
 
 if __name__ == "__main__":

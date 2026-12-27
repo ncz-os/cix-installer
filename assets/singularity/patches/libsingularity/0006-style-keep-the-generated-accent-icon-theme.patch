@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Fri, 25 Dec 2026 20:00:00 -0500
+Subject: [PATCH] style: keep the generated accent icon theme
+
+The temporary directory of a custom accent icon theme carried the same
+name prefix that the cleanup of older custom themes removes, so the new
+theme was deleted just before it could be moved into place. Every
+program then generated it again at start, and the user icon directory
+changed each time. Name the temporary directory with a leading dot, as
+upstream libsingularity does since f861c96.
+---
+--- a/src/style/accent_icons.vala
++++ b/src/style/accent_icons.vala
+@@ -121,7 +121,7 @@ namespace Singularity.Style {
+                 palette.insert(key, format(t.l, t.c * ratio, hue + offset * follow));
+             }
+ 
+-            string tmp = "%s.tmp-%s".printf(dest, Uuid.string_random());
++            string tmp = Path.build_filename(icons_dir, ".%s.tmp-%s".printf(name, Uuid.string_random()));
+             try {
+                 remove_tree(tmp);
+                 var dirs = new GenericArray<string>();
+-- 
+2.53.0

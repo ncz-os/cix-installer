@@ -1,0 +1,7 @@
+# Packaging revision of ncz-kernel-stable and ncz-kernel-next. The rest of the
+# version comes from assets/kernel/KERNEL-LINES. Increase REVISION when the
+# metapackages change without a kernel change; set it back to 1 with a new kernel.
+REVISION=1
+# The first boot writer that keeps the default on its line during the upgrade
+# and leaves the rescue partition entry on its own kernel.
+BOOT_REFRESH_MIN=1.1.25

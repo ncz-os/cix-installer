@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:47:36 -0500
+Subject: [PATCH] settings: draw a color choice before applying it
+
+---
+ meson.build                                   |  7 +++++
+ .../sidebar/pages/desktop_page.vala           |  1 +
+ src/core/coalescer.vala                       | 27 +++++++++++++++++++
+ src/core/main.vala                            |  9 +++++--
+ tests/coalescer_test.vala                     | 25 +++++++++++++++++
+ 5 files changed, 67 insertions(+), 2 deletions(-)
+ create mode 100644 src/core/coalescer.vala
+ create mode 100644 tests/coalescer_test.vala
+
+diff --git a/meson.build b/meson.build
+index 5bf8577..c1560ef 100644
+--- a/meson.build
++++ b/meson.build
+@@ -432,6 +432,7 @@ singularity_core_sources = files(
+     'src/core/wallpaper_file_check.vala',
+     'src/core/gtk_theme_settings.vala',
+     'src/core/screensaver_state.vala',
++    'src/core/coalescer.vala',
+     'src/core/dynamic_wallpaper.vala',
+     'src/core/dynamic_wallpaper_heic.vala',
+     'src/core/heic_decoder.c',
+@@ -1313,3 +1314,9 @@ screensaver_state_test = executable('screensaver-state-test',
+   dependencies: [dependency('gobject-2.0'), dependency('glib-2.0'), dependency('gio-2.0')],
+ )
+ test('screensaver-state', screensaver_state_test)
++
++coalescer_test = executable('coalescer-test',
++  sources: ['src/core/coalescer.vala', 'tests/coalescer_test.vala'],
++  dependencies: [dependency('gobject-2.0'), dependency('glib-2.0')],
++)
++test('coalescer', coalescer_test)
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index edc80a7..dae21b6 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -596,6 +596,7 @@ namespace Singularity {
+             });
+             settings.changed["theme-mode"].connect(() => { theme_preview.queue_draw(); });
+             settings.changed["accent-color"].connect(() => { theme_preview.queue_draw(); });
++            settings.changed["custom-accent-color"].connect(() => { theme_preview.queue_draw(); });
+             settings.changed["background-picture-uri"].connect(() => { theme_preview.queue_draw(); });
+             theme_preview_row.set_child(theme_preview);
+             light_group.add_row(theme_preview_row);
+diff --git a/src/core/coalescer.vala b/src/core/coalescer.vala
+new file mode 100644
+index 0000000..9012038
+--- /dev/null
++++ b/src/core/coalescer.vala
+@@ -0,0 +1,27 @@
++namespace Singularity {
++
++    /**
++     * Runs one piece of work after the pending redraw, however often it was
++     * requested before then.
++     */
++    public class Coalescer : Object {
++        public delegate void Work();
++
++        private Work work;
++        private uint source = 0;
++
++        public Coalescer(owned Work work) {
++            this.work = (owned) work;
++        }
++
++        public void request() {
++            if (source != 0) return;
++            // Below GDK's redraw priority: the click is drawn first.
++            source = Idle.add(() => {
++                source = 0;
++                work();
++                return GLib.Source.REMOVE;
++            }, Priority.DEFAULT_IDLE);
++        }
++    }
++}
+diff --git a/src/core/main.vala b/src/core/main.vala
+index 0e1df32..ee98295 100644
+--- a/src/core/main.vala
++++ b/src/core/main.vala
+@@ -126,12 +126,15 @@ public class SingularityApp : Singularity.ShellApplication, Singularity.Shell.Sh
+             Environment.set_variable("QT_QPA_PLATFORM", "wayland", false);
+         }
+ 
++        // Applying a color restyles the shell, the icons and labwc. Do it after
++        // the control has been drawn, once for keys that change together.
++        accent_update = new Singularity.Coalescer(() => { update_accent_color(); });
+         settings.changed["accent-color"].connect(() => {
+-            update_accent_color();
++            accent_update.request();
+         });
+         settings.changed["custom-accent-color"].connect(() => {
+             if (settings.get_string("accent-color") == "custom") {
+-                update_accent_color();
++                accent_update.request();
+             }
+         });
+         settings.changed["window-border-width"].connect(() => {
+@@ -1511,6 +1514,8 @@ public class SingularityApp : Singularity.ShellApplication, Singularity.Shell.Sh
+     private bool backgrounds_monitor_connected = false;
+     private bool backgrounds_update_pending = false;
+ 
++    private Singularity.Coalescer accent_update;
++
+     private void update_accent_color() {
+         string color_name = settings.get_string("accent-color");
+         string? wallpaper_path = null;
+diff --git a/tests/coalescer_test.vala b/tests/coalescer_test.vala
+new file mode 100644
+index 0000000..1d11964
+--- /dev/null
++++ b/tests/coalescer_test.vala
+@@ -0,0 +1,25 @@
++using Singularity;
++
++private void test_requests_run_once_after_the_redraw() {
++    int runs = 0;
++    int runs_at_redraw = -1;
++    var work = new Coalescer(() => { runs++; });
++    work.request();
++    work.request();
++    // GDK_PRIORITY_REDRAW
++    Idle.add(() => { runs_at_redraw = runs; return Source.REMOVE; }, Priority.HIGH_IDLE + 20);
++    work.request();
++    assert(runs == 0);
++    while (MainContext.default().iteration(false)) {}
++    assert(runs == 1);
++    assert(runs_at_redraw == 0);
++    work.request();
++    while (MainContext.default().iteration(false)) {}
++    assert(runs == 2);
++}
++
++public int main(string[] args) {
++    Test.init(ref args);
++    Test.add_func("/coalescer/once-after-redraw", test_requests_run_once_after_the_redraw);
++    return Test.run();
++}

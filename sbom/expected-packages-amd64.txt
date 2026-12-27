@@ -328,3 +328,5 @@ manifests/desktop-amd64.pkgs:intel-opencl-icd
 manifests/desktop-amd64.pkgs:libze-intel-gpu1
 manifests/desktop-amd64.pkgs:libze1
 manifests/installer-base-amd64.pkgs:ncz-apt-policy
+manifests/install-extra-amd64.pkgs:ncz-t2-fancontrol
+manifests/install-extra-amd64.pkgs:ncz-t2-sleep

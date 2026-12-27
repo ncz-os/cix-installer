@@ -121,10 +121,7 @@ PAYLOAD_NODE=$(sed -n -e 's/^node_dir: //p' -e 's/^node exists: //p' \
 echo "[3/6] patching debootstrap installer stub (pinned inputs from snapshot $NCZ_BASE_MIRROR_SNAPSHOT)"
 UDEB_ARGS=()
 if [ ! -d "$SUBSTRATE_NODE/extract/pool" ]; then
-  DEBOOTSTRAP_UDEB=${DEBOOTSTRAP_UDEB:-$(find "$ROOT/build/iso-cache/v1/nodes/$ARCH/substrate" \
-    -path '*/extract/pool/*' -type f -name 'debootstrap-udeb_*_all.udeb' | head -1)}
-  if [ ! -f "${DEBOOTSTRAP_UDEB:-}" ]; then
-    echo "    no cached debootstrap udeb; fetching the pinned snapshot inputs"
+    echo "    fetching the pinned snapshot inputs"
     NCZ_INSTALLER_INPUTS_DIR="$WORK_DIR/pinned-installer-inputs"
     if ! ncz_installer_fetch_inputs "$ARCH" \
         "$NCZ_INSTALLER_INPUTS_DIR" \
@@ -150,7 +147,6 @@ if [ ! -d "$SUBSTRATE_NODE/extract/pool" ]; then
     [ -n "$UDEB_REL" ] || { echo "FATAL: debootstrap-udeb absent from the pinned snapshot installer index" >&2; exit 1; }
     DEBOOTSTRAP_UDEB="$NCZ_INSTALLER_INPUTS_DIR/$(basename "$UDEB_REL")"
     [ -f "$DEBOOTSTRAP_UDEB" ] || { echo "FATAL: pinned $UDEB_REL was verified but is not staged at $DEBOOTSTRAP_UDEB" >&2; exit 1; }
-  fi
   UDEB_ARGS+=(--source-udeb "$DEBOOTSTRAP_UDEB")
 fi
 python3 "$ROOT/build/iso/patch-debootstrap-stub.py" \
@@ -245,10 +241,14 @@ ncz_sky1_modules_kvers() { # modules tarball -> unique lib/modules/<kver> names
 }
 if [ "$ARCH" = arm64 ]; then
   SKY1_INSTALLER_KVER=$(ncz_kl_installer_kver arm64) || { echo "FATAL: contract has no arm64 INSTALLER_LINE kernel" >&2; exit 1; }
-  SKY1_KERNEL_DIR=$(ncz_sky1_installer_assets "$SKY1_INSTALLER_KVER") || {
-    echo "FATAL: no staged Sky1 kernel assets for installer kernel $SKY1_INSTALLER_KVER (INSTALLER_LINE=$(ncz_kl_get INSTALLER_LINE))" >&2
-    echo "       expected a KVER-verified directory under assets/kernel/ (sky1-installer, sky1-<line>, <line>, mainline or r*-<KVER>-*)" >&2
-    exit 1; }
+  SKY1_KERNEL_DIR=$(mktemp -d "$WORK_DIR/sky1.XXXXXXXX")
+  trap 'rm -rf "$SKY1_KERNEL_DIR"' EXIT
+  bash "$ROOT/build/sky1-installer-package.sh" "$SKY1_KERNEL_DIR"
+  # Retain the raw-input patcher interface and the historical in-tree
+  # module set. The package also carries installed-system GPU add-ons.
+  tar -C "$SKY1_KERNEL_DIR/usr" --exclude='*/updates' --exclude='*/extra' \
+      -czf "$SKY1_KERNEL_DIR/modules-cixmini.tgz" "lib/modules/$SKY1_INSTALLER_KVER"
+  cp "$SKY1_KERNEL_DIR/boot/vmlinuz-$SKY1_INSTALLER_KVER" "$SKY1_KERNEL_DIR/Image-cixmini.bin"
   # The modules tarball must carry exactly the installer KVER: the patcher
   # derives the initrd's module tree from it, and a mismatch would ship an
   # initrd whose modules do not match the kernel d-i boots.

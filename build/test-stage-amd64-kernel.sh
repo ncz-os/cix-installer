@@ -127,7 +127,13 @@ out=$(stage "$r"); rc=$?
 if [ "$rc" = 0 ] && [ "$(cat "$r/assets/kernel/amd64-stable/KVER")" = "$KST" ] && [ "$(cat "$r/assets/kernel/amd64-next/KVER")" = "$KNX" ]; then
     ok "both lines staged from versioned pool dirs"
 else bad "versioned pool dirs not resolved (rc=$rc)" "$out"; fi
-rm -rf "$POOL"/amd64-stable-*; mv "$POOL/.hold-stable" "$POOL/amd64-stable"; mv "$POOL/.hold-next" "$POOL/amd64-next"
+mv "$POOL/amd64-stable-${KNX}-20261121" "$POOL/amd64-next-${KNX}-r2-20261221"
+out=$(stage "$r" next); rc=$?
+if [ "$rc" = 0 ] && [[ "$out" == *"amd64-next-${KNX}-r2-20261221"* ]]; then
+    ok "next line staged from its versioned amd64-next directory"
+else bad "versioned amd64-next directory not resolved (rc=$rc)" "$out"; fi
+rm -rf "$POOL"/amd64-stable-* "$POOL/amd64-next-${KNX}-r2-20261221"
+mv "$POOL/.hold-stable" "$POOL/amd64-stable"; mv "$POOL/.hold-next" "$POOL/amd64-next"
 
 echo "=== a pool dir missing the pinned headers deb is refused ==="
 r="$W/r5"; mkrepo "$r"

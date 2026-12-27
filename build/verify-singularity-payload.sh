@@ -44,7 +44,24 @@ pin="$(awk -F'\t' -v k="singularity_payload_sha256_$ARCH" '$1==k{print $2}' "$RO
 pver="$(dpkg-deb -f "$PAYLOAD_DEB" Version)"
 case "$want_name" in *"_${pver}_${ARCH}.deb") ok "package Version $pver matches the file name" ;; *) bad "package Version $pver does not match $want_name" ;; esac
 lockver="$(sed -n "s/^NCZ_SSPLUGIN_PAYLOAD_${ARCH}=//p" "$ROOT/post-install/lib/ncz-screensavers-plugin.lock")"
-[ "$lockver" = "$pver" ] && ok "plugin lock names payload $pver" || bad "plugin lock names payload '$lockver', payload is $pver"
+# A newer payload with byte-identical libsingularity is accepted, by the same
+# rule the installer applies (post-install/lib/ncz-ssplugin-install.sh).
+# libsingularity.so.0 is a link to the versioned file: hash what it names.
+_ldir="$(mktemp -d "${TMPDIR:-/var/tmp}/verify-payload.XXXXXX")"
+dpkg-deb --fsys-tarfile "$PAYLOAD_DEB" 2>/dev/null \
+    | tar -x -C "$_ldir" --wildcards './opt/singularity/lib/libsingularity.so*' 2>/dev/null
+_lib="$_ldir/opt/singularity/lib/libsingularity.so.0"
+libsha=""
+[ -f "$_lib" ] && libsha="$(sha256sum "$_lib" | cut -d' ' -f1)"
+rm -rf "$_ldir"
+# shellcheck source=../post-install/lib/ncz-ssplugin-install.sh
+if verdict="$(. "$ROOT/post-install/lib/ncz-ssplugin-install.sh"
+              ssplugin_load_lock "$ROOT/post-install/lib/ncz-screensavers-plugin.lock" "$ARCH" >&2 \
+                  && ssplugin_abi_verdict "$pver" "$libsha")"; then
+    ok "plugin lock accepts payload $pver ($verdict)"
+else
+    bad "plugin lock names payload '$lockver', payload is $pver and libsingularity differs"
+fi
 if bash "$ROOT/build/singularity-pins.sh" validate >/dev/null 2>&1; then ok "upstream pins well formed, every queue pinned"; else bad "singularity-pins.sh validate"; fi
 if bash "$ROOT/build/singularity-pins.sh" check-patches >/dev/null 2>&1; then ok "every patch queue applies to its pinned commit"; else bad "singularity-pins.sh check-patches"; fi
 if bash "$ROOT/build/check-ssplugin-abi.sh" --arch "$ARCH" --plugin-deb "$PLUGIN_DEB" --payload-deb "$PAYLOAD_DEB" >/dev/null 2>&1; then ok "plugin deb matches the lock and links this payload's libsingularity"; else bad "check-ssplugin-abi.sh"; fi

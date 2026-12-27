@@ -200,15 +200,27 @@ if command -v glib-compile-schemas >/dev/null 2>&1; then
 else
     echo "skip schema compile (glib-compile-schemas absent)"
 fi
+# The hook reads the installed system's BUILD_VARIANT from an absolute path. Run a copy that reads a fixture, so the
+# result does not depend on the variant of the machine that runs this test (a Magnetar server has the file).
+VF="$T/BUILD_VARIANT"
+sed "s#/usr/local/lib/cix-installer/BUILD_VARIANT#$VF#g" "$HOOK" > "$T/hook.sh"
+if grep -qF "$VF" "$T/hook.sh"; then ok "hook: reads the fixture variant"; else bad "hook: BUILD_VARIANT path not found, fixture not applied"; fi
+# server variant installs nothing
+echo server > "$VF"
+mkdir -p "$T/srvroot"
+NCZ_TARGET_ARCH=amd64 NCZ_LITE_ROOT="$T/srvroot" NCZ_LITE_ASSETS="$ROOT/assets/lite" NCZ_LITE_SCHEMA_DIR="$T/srvroot/schemas" NCZ_LITE_SKIP_GLOBAL_ENABLE=1 \
+    bash "$T/hook.sh" >/dev/null 2>&1
+[ ! -e "$T/srvroot/usr/bin/ncz-profile" ] && ok "hook: server variant skips" || bad "hook: server variant installed files"
+echo desktop > "$VF"
 # arch gate: arm64 target must skip and install nothing
 mkdir -p "$T/armroot"
 NCZ_TARGET_ARCH=arm64 NCZ_LITE_ROOT="$T/armroot" NCZ_LITE_ASSETS="$ROOT/assets/lite" NCZ_LITE_SCHEMA_DIR="$T/armroot/schemas" NCZ_LITE_SKIP_GLOBAL_ENABLE=1 \
-    bash "$HOOK" >/dev/null 2>&1
+    bash "$T/hook.sh" >/dev/null 2>&1
 [ ! -e "$T/armroot/usr/bin/ncz-profile" ] && ok "hook: arm64 target skips" || bad "hook: arm64 target installed files"
 # amd64 install into a fake root
 mkdir -p "$T/root/usr/share/glib-2.0/schemas" "$T/rootschema"
 NCZ_TARGET_ARCH=amd64 NCZ_LITE_ROOT="$T/root" NCZ_LITE_ASSETS="$ROOT/assets/lite" NCZ_LITE_SCHEMA_DIR="$T/root/usr/share/glib-2.0/schemas" NCZ_LITE_SKIP_GLOBAL_ENABLE=1 \
-    bash "$HOOK" >/dev/null 2>&1
+    bash "$T/hook.sh" >/dev/null 2>&1
 [ -x "$T/root/usr/bin/ncz-profile" ] && ok "hook: installs /usr/bin/ncz-profile" || bad "hook: ncz-profile not installed"
 [ -f "$T/root/usr/share/ncz/lite/rc-lite.fragment.xml" ] && ok "hook: installs the rc.xml fragment" || bad "hook: rc fragment missing"
 [ -f "$T/root/usr/share/ncz/lite/themerc-lite.fragment" ] && ok "hook: installs the themerc fragment" || bad "hook: themerc fragment missing"

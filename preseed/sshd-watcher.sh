@@ -22,8 +22,7 @@
 # All present as busybox applets.
 
 set +e
-exec >> /var/log/early_command.log 2>&1
-echo "[watcher] start $(date -u +%FT%TZ) pid=$$"
+
 
 # Installer remote-access toggle (ncz_remote_access, see preseed/diag-console.sh):
 # when it is off, never patch or reload sshd — the diag module owns stopping the
@@ -62,6 +61,12 @@ ncz_remote_access_state() {
     fi
     printf '%s' "${_nra_val:-on}"
 }
+if [ "${1:-}" = --allowed ]; then
+    [ "$(ncz_remote_access_state)" = on ]
+    exit $?
+fi
+exec >> /var/log/early_command.log 2>&1
+echo "[watcher] start $(date -u +%FT%TZ) pid=$$"
 ncz_ra_off() {
     [ "$(ncz_remote_access_state)" = off ]
 }

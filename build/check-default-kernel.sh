@@ -211,7 +211,18 @@ done
 # --- 4+5. boot evidence from the run-dir -------------------------------------
 if [ -n "$RUN_DIR" ]; then
     [ -d "$RUN_DIR" ] || fail "run-dir $RUN_DIR not found"
+    . "$ROOT/build/lib/gate-boot-evidence.sh" || exit 1
     bad=0; seen=0
+    boot="$RUN_DIR/kvm-gate/boot.log"
+    if [ ! -s "$boot" ] || [ "$(ncz_boot_kernel_version "$boot")" != "$EXPECT" ]; then
+        fail "missing installed default boot of $EXPECT in $boot"
+    else
+        seen=1
+    fi
+    alternate="$RUN_DIR/kvm-gate/alternate-boot.log"
+    if [ -e "$alternate" ] && [ "$(ncz_boot_kernel_version "$alternate")" != "$EXTRA" ]; then
+        fail "wrong alternate kernel in $alternate"
+    fi
     # Same log scope as the one-kernel gate: kvm-gate serial/install/target-logs,
     # the per-option server matrix dirs, and logs/*.log (installer-kernel record).
     for log in "$RUN_DIR"/kvm-gate/serial*.log "$RUN_DIR"/kvm-gate/install.log "$RUN_DIR"/kvm-gate/target-logs/*/*.log \

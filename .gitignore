@@ -237,6 +237,10 @@ build/dkms-debs-pre-rev5/
 .singularity-carry-scratch.*
 
 build/ncz-boot-refresh-debs/
+build/ncz-kernel-meta-debs/
+build/ncz-t2-sleep-deb/
+build/libcamera-transition-debs/
+build/ncz-t2-fancontrol-debs/
 
 # INT-GLUE local orchestration + img/r3 baseline evidence (agent-local working
 # files; the committed deliverables are the build/test scripts themselves).
@@ -259,3 +263,6 @@ build/.amd64-manifest-check-test.*/
 # tree; the pattern matches at any depth, so it covers both locations.
 kvm-kernel-gate.*
 .scratch/
+
+# Persistent checkout lock shared by build-image runs.
+/.ncz-checkout.lock

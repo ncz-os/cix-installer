@@ -157,17 +157,43 @@ R159_STUB_SCRIPT = r"""#!/bin/sh
 # subsequent base-installer step (debconf-copydb, debconf-set-selections,
 # mount /target/dev) finds the binaries/dirs it needs.
 
-TARGET=""
-for arg; do
-    case "$arg" in
-        /*) [ -d "$arg" ] && TARGET="$arg" && break ;;
-    esac
-done
-
-if [ -z "$TARGET" ]; then
-    echo "W: r40 stub debootstrap: no target dir in args (got: $*)" >&2
-    exit 0
+TARGET=/target
+case " $* " in *" /target "*|*" /target/ "*) ;; *) exit 1 ;; esac
+disk=$(cat /tmp/ncz-target-disk) || exit 1
+root=$(awk '$2=="/target"{print $1}' /proc/mounts) || exit 1
+root=$(readlink -f "$root") || exit 1
+[ -b "$root" ] && [ -f "/sys/block/${disk##*/}/${root##*/}/partition" ] || exit 1
+if [ "$(cat /tmp/ncz-partition-mode 2>/dev/null)" = advanced ]; then
+    [ "$root" = "$(cat /tmp/ncz-root-device)" ] || exit 1
+else
+    case "$(cat /tmp/ncz-want-rescue-partition)" in 1) slot=3 ;; 0) slot=2 ;; *) exit 1 ;; esac
+    [ "$(cat "/sys/class/block/${root##*/}/partition")" = "$slot" ] || exit 1
 fi
+
+# Nonrecursive bind exposes only the new root, even with a shared ESP
+# or preserved home mounted below /target.
+isolate_root() {
+    TARGET=$(mktemp -d /tmp/ncz-root.XXXXXX) || exit 1
+    mount --bind /target "$TARGET" || exit 1
+    trap 'umount "$TARGET"; rmdir "$TARGET"' EXIT
+}
+restore_root() {
+    umount "$TARGET" || exit 1
+    trap - EXIT
+    rmdir "$TARGET" || exit 1
+    TARGET=/target
+}
+overlay_remove() {
+    case "/$1/" in *//*|*/../*|*/./*) return 1 ;; esac
+    parent=$TARGET
+    rest=$1
+    while [ "${rest#*/}" != "$rest" ]; do
+        parent="$parent/${rest%%/*}"
+        [ ! -L "$parent" ] || return 1
+        rest=${rest#*/}
+    done
+    rm -rf "$TARGET/$1"
+}
 
 # Advanced layouts are checked after partman has mounted the target and before
 # this stub writes the installed system into it. Restore critical priority now
@@ -190,6 +216,25 @@ if [ -r /tmp/ncz-partition-mode ] && [ "$(cat /tmp/ncz-partition-mode)" = advanc
     fi
 fi
 
+# Partman has committed the table. Capture the GPT identity of its
+# authorized rescue slot before extracting anything into the new system.
+record_rescue() {
+    disk=$(cat /tmp/ncz-target-disk) || return 1
+    if [ "$(cat /tmp/ncz-partition-mode 2>/dev/null)" = advanced ]; then
+        part=$(cat /tmp/ncz-rescue-device) || return 1
+    else
+        case "$disk" in *[0-9]) part=${disk}p2 ;; *) part=${disk}2 ;; esac
+    fi
+    [ -f "/sys/block/${disk##*/}/${part##*/}/partition" ] || return 1
+    props=$(udevadm info -q property -n "$part") || return 1
+    uuid=$(printf '%s\n' "$props" | sed -n 's/^ID_PART_ENTRY_UUID=//p')
+    case "$uuid" in ''|*[!0-9a-fA-F-]*) return 1 ;; esac
+    printf '%s %s %s\n' "$disk" "$part" "$uuid" > /tmp/ncz-rescue-plan
+}
+if [ "$(cat /tmp/ncz-want-rescue-partition 2>/dev/null)" = 1 ]; then
+    record_rescue || { echo "FATAL: cannot identify planned rescue partition" >&2; exit 1; }
+fi
+
 enable_install_unsafe_io() {
     for _io_media in /cdrom/ncz-payload /hd-media/ncz-payload /media/cdrom/ncz-payload /run/live/medium/ncz-payload; do
         [ -r "$_io_media/install-unsafe-io.sh" ] || continue
@@ -200,8 +245,15 @@ enable_install_unsafe_io() {
     done
 }
 
+# Isolate downloads and retry cleanup as well as extraction. This pathname
+# is used again after the temporary bind is gone, so reserve it on the root.
+awk '$2 ~ /^\/target\/ncz-online(\/|$)/ {exit 1}' /proc/mounts || exit 1
+isolate_root
+[ ! -L "$TARGET/ncz-online" ] || exit 1
+
 # Already populated -> idempotent no-op
-if [ -f "$TARGET/etc/os-release" ] && [ -d "$TARGET/usr/bin" ] && \
+if [ ! -d "$TARGET/.ncz-extracting" ] && [ -f "$TARGET/etc/ncz-baked" ] && \
+   [ -f "$TARGET/etc/os-release" ] && [ -d "$TARGET/usr/bin" ] && \
    [ "$(ls "$TARGET/usr/bin" 2>/dev/null | wc -l)" -gt 100 ]; then
     enable_install_unsafe_io
     echo "I: r40 stub debootstrap: $TARGET already populated, skipping" >&2
@@ -321,15 +373,6 @@ if [ -n "$SQDIR" ]; then
     if [ ! -x "$UNSQ" ] || [ -z "$LDR" ]; then
         echo "FATAL: r159 stub: sqtools bundle missing (bin=$UNSQ ldr=$LDR)" >&2; exit 1
     fi
-    # Wipe the target, but NOT the online-fetch staging root: when the payload
-    # came off the network it was written to "$TARGET/ncz-online" because the
-    # medium is read-only, and a blind glob would delete the very base.squashfs
-    # we just verified and are about to extract.
-    for _ncz_e in "$TARGET"/* "$TARGET"/.[!.]* ; do
-        [ "$_ncz_e" = "$TARGET/ncz-online" ] && continue
-        rm -rf "$_ncz_e"
-    done
-    rm -rf "$TARGET"/.[!.]* 2>/dev/null || true
     ncz_component_record() {
         _ncz_comp=""
         if [ -r /tmp/ncz-components ] && command -v tr >/dev/null 2>&1; then
@@ -412,6 +455,9 @@ if [ -n "$SQDIR" ]; then
         ROLE="$PROFILE"
         _applied_role="$PROFILE"
     fi
+    # A failed fetch can retry. Once unpacking starts, require a fresh root on failure.
+    mkdir "$TARGET/.ncz-extracting" || {
+        echo "FATAL: r159 stub: cannot start extraction, fresh target root required" >&2; exit 1; }
     echo "I: r159 stub: unsquashfs base -> $TARGET" >&2
     "$LDR" --library-path "$SQDIR/sqtools" "$UNSQ" -f -d "$TARGET" "$SQDIR/base.squashfs" >/dev/null 2>&1 || {
         echo "FATAL: r159 stub: unsquashfs base failed" >&2; exit 1; }
@@ -456,7 +502,7 @@ if [ -n "$SQDIR" ]; then
                     exit 1
                     ;;
             esac
-            rm -rf "$TARGET/$rel" || {
+            overlay_remove "$rel" || {
                 echo "FATAL: r159 stub: cannot apply $kind '$rel'" >&2
                 exit 1
             }
@@ -474,7 +520,7 @@ if [ -n "$SQDIR" ]; then
         # nodes while preserving every legitimate /dev node.
         while IFS="$OVERLAY_TAB" read -r kind rel; do
             [ "$kind" = whiteout ] || continue
-            rm -rf "$TARGET/$rel" || {
+            overlay_remove "$rel" || {
                 echo "FATAL: r159 stub: cannot remove whiteout marker '$rel'" >&2
                 exit 1
             }
@@ -509,7 +555,7 @@ if [ -n "$SQDIR" ]; then
                         exit 1
                         ;;
                 esac
-                rm -rf "$TARGET/$rel" || {
+                overlay_remove "$rel" || {
                     echo "FATAL: r159 stub: cannot apply $HOTFIX_ROLE $kind '$rel'" >&2
                     exit 1
                 }
@@ -524,7 +570,7 @@ if [ -n "$SQDIR" ]; then
             }
             while IFS="$OVERLAY_TAB" read -r kind rel; do
                 [ "$kind" = whiteout ] || continue
-                rm -rf "$TARGET/$rel" || {
+                overlay_remove "$rel" || {
                     echo "FATAL: r159 stub: cannot remove $HOTFIX_ROLE whiteout marker '$rel'" >&2
                     exit 1
                 }
@@ -567,12 +613,53 @@ if [ -n "$SQDIR" ]; then
             mkdir -p "$_d" && printf '%s\n' "$PROFILE" > "$_d/PROFILE" || exit 1
         done
     fi
+    case "$FETCHDIR" in
+        "$TARGET"/*) FETCHDIR="/target/${FETCHDIR#"$TARGET"/}" ;;
+    esac
+    restore_root
     enable_install_unsafe_io
-    # r159: finish deferred dpkg config; purge pkgs that cannot configure in a
-    # chroot (e.g. falkon needs a display) so d-i pkgsel's apt does not choke on a
-    # half-configured package. Bind-mount for maintainer scripts, then unmount.
-    for _m in proc sys dev; do mount --bind /$_m "$TARGET/$_m" 2>/dev/null; done
-    mount --bind /dev/pts "$TARGET/dev/pts" 2>/dev/null
+    # After this stub returns, base-installer writes the HTTP mirror into the
+    # target's sources.list and runs post-base-installer.d. apt-setup-udeb's
+    # 03apt-local-repo-upgrade there runs a full "apt-get upgrade" whenever an
+    # apt-setup/local0 repository is preseeded, whatever pkgsel/upgrade says, so
+    # the target moved from the pinned snapshot to whatever the live mirror
+    # carried that day (2026-12-23: libc6 2.43-9 to 2.44-6). Disable it, and put
+    # the medium back as the only source before any other hook or queued package
+    # runs. late.sh writes the runtime update sources before reboot.
+    ncz_keep_apt_on_medium() {
+        _hooks=/usr/lib/post-base-installer.d
+        mkdir -p "$_hooks" || return 1
+        if [ -e "$_hooks/03apt-local-repo-upgrade" ]; then
+            mv "$_hooks/03apt-local-repo-upgrade" "$_hooks/.03apt-local-repo-upgrade.ncz-disabled" || return 1
+        fi
+        cat > "$_hooks/00ncz-medium-apt" <<HOOK || return 1
+#!/bin/sh
+echo "deb [trusted=yes] file:///cdrom $1 main" > /target/etc/apt/sources.list || exit 1
+chroot /target apt-get update
+HOOK
+        chmod 0755 "$_hooks/00ncz-medium-apt"
+    }
+    # r159: finish deferred dpkg configuration with temporary binds.
+    # Scope cleanup to this phase so the outer log trap survives.
+    (
+    _binds=
+    _repo_bound=0
+    cleanup_binds() {
+        _rc=$?
+        for _m in $_binds; do
+            umount "$TARGET/$_m" || _rc=1
+        done
+        # The installer still needs the repository on success.
+        if [ "$_rc" != 0 ] && [ "$_repo_bound" = 1 ]; then
+            umount "$TARGET/cdrom" || echo "Cannot unmount installation repository" >&2
+        fi
+        exit "$_rc"
+    }
+    trap cleanup_binds EXIT
+    for _m in proc sys dev dev/pts; do
+        mount --bind "/$_m" "$TARGET/$_m" || exit 1
+        _binds="$_m $_binds"
+    done
     # The raw-GPT data partition is mounted by d-i as /cdrom, but it is not an
     # apt CD-ROM and apt-cdrom cannot register it.  Make the regular on-media
     # repository visible inside the target before apt-setup and user-setup run,
@@ -605,6 +692,7 @@ if [ -n "$SQDIR" ]; then
         mkdir -p "$TARGET/cdrom" "$TARGET/etc/apt/sources.list.d"
         mount --bind "$_NCZ_REPO" "$TARGET/cdrom" 2>/dev/null || {
             echo "FATAL: r159 stub: cannot bind installation repository into target" >&2; exit 1; }
+        _repo_bound=1
         rm -f "$TARGET/etc/apt/sources.list.d/"*.list \
               "$TARGET/etc/apt/sources.list.d/"*.sources
         echo "deb [trusted=yes] file:///cdrom $_MEDIA_SUITE main" > "$TARGET/etc/apt/sources.list"
@@ -621,6 +709,8 @@ if [ -n "$SQDIR" ]; then
                /usr/lib/apt-setup/generators/.50mirror.ncz-disabled || {
                 echo "FATAL: r159 stub: cannot disable apt-setup 50mirror" >&2; exit 1; }
         fi
+        ncz_keep_apt_on_medium "$_MEDIA_SUITE" || {
+            echo "FATAL: r159 stub: cannot keep the target apt on the installation medium" >&2; exit 1; }
         echo "I: r159 stub: target apt pinned to file:///cdrom $_MEDIA_SUITE/main for installation" >&2
     else
         echo "FATAL: r159 stub: no $_TARGET_ARCH apt repository (on the medium or fetched) at $_NCZ_REPO" >&2
@@ -640,21 +730,18 @@ if [ -n "$SQDIR" ]; then
         rm -f "$TARGET/tmp/ncz-libtext-iconv-perl.deb"
         echo "I: r159 stub: installed libtext-iconv-perl for debconf progress" >&2
     fi
-    chroot "$TARGET" dpkg --configure -a 2>/dev/null
-    # r172: PRESERVE falkon (the NCZ web browser). It can't finish configuring in
-    # the d-i chroot (its postinst wants a display/dbus), so r159 purged it as
-    # "non-configured" — which left the installed desktop with NO working browser
-    # (firefox on the old Ubuntu base was a snap stub that no-ops in an offline image; only
-    # falkon + epiphany are real debs). Keep falkon (+ its parts) out of the purge
-    # and let ncz-firstboot's `dpkg --configure -a` finish it on first boot where
-    # X/dbus exist. Everything else non-ii is still purged so pkgsel's dpkg stays
-    # clean.
-    _BAD=$(chroot "$TARGET" dpkg -l 2>/dev/null | awk '$1 ~ /^.[A-Z]/ && $1 != "ii" {print $2}' | grep -viE '^falkon')
-    [ -n "$_BAD" ] && { echo "I: r172 stub: purging non-configured (keeping falkon): $_BAD" >&2; chroot "$TARGET" dpkg --purge --force-all $_BAD 2>/dev/null; }
-    # Best-effort configure of falkon now; if it still can't (no display), it stays
-    # unpacked and ncz-firstboot configures it. pkgsel tolerates unpacked (unlike
-    # a broken statoverride) as long as dpkg itself isn't wedged.
-    chroot "$TARGET" dpkg --configure falkon 2>/dev/null || true
+    # Falkon may require a graphical session. Only defer this named
+    # package and require a clean audit before first boot can finish.
+    cfg_rc=0
+    chroot "$TARGET" dpkg --configure -a || cfg_rc=$?
+    pending=$(chroot "$TARGET" dpkg-query -W -f='${Package} ${db:Status-Abbrev}\n') || exit 1
+    pending=$(printf '%s\n' "$pending" | awk '$2 !~ /^.[inc]$/ {print $1}') || exit 1
+    case "$pending" in
+        falkon) echo "Deferring falkon configuration until first boot" ;;
+        "") [ "$cfg_rc" = 0 ] || exit 1
+            audit=$(chroot "$TARGET" dpkg --audit) && [ -z "$audit" ] || exit 1 ;;
+        *) echo "Unexpected pending packages: $pending" >&2; exit 1 ;;
+    esac
     # r169: drop orphaned dpkg statoverrides whose owning user no longer exists.
     # The GNOME-purge/autoremove in the squashfs build (and this STUB's own
     # dpkg --configure/purge above) can leave a statoverride like
@@ -681,7 +768,7 @@ $f"
         done
     ' 2>/dev/null || true
     echo "I: r170 stub: pruned orphaned statoverrides (missing user)" >&2
-    for _m in dev/pts dev sys proc; do umount "$TARGET/$_m" 2>/dev/null; done
+    ) || exit 1
     # r159: disable needrestart kernel hints so pkgsel/apt does not raise the
     # "pending kernel upgrade / consider rebooting" note (baked kernel != d-i
     # installer kernel) that blocks "Select and install software".
@@ -712,7 +799,8 @@ $f"
           "$TARGET/etc/systemd/system/sockets.target.wants/systemd-networkd.socket" \
           "$TARGET/etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service" \
           "$TARGET/etc/systemd/system/dbus-org.freedesktop.network1.service" 2>/dev/null
-    : > "$TARGET/etc/ncz-baked"
+    : > "$TARGET/etc/ncz-baked" || exit 1
+    rmdir "$TARGET/.ncz-extracting" || exit 1
     mkdir -p "$TARGET/usr/local/sbin" "$TARGET/etc/systemd/system/multi-user.target.wants"
     cat > "$TARGET/usr/local/sbin/ncz-firstboot" <<'FBS'
 #!/bin/sh
@@ -724,10 +812,16 @@ export DEBIAN_FRONTEND=noninteractive
 # background retry instead of delaying the login screen). Older payloads
 # without the helper keep the bare command.
 _fbg=/usr/local/lib/cix-installer/post-install/lib/firstboot-gpu.sh
-if [ -r "$_fbg" ] && command -v bash >/dev/null 2>&1; then
-    bash "$_fbg" configure || dpkg --configure -a 2>/dev/null || true
-else
-    dpkg --configure -a 2>/dev/null || true
+pkg_rc=0
+if [ ! -f /var/lib/ncz-firstboot-packages ]; then
+    if [ -r "$_fbg" ] && command -v bash >/dev/null 2>&1; then
+        bash "$_fbg" configure || pkg_rc=$?
+    else
+        dpkg --configure -a || pkg_rc=$?
+    fi
+    audit=$(dpkg --audit) || pkg_rc=1
+    [ -z "$audit" ] || { echo "$audit" >&2; pkg_rc=1; }
+    if [ "$pkg_rc" = 0 ]; then touch /var/lib/ncz-firstboot-packages || exit 1; fi
 fi
 [ -s /etc/machine-id ] || systemd-machine-id-setup 2>/dev/null || true
 
@@ -856,9 +950,13 @@ fi
 # machine-id above already ran this boot, and the host will never be permanently
 # stuck as ncz-setup (machine-id fallback after MAXTRIES guarantees a name).
 if [ "${HOSTNAME_SETTLED:-1}" = 1 ]; then
-    systemctl disable ncz-firstboot.service 2>/dev/null || true
-    touch /var/lib/ncz-firstboot-done
+    [ -s /etc/machine-id ] && touch /var/lib/ncz-firstboot-identity || exit 1
+    if [ "$pkg_rc" = 0 ]; then
+        touch /var/lib/ncz-firstboot-done || exit 1
+        systemctl disable ncz-firstboot.service || exit 1
+    fi
 fi
+exit "$pkg_rc"
 FBS
     chmod +x "$TARGET/usr/local/sbin/ncz-firstboot"
     cat > "$TARGET/etc/systemd/system/ncz-firstboot.service" <<'FBU'
@@ -917,9 +1015,6 @@ else
     ZSTD=$(command -v zstd)
 fi
 
-# Wipe any partial scaffolding from a prior failed attempt
-rm -rf "$TARGET"/* "$TARGET"/.[!.]* 2>/dev/null || true
-
 echo "I: r40 stub debootstrap: extracting $ROOTFS into $TARGET" >&2
 echo "I:   ($(du -h "$ROOTFS" 2>/dev/null | cut -f1) compressed; expanded ~6 GB)" >&2
 "$ZSTD" -dc "$ROOTFS" | tar -xpf - -C "$TARGET" || {
@@ -927,6 +1022,7 @@ echo "I:   ($(du -h "$ROOTFS" 2>/dev/null | cut -f1) compressed; expanded ~6 GB)
     exit 1
 }
 
+restore_root
 # Sanity-check
 if [ ! -f "$TARGET/etc/os-release" ] || [ ! -d "$TARGET/usr/bin" ]; then
     echo "FATAL: r40 stub debootstrap: extract did not produce expected layout" >&2

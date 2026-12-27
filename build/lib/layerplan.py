@@ -102,6 +102,11 @@ REGISTRY: dict[str, list[tuple]] = {
         ("path", "build/build-forky-mirror.sh"),
         ("path", "build/build-ncz-fixes-debs.sh"),
         ("path", "build/build-ncz-boot-refresh-debs.sh"),
+        ("path", "build/build-ncz-kernel-meta-debs.sh"),
+        ("path", "build/build-ncz-t2-sleep-deb.sh"),
+        ("path", "assets/kernel/KERNEL-LINES"),
+        ("path", "assets/refind/ncz-t2-detect.sh"),
+        ("path", "build/verify-ncz-t2-fancontrol-deb.sh"),
         ("path", "build/build-usb-recovery-deb.sh"),
         ("path", "packaging"),
         ("path", "build/build-desktop-mirror.sh"),
@@ -420,6 +425,22 @@ def _layer_artifact(layers_dir: Path, layer: str) -> Path:
     }[layer]
 
 
+def output_stamp(layer, arch, root, pin_file, layers_dir):
+    inputs = layer_fingerprint(layer, arch, root, pin_file)
+    if layer == "mirror":
+        return inputs
+    files = {}
+    for name in ("base", "desktop", "hotfix"):
+        artifact = _layer_artifact(layers_dir, name)
+        files[artifact.name] = _sha256_file(artifact)
+        if name != "base":
+            manifest = artifact.with_suffix(".overlay-manifest")
+            files[manifest.name] = _sha256_file(manifest)
+        if name == layer:
+            return json.dumps(dict(inputs=inputs, files=files), sort_keys=True)
+    raise ValueError(layer)
+
+
 def fingerprint_ok(layer: str, arch: str, root: Path, pin_file: Path,
                    layers_dir: Path) -> bool:
     """True when the layer's artifact + stamp exist and the stamp matches."""
@@ -432,7 +453,10 @@ def fingerprint_ok(layer: str, arch: str, root: Path, pin_file: Path,
     stamp = _stamp_path(layers_dir, layer)
     if not art.is_file() or not stamp.is_file():
         return False
-    return stamp.read_text().strip() == layer_fingerprint(layer, arch, root, pin_file)
+    try:
+        return stamp.read_text().strip() == output_stamp(layer, arch, root, pin_file, layers_dir)
+    except OSError:
+        return False
 
 
 def build_plan(arch: str, mode: str, root: Path, pin_file: Path,
@@ -505,6 +529,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--components", default="")
     p.add_argument("--layers-dir", type=Path, default=None)
     p = sub.add_parser("write-stamps"); common(p); p.add_argument("--layers-dir", required=True, type=Path)
+    p = sub.add_parser("stamp"); p.add_argument("--layer", required=True); common(p); p.add_argument("--layers-dir", required=True, type=Path)
     p = sub.add_parser("check"); p.add_argument("--layer", required=True); common(p); p.add_argument("--layers-dir", required=True, type=Path)
     p = sub.add_parser("components"); p.add_argument("list", nargs="?", default="")
     sub.add_parser("selftest")
@@ -522,9 +547,12 @@ def main(argv: list[str]) -> int:
             ld = args.layers_dir or (root / "assets/squashfs")
             print(json.dumps(build_plan(args.arch, args.mode, root, pin, ld, comps),
                              indent=2, sort_keys=True))
+        elif args.cmd == "stamp":
+            print(output_stamp(args.layer, args.arch, root, pin, args.layers_dir))
         elif args.cmd == "write-stamps":
-            for lyr in _DEP_ORDER:
-                fp = layer_fingerprint(lyr, args.arch, root, pin)
+            stamps = {lyr: output_stamp(lyr, args.arch, root, pin, args.layers_dir)
+                      for lyr in _DEP_ORDER}
+            for lyr, fp in stamps.items():
                 sp = _stamp_path(args.layers_dir, lyr)
                 sp.write_text(fp + "\n")
                 print(f"{lyr}\t{fp}")

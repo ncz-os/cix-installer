@@ -118,10 +118,14 @@ n=$(grep -c -- '--expect-dialogs none' "$KV")
     || { FAILS=$((FAILS+1)); echo "FAIL kvm-installer-ui-check.sh does not judge the framebuffer-only capture with --expect-dialogs none (found $n)"; }
 # the blank-after check judges the SAME console capture as the text judge, so it must
 # carry the same expectation (otherwise the server run still ends NOT VERIFIED there).
-n=$(grep -c -- '--expect-dialogs "$VARIANT"' "$KV")
-[ "$n" -ge 1 ] \
+# The Server walk of a desktop medium (PROFILE_WALK) does show the component dialog, so it is judged as desktop.
+n=$(grep -c -- '--expect-dialogs "$_expect_variant"' "$KV")
+rule=$(grep -E '^_expect_variant=' "$KV")
+want() { VARIANT="$1" PROFILE_WALK="$2" bash -uc "$rule"'; printf %s "$_expect_variant"' 2>&1; }
+got="$(want desktop '')/$(want server '')/$(want server server)"
+[ "$n" = 1 ] && [ "$got" = "desktop/server/desktop" ] \
     && { PASS=$((PASS+1)); echo "ok   kvm-installer-ui-check.sh judges the blank-after console capture with the variant's expectation"; } \
-    || { FAILS=$((FAILS+1)); echo "FAIL kvm-installer-ui-check.sh does not judge the blank-after console capture with the variant's expectation (found $n)"; }
+    || { FAILS=$((FAILS+1)); echo "FAIL kvm-installer-ui-check.sh does not judge the blank-after console capture with the variant's expectation (found $n, desktop/server/walk = $got)"; }
 
 echo "check-installer-screens tests: $PASS passed, $FAILS failed"
 [ "$FAILS" = 0 ]

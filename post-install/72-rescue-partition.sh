@@ -15,13 +15,8 @@
 #   this hook leaves behind. Here we only touch the rescue PARTITION (never the
 #   ESP), so nothing we do gets clobbered.
 #
-# On arm64 the rescue partition ships the SHIPPING kernel from
-# assets/kernel/mainline. It used to ship
-# legacy 7.0.12 on the "a recovery env should be boring" principle, which
-# was right while two kernels existed. With one kernel that rule would leave
-# the rescue partition carrying modules for a kernel no longer built --
-# exactly the state found on O6N, where the rescue partition held only 7.0.12
-# modules.
+# Both arches ship the RECOVERY kernel of assets/kernel/KERNEL-LINES, copied
+# from the files its deb installed (kernel, initrd and modules of one build).
 #
 # 70-bootloader.sh boots this partition with the NORMAL cmdline (display
 # drivers KEPT) so the local console is usable; we do NOT apply the
@@ -39,6 +34,7 @@ TARBALL="$RESCUE_ASSETS/rescue-rootfs.tar.zst"
 MNT=/mnt/ncz-rescue
 MARKER="$INSTALLER_META/RESCUE_READY"
 
+rm -f "$MARKER" || exit 1
 echo "[72] rescue partition population"
 
 # --- preconditions ---
@@ -109,57 +105,33 @@ for t in blkid lsblk findmnt zstd tar depmod; do
     command -v "$t" >/dev/null 2>&1 || { echo "[72] ERROR: missing required tool $t" >&2; exit 1; }
 done
 
-# --- locate the rescue partition ---
-ROOT_SRC=$(findmnt -no SOURCE / 2>/dev/null || true)
-ESP_SRC=$(findmnt -no SOURCE /boot/efi 2>/dev/null || true)
-echo "[72] root=$ROOT_SRC  esp=$ESP_SRC"
-
-RESCUE_SRC=$(blkid -L NCZRESCUE 2>/dev/null || true)
-if [ -z "$RESCUE_SRC" ]; then
-    # by GPT partition label
-    RESCUE_SRC=$(lsblk -rno NAME,PARTLABEL 2>/dev/null | awk '$2=="NCZRESCUE"{print "/dev/"$1}' | head -1)
-fi
-if [ -z "$RESCUE_SRC" ] && [ -n "$ROOT_SRC" ]; then
-    # by elimination: a partition on the root disk that is neither / nor ESP
-    DISK=$(lsblk -no PKNAME "$ROOT_SRC" 2>/dev/null | head -1)
-    if [ -n "$DISK" ]; then
-        for p in $(lsblk -rno NAME,TYPE "/dev/$DISK" 2>/dev/null | awk '$2=="part"{print "/dev/"$1}'); do
-            [ "$p" = "$ROOT_SRC" ] && continue
-            [ "$p" = "$ESP_SRC" ] && continue
-            RESCUE_SRC="$p"
-            break
-        done
-    fi
-fi
-if [ -z "$RESCUE_SRC" ] || [ ! -b "$RESCUE_SRC" ]; then
-    echo "[72] ERROR: no rescue partition found (no NCZRESCUE, no spare partition)" >&2
-    echo "      block devices:"; lsblk 2>&1 | sed 's/^/        /' | head -20
-    exit 1
-fi
-echo "[72] rescue partition = $RESCUE_SRC"
-
-# Guard: never clobber the live root or ESP.
-if [ "$RESCUE_SRC" = "$ROOT_SRC" ] || [ "$RESCUE_SRC" = "$ESP_SRC" ]; then
-    echo "[72] ERROR: refusing to use $RESCUE_SRC (it is the live root or ESP)" >&2
-    exit 1
-fi
-
-# --- ensure ext4 + label ---
-FST=$(blkid -s TYPE -o value "$RESCUE_SRC" 2>/dev/null || true)
-if [ "$FST" != "ext4" ]; then
-    command -v mkfs.ext4 >/dev/null 2>&1 || {
-        echo "[72] ERROR: $RESCUE_SRC is '$FST' and mkfs.ext4 is unavailable" >&2
-        exit 1
-    }
-    echo "[72] $RESCUE_SRC is '$FST' — formatting ext4 (NCZRESCUE)"
-    mkfs.ext4 -F -L NCZRESCUE "$RESCUE_SRC" || { echo "[72] ERROR: mkfs failed" >&2; exit 1; }
-else
-    command -v e2label >/dev/null 2>&1 && e2label "$RESCUE_SRC" NCZRESCUE 2>/dev/null || true
-fi
-
-# --- mount + extract rootfs ---
-mkdir -p "$MNT"
-umount "$MNT" 2>/dev/null || true
+# Only populate the formatted partition that partman committed.
+verify_rescue() {
+    read -r DISK RESCUE_SRC PLANNED < "$INSTALLER_META/RESCUE_PLAN" || return 1
+    [[ "$PLANNED" =~ ^[a-fA-F0-9-]{36}$ ]] || return 1
+    ROOT_SRC=$(findmnt -nro SOURCE --mountpoint /) || return 1
+    ROOT_SRC=${ROOT_SRC%%\[*}
+    ESP_SRC=$(findmnt -nro SOURCE --mountpoint /boot/efi) || return 1
+    for dev in "$ROOT_SRC" "$ESP_SRC" "$RESCUE_SRC"; do
+        parent_name=$(lsblk -ndo PKNAME "$dev") || return 1
+        [[ "/dev/$parent_name" == "$DISK" ]] || return 1
+    done
+    [[ "$RESCUE_SRC" != "$ROOT_SRC" && "$RESCUE_SRC" != "$ESP_SRC" ]] || return 1
+    observed=$(blkid -c /dev/null -s PARTUUID -o value "$RESCUE_SRC") || return 1
+    [[ "$observed" == "$PLANNED" ]] || return 1
+    observed=$(blkid -p -s TYPE -o value "$RESCUE_SRC") || return 1
+    [[ "$observed" == "ext4" ]] || return 1
+    observed=$(blkid -p -s LABEL -o value "$RESCUE_SRC") || return 1
+    [[ "$observed" == "NCZRESCUE" ]] || return 1
+    size=$(blockdev --getsize64 "$RESCUE_SRC") || return 1
+    # Partman rounds decimal MB down to the alignment boundary.
+    [[ "$size" -ge 4094951424 ]] || return 1
+    state=$(lsblk -rno TYPE,MOUNTPOINTS "$RESCUE_SRC") || return 1
+    [[ "$state" == "part " || "$state" == part ]] || return 1
+    ! findmnt --mountpoint "$MNT" >/dev/null
+}
+verify_rescue || { echo "[72] ERROR: rescue partition does not match plan or is busy" >&2; exit 1; }
+mkdir -p "$MNT" || exit 1
 if ! mount "$RESCUE_SRC" "$MNT"; then
     echo "[72] ERROR: mount $RESCUE_SRC failed" >&2; exit 1
 fi
@@ -329,20 +301,15 @@ echo "[72] installing shipping kernel $KVER_RESCUE into rescue rootfs"
         exit 1
     }
 }
-if [ ! -d "$MNT/usr/lib/modules/$KVER_RESCUE" ]; then
-    echo "[72] WARN: kernel install did not produce $MNT/usr/lib/modules/$KVER_RESCUE"
-    ls "$MNT/usr/lib/modules/" 2>&1 | sed 's/^/        /'
-else
-    MODC=$(find "$MNT/usr/lib/modules/$KVER_RESCUE" -name '*.ko*' 2>/dev/null | wc -l)
-    echo "[72] $MODC modules staged; running depmod"
-    depmod -b "$MNT" "$KVER_RESCUE" 2>/dev/null || echo "[72] WARN: depmod returned non-zero"
-fi
-
-# initrd: reuse the main system's shipping initrd (generic; mounts root=PARTUUID).
-# 70-bootloader.sh stages the ESP copy; this in-rootfs copy is for completeness.
-if [ -s "/boot/initrd.img-$KVER_RESCUE" ]; then
-    install -D -m 0644 "/boot/initrd.img-$KVER_RESCUE" "$MNT/boot/initrd.img-$KVER_RESCUE"
-fi
+depmod -b "$MNT" "$KVER_RESCUE" &&
+    [ -s "$MNT/usr/lib/modules/$KVER_RESCUE/modules.dep" ] &&
+    [ -s "$MNT/boot/initrd.img-$KVER_RESCUE" ] &&
+    [ -s "$MNT/boot/vmlinuz-$KVER_RESCUE" ] &&
+    [ -x "$MNT/usr/lib/systemd/systemd" ] || {
+    echo "[72] ERROR: incomplete rescue system" >&2
+    umount "$MNT"
+    exit 1
+}
 
 # --- AGENTS.md (refresh from asset if present) ---
 if [ -f "$RESCUE_ASSETS/AGENTS.md" ]; then
@@ -360,19 +327,12 @@ else
 fi
 
 # --- readiness marker for 70-bootloader.sh ---
-RP_PARTUUID=$(blkid -s PARTUUID -o value "$RESCUE_SRC" 2>/dev/null || true)
-if [ -z "$RP_PARTUUID" ]; then
-    echo "[72] ERROR: $RESCUE_SRC has no PARTUUID; cannot create a bootable rescue entry" >&2
+RP_PARTUUID=$(blkid -c /dev/null -s PARTUUID -o value "$RESCUE_SRC") || RP_PARTUUID=
+if [ "$RP_PARTUUID" != "$PLANNED" ]; then
+    echo "[72] ERROR: $RESCUE_SRC PARTUUID '${RP_PARTUUID:-unavailable}' differs from planned '$PLANNED'" >&2
     umount "$MNT" 2>/dev/null || true
     exit 1
 fi
-{
-    echo "PARTUUID=$RP_PARTUUID"
-    echo "KVER=$KVER_RESCUE"
-    echo "DEV=$RESCUE_SRC"
-} > "$MARKER"
-echo "[72] wrote marker $MARKER (PARTUUID=$RP_PARTUUID, KVER=$KVER_RESCUE)"
-
 # --- hide the rescue partition from the desktop (udisks/gvfs/xfdesktop) ---
 # It is an internal volume (HintSystem=true), so its auto-shown desktop icon
 # cannot be mounted by an unprivileged click -- udisks polkit returns
@@ -386,8 +346,15 @@ UDEV
 echo "[72] udev rule installed: NCZRESCUE hidden from desktop (UDISKS_IGNORE)"
 
 # --- finish: sync, unmount, reclaim space ---
-sync
-umount "$MNT" 2>/dev/null || true
+sync || { echo "[72] ERROR: cannot sync rescue partition" >&2; exit 1; }
+umount "$MNT" || { echo "[72] ERROR: cannot unmount $MNT" >&2; exit 1; }
+printf 'PARTUUID=%s\nKVER=%s\nDEV=%s\n' "$RP_PARTUUID" "$KVER_RESCUE" "$RESCUE_SRC" > "$MARKER.tmp" &&
+    mv "$MARKER.tmp" "$MARKER" || {
+    echo "[72] ERROR: cannot write readiness marker $MARKER" >&2
+    exit 1
+}
+echo "[72] wrote marker $MARKER (PARTUUID=$RP_PARTUUID, KVER=$KVER_RESCUE)"
+
 rm -f "$TARBALL" 2>/dev/null || true   # reclaim ~hundreds of MB on the main root
 echo "[72] rescue partition ready — 70-bootloader.sh will add the loader entry"
 exit 0

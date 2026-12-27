@@ -1,0 +1,224 @@
+From 3f321b66f556a542b35e7811249f8774a3560e02 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 12:03:40 -0500
+Subject: [PATCH] fix: find bundled programs in the bindir of the portal prefix
+
+The portal is installed in libexecdir and the file picker and screenshot
+tools in bindir. When the service PATH does not name that bindir, which is
+the case when the portal starts before the session has imported its
+environment, every file chooser request fails without opening a window.
+---
+ meson.build                  | 16 ++++++++++++
+ src/companion.vala           | 35 ++++++++++++++++++++++++++
+ src/file_chooser_portal.vala | 17 +++----------
+ src/screenshot.vala          | 24 ++----------------
+ tests/test_companion.vala    | 48 ++++++++++++++++++++++++++++++++++++
+ 5 files changed, 105 insertions(+), 35 deletions(-)
+ create mode 100644 src/companion.vala
+ create mode 100644 tests/test_companion.vala
+
+diff --git a/meson.build b/meson.build
+index c65c808..55d0779 100644
+--- a/meson.build
++++ b/meson.build
+@@ -93,6 +93,7 @@ sources = files(
+   'src/main.vala',
+   'src/settings.vala',
+   'src/screenshot.vala',
++  'src/companion.vala',
+   'src/screencast.vala',
+   'src/screencast_types.vala',
+   'src/screencast_backend.c',
+@@ -261,3 +262,18 @@ test(
+   screencast_format_test,
+   suite: 'screencast-unit',
+ )
++
++companion_test = executable(
++  'test-companion',
++  sources: files(
++    'tests/test_companion.vala',
++    'src/companion.vala',
++  ),
++  dependencies: [gio_dep],
++)
++
++test(
++  'companion',
++  companion_test,
++  suite: 'companion-unit',
++)
+diff --git a/src/companion.vala b/src/companion.vala
+new file mode 100644
+index 0000000..d3d70fd
+--- /dev/null
++++ b/src/companion.vala
+@@ -0,0 +1,35 @@
++using GLib;
++
++namespace Singularity.Portal {
++
++    /**
++     * Returns the path of a program the portal starts. The portal is
++     * installed in libexecdir while the programs it starts live in bindir
++     * of the same prefix, and the service PATH does not have to name that
++     * directory, so both are searched before falling back to PATH.
++     */
++    public string resolve_companion_bin(string name, string exe_dir) {
++        // Without the portal's own directory there is no prefix to search;
++        // never probe paths relative to the working directory.
++        string[] candidates = {};
++        if (exe_dir != "") {
++            candidates += Path.build_filename(exe_dir, name);
++            candidates += Path.build_filename(Path.get_dirname(exe_dir), "bin", name);
++        }
++        candidates += Path.build_filename("/opt/local/bin", name);
++        foreach (unowned string candidate in candidates) {
++            if (FileUtils.test(candidate, FileTest.IS_EXECUTABLE)) return candidate;
++        }
++        return name;
++    }
++
++    /** Directory of the running portal, or "" when it cannot be read. */
++    public string portal_exe_dir() {
++        try {
++            return Path.get_dirname(FileUtils.read_link("/proc/self/exe"));
++        } catch (Error e) {
++            warning("could not resolve the portal executable: %s", e.message);
++            return "";
++        }
++    }
++}
+diff --git a/src/file_chooser_portal.vala b/src/file_chooser_portal.vala
+index 5330f43..ce65c6f 100644
+--- a/src/file_chooser_portal.vala
++++ b/src/file_chooser_portal.vala
+@@ -118,25 +118,16 @@ namespace Singularity.Portal {
+                 "singularity-portal-%lld.uris".printf(ts));
+ 
+             try {
+-                // Resolve singularity-files relative to our own executable
+-                // so the correct binary is found even when activated via D-Bus
+-                string files_bin = "singularity-files";
++                string exe_dir = portal_exe_dir();
++                string files_bin = resolve_companion_bin("singularity-files", exe_dir);
++                // GSettings schema dir: <install_prefix>/share/glib-2.0/schemas
+                 string? schemas_dir = null;
+-                try {
+-                    string exe = FileUtils.read_link("/proc/self/exe");
+-                    string exe_dir = Path.get_dirname(exe);
+-                    string candidate = Path.build_filename(exe_dir, "singularity-files");
+-                    if (FileUtils.test(candidate, FileTest.IS_EXECUTABLE)) {
+-                        files_bin = candidate;
+-                    }
+-                    // GSettings schema dir: <install_prefix>/share/glib-2.0/schemas
++                if (exe_dir != "") {
+                     string candidate_schemas = Path.build_filename(
+                         Path.get_dirname(exe_dir), "share", "glib-2.0", "schemas");
+                     if (FileUtils.test(candidate_schemas, FileTest.IS_DIR)) {
+                         schemas_dir = candidate_schemas;
+                     }
+-                } catch (Error path_err) {
+-                    warning("FileChooserPortal: could not resolve exe path, falling back to PATH: %s", path_err.message);
+                 }
+ 
+                 string[] argv = {
+diff --git a/src/screenshot.vala b/src/screenshot.vala
+index 722f0bc..8ad12dc 100644
+--- a/src/screenshot.vala
++++ b/src/screenshot.vala
+@@ -8,26 +8,6 @@ namespace Singularity.Portal {
+      * Delegates capture to singularity-screenshot and region selection
+      * to singularity-region-picker. Color picking uses hyprpicker.
+      */
+-    /**
+-     * Returns the absolute path of a sibling binary by reading
+-     * `/proc/self/exe` and looking next to it; falls back to the bare name
+-     * (which the kernel resolves via PATH) when not found.
+-     */
+-    private static string resolve_companion_bin(string name) {
+-        try {
+-            string exe = GLib.FileUtils.read_link("/proc/self/exe");
+-            string exe_dir = GLib.Path.get_dirname(exe);
+-            string candidate = GLib.Path.build_filename(exe_dir, name);
+-            if (GLib.FileUtils.test(candidate, GLib.FileTest.IS_EXECUTABLE))
+-                return candidate;
+-        } catch (Error e) {}
+-        // Hard-coded fallback to the canonical install prefix on this distro.
+-        string opt = GLib.Path.build_filename("/opt/local/bin", name);
+-        if (GLib.FileUtils.test(opt, GLib.FileTest.IS_EXECUTABLE))
+-            return opt;
+-        return name; // PATH lookup
+-    }
+-
+     [DBus (name = "org.freedesktop.impl.portal.Screenshot")]
+     public class ScreenshotPortal : Object {
+ 
+@@ -51,8 +31,8 @@ namespace Singularity.Portal {
+                 // Resolve binaries relative to our own executable so we find
+                 // them regardless of install prefix (/opt/local/bin,
+                 // ~/.local/singularity/bin, ...). Falls back to PATH.
+-                string screenshot_bin = resolve_companion_bin("singularity-screenshot");
+-                string picker_bin = resolve_companion_bin("singularity-region-picker");
++                string screenshot_bin = resolve_companion_bin("singularity-screenshot", portal_exe_dir());
++                string picker_bin = resolve_companion_bin("singularity-region-picker", portal_exe_dir());
+                 string[] argv;
+                 if (interactive) {
+                     argv = {"bash", "-c",
+diff --git a/tests/test_companion.vala b/tests/test_companion.vala
+new file mode 100644
+index 0000000..941af7b
+--- /dev/null
++++ b/tests/test_companion.vala
+@@ -0,0 +1,48 @@
++using GLib;
++using Singularity.Portal;
++
++// A prefix as packaged: the portal in libexec/, the programs it starts in bin/.
++static string make_prefix(string[] dirs, string program) throws Error {
++    string prefix = DirUtils.make_tmp("portal-companion-XXXXXX");
++    DirUtils.create(Path.build_filename(prefix, "libexec"), 0755);
++    foreach (unowned string dir in dirs) {
++        DirUtils.create(Path.build_filename(prefix, dir), 0755);
++        string path = Path.build_filename(prefix, dir, program);
++        FileUtils.set_contents(path, "#!/bin/sh\n");
++        FileUtils.chmod(path, 0755);
++    }
++    return prefix;
++}
++
++static void remove_prefix(string prefix, string program) {
++    foreach (unowned string dir in new string[] { "bin", "libexec" }) {
++        FileUtils.remove(Path.build_filename(prefix, dir, program));
++        DirUtils.remove(Path.build_filename(prefix, dir));
++    }
++    DirUtils.remove(prefix);
++}
++
++static void expect(string[] dirs, string found_in) {
++    const string PROGRAM = "companion-under-test";
++    try {
++        string prefix = make_prefix(dirs, PROGRAM);
++        string found = resolve_companion_bin(PROGRAM, Path.build_filename(prefix, "libexec"));
++        remove_prefix(prefix, PROGRAM);
++        assert_cmpstr(found, CompareOperator.EQ, Path.build_filename(prefix, found_in, PROGRAM));
++    } catch (Error e) { error("%s", e.message); }
++}
++
++int main(string[] args) {
++    Test.init(ref args);
++    Test.add_func("/companion/sibling-bindir", () => expect({ "bin" }, "bin"));
++    Test.add_func("/companion/next-to-the-portal", () => expect({ "libexec" }, "libexec"));
++    Test.add_func("/companion/next-to-the-portal-wins", () => expect({ "bin", "libexec" }, "libexec"));
++    Test.add_func("/companion/falls-back-to-path", () => {
++        assert_cmpstr(resolve_companion_bin("companion-that-is-absent", "/nonexistent/libexec"),
++            CompareOperator.EQ, "companion-that-is-absent");
++    });
++    Test.add_func("/companion/unknown-exe-dir", () => {
++        assert_cmpstr(resolve_companion_bin("sh", ""), CompareOperator.EQ, "sh");
++    });
++    return Test.run();
++}
+-- 
+2.50.1 (Apple Git-155)
+

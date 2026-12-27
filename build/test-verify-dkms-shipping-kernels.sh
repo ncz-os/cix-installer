@@ -32,7 +32,11 @@ while [ "$#" -gt 0 ]; do
         *) shift ;;
     esac
 done
-printf '%s/lib/modules/%s/updates/dkms/%s.ko\n' "$root" "$kver" "$mod"
+tree="$root/lib/modules/$kver"
+for ko in "$tree/kernel/drivers/staging/t2-apple/$mod.ko"* "$tree/updates/dkms/$mod.ko"; do
+    if [ -f "$ko" ]; then printf '%s\n' "$ko"; exit 0; fi
+done
+exit 1
 MODINFO
 cat > "$BIN/modprobe" <<'MODPROBE'
 #!/bin/bash
@@ -57,3 +61,8 @@ rm -rf "$ROOT/var/lib/dkms/nvidia"
 _stable_ko="$ROOT/lib/modules/$_stable/updates/dkms/t2smc.ko"
 printf '%s SMP\n' "$_stable" > "$_stable_ko"
 if run > "$T/no-nvidia.log" 2>&1; then echo "PASS: image without an NVIDIA driver (no dkms tree) accepted"; else cat "$T/no-nvidia.log"; exit 1; fi
+tree="$ROOT/lib/modules/$_stable/kernel/drivers/staging/t2-apple"
+mkdir -p "$tree"
+mv "$_stable_ko" "$tree/t2smc.ko.xz"
+rm -rf "$ROOT/var/lib/dkms/t2smc/1/$_stable"
+if run > "$T/mixed.log" 2>&1; then echo "PASS: in-tree T2 module without DKMS state accepted"; else cat "$T/mixed.log"; exit 1; fi

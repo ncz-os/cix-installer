@@ -1020,6 +1020,7 @@ printf 'Package: mystery\nVersion: 1.0\nArchitecture: all\nMaintainer: %s\nFilen
 expect_rc "subset mirror with an unauthorized package FAILS" 1 "${PROV[@]}" --verify-mirror "$UNA"
 
 echo "=== 4e. real GPT image: offline /cdrom + flat media binding, debugfs/FAT/initrd ==="
+PATH="$PATH:/usr/sbin:/sbin"   # sfdisk, mkfs.* and debugfs; not on a plain user PATH
 missing_img_tool=0
 for t in sfdisk mkfs.ext4 debugfs mkfs.vfat mdir mcopy mmd mksquashfs tar zstd dd truncate; do
     command -v "$t" >/dev/null 2>&1 || { echo "  FAIL  required image-fixture tool missing: $t"; missing_img_tool=1; }
@@ -1064,6 +1065,15 @@ SFD
         printf 'Package: ncz-widget\nVersion: 1.0\nArchitecture: all\nFilename: pool/main/n/ncz-widget/ncz-widget_1.0_all.deb\nSize: %s\nSHA256: %s\n\n' \
           "$(wc -c < "$T/ncz-pool/ncz-widget_1.0_all.deb")" "$(sha "$T/ncz-pool/ncz-widget_1.0_all.deb")" \
           >> "$1/dists/forky/main/binary-amd64/Packages"
+        local k n v
+        mkdir -p "$1/pool/main/l/linux-test"
+        for k in "$T"/kimg/*.deb; do
+          [ -f "$k" ] || continue
+          n="$(basename "$k")"; v="${n#*_}"; v="${v%_amd64.deb}"
+          cp "$k" "$1/pool/main/l/linux-test/"
+          printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nFilename: pool/main/l/linux-test/%s\nSize: %s\nSHA256: %s\n\n' \
+            "${n%%_*}" "$v" "$n" "$(wc -c < "$k")" "$(sha "$k")" >> "$1/dists/forky/main/binary-amd64/Packages"
+        done
         xz -f "$1/dists/forky/main/binary-amd64/Packages"
         mkdir -p "$1/pool/main/n/ncz-widget"
         cp "$T/ncz-pool/ncz-widget_1.0_all.deb" "$1/pool/main/n/ncz-widget/"
@@ -1113,7 +1123,20 @@ PY
     expect_rc "source_ok exact-path binding (parent never authorizes a child)" 0 \
       python3 -I "$T/source_ok_probe.py" "$T/repo/build/forky-provenance.py"
 
+    # a finished image must carry both reviewed kernel lines (KERNEL-LINES)
+    mkdir -p "$T/kimg" "$T/repo/assets/kernel"
+    for a in amd64 arm64; do printf 'PKG_stable_%s=1.0\nPKG_next_%s=2.0\n' "$a" "$a"; done \
+      > "$T/repo/assets/kernel/KERNEL-LINES"
+    for v in 1.0 2.0; do
+      n="linux-image-test$v"; f="$T/kimg/${n}_${v}_amd64.deb"
+      mkdeb "$f" "$n" "$v" amd64 'Jason Perlow <jperlow@gmail.com>'
+      printf '%s\t%s\tamd64\t%s\tbuild/build-kernel-debs.sh\ttest revision 1\ttest NCZ kernel\n' \
+        "$n" "$v" "$(sha "$f")" >> "$T/repo/manifests/ncz-packages.tsv"
+    done
     build_root "$T/imgroot"; mkimg "$T/imgroot" "$T/tiny.img"
+    # an image scan takes the target architecture from the image receipt
+    IMG_RECEIPT='{"arch":"amd64","ncz_timestamped_debs":[]}'
+    printf '%s' "$IMG_RECEIPT" > "$T/tiny.img.receipt.json"
     expect_rc "real GPT image with authorized file:///cdrom + flat media passes --image" 0 \
       "${PROV[@]}" --image "$T/tiny.img" --work "$T/imgwork"
     echo "$LAST" | grep >/dev/null "packages checked" && ok "  image scan reported counts" || bad "no image scan summary" "$LAST"
@@ -1124,8 +1147,10 @@ PY
     expect_rc "malformed receipt timestamped entry FAILS the image scan" 1 \
       "${PROV[@]}" --image "$T/tiny.img" --work "$T/imgwork"
     rm -f "$T/tiny.img.receipt.json"
-    expect_rc "image without a receipt still scans (no timestamped pkg present)" 0 \
+    expect_rc "image without a receipt FAILS closed (no architecture)" 1 \
       "${PROV[@]}" --image "$T/tiny.img" --work "$T/imgwork"
+    echo "$LAST" | grep >/dev/null 'missing image architecture' && ok "  reason: no architecture" || bad "wrong reason" "$LAST"
+    printf '%s' "$IMG_RECEIPT" > "$T/tiny.img.receipt.json"
 
     # negative: tampered pool deb -> /cdrom not authorized -> file:///cdrom fails
     cp -a "$T/imgroot" "$T/imgbad"; printf 'x' >> "$T/imgbad/pool/main/f/fonts-liberation/fonts-liberation_1%3a2.1.5-3_all.deb"

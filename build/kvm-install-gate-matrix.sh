@@ -103,9 +103,14 @@ GATE_DEFAULT_SETS="norescue minimal stalefs"
 SETS="$*"
 [ -n "$SETS" ] || SETS="${NCZ_KVM_GATE_VARIANTS:-$GATE_DEFAULT_SETS}"
 [ "$SETS" = all ] && SETS="$GATE_ALL_SETS"
+set -f
+positive=0 negative=0 server=0
 for _s in $SETS; do
+    case $_s in server-offline-negative) negative=1 ;; server) positive=1; server=1 ;; *) positive=1 ;; esac
     gate_set_components "$_s" >/dev/null || { echo "MATRIX FAIL: unknown option set '$_s' (known: $GATE_ALL_SETS, all)" >&2; exit 2; }
 done
+
+(( positive && (!negative || server) )) || { echo "MATRIX FAIL: missing positive install" >&2; exit 2; }
 
 # Never a tmpfs: each set copies the multi-GiB image and creates a target disk.
 mkdir -p "$WORKROOT"
@@ -131,10 +136,9 @@ EOF_SRV
     # The installer UI check runs in the full desktop set and in the positive
     # Magnetar Server set (its screens differ: no component dialog, the edition
     # in every title); the other sets share the full set's UI.
-    _ui=0; { [ "$_s" = full ] || [ "$_s" = server ]; } && _ui="${NCZ_GATE_UI_CHECK:-1}"
+    _ui=0; { [ "$_s" = full ] || [ "$_s" = server ] || [ "$_s" = server-medium ]; } && _ui="${NCZ_GATE_UI_CHECK:-1}"
     _srvmd=0; [ "$_s" = server-medium ] && _srvmd=1
     _coverage=target-logs-and-verifier
-    [ "$_fs" = ext4 ] || _coverage=SKIP-target-logs-and-verifier
     [ "$_ui" != 0 ] || _coverage="$_coverage;SKIP-UI"
     [ "$_srv" = 1 ] && _coverage="$_coverage;server-variant"
     [ "$_srvmd" = 1 ] && _coverage="$_coverage;server-medium-variant"
@@ -149,12 +153,15 @@ EOF_SRV
     NCZ_GATE_USER_MODE="$(gate_set_user_mode "$_s")" NCZ_GATE_COMPONENTS="$_c" NCZ_GATE_UI_CHECK="$_ui" NCZ_GATE_FS="$_fs" NCZ_GATE_STALE_DISK="$_stale" \
         NCZ_GATE_SERVER="$_srv" NCZ_GATE_SERVER_OFFLINE="$_srv_off" NCZ_GATE_SERVER_MEDIUM="$_srvmd" \
         bash "$SCRIPT_DIR/kvm-install-gate-gpt.sh" "$IMG" "$_w" 2>&1 | tee "$WORKROOT/$_s.log"
-    _rc="${PIPESTATUS[0]}"
+    _rc=$?
     _dt=$(( $(date +%s) - _t0 ))
-    if [ "$_rc" = 0 ] && { grep  '^GATE PASS' "$WORKROOT/$_s.log" >/dev/null || grep  '^GATE PASS (server-offline-negative)' "$WORKROOT/$_s.log" >/dev/null; }; then
+    marker='^GATE PASS (phase 1+2):'
+    [ "$_srv_off" = 0 ] || marker='^GATE PASS (server-offline-negative):'
+    if [ "$_rc" = 0 ] && grep -q "$marker" "$WORKROOT/$_s.log" &&
+        { [ "$_ui" = 0 ] || grep -q '^[[:space:]]*UI CHECK PASS ' "$WORKROOT/$_s.log"; }; then
         printf '%s\t%s\tPASS\t%s\t%s\t%s\n' "$_s" "$_c" "$_dt" "$_w" "$_coverage" >> "$SUMMARY"
         if [ "${NCZ_GATE_KEEP:-0}" != 1 ]; then
-            rm -f "$_w"/*-qemutest.img "$_w/target.qcow2" "$_w/OVMF_VARS.fd"
+            (set +f; rm -f "$_w"/*-qemutest.img "$_w/target.qcow2" "$_w/OVMF_VARS.fd")
         fi
     else
         printf '%s\t%s\tFAIL(rc=%s)\t%s\t%s\t%s\n' "$_s" "$_c" "$_rc" "$_dt" "$_w" "$_coverage" >> "$SUMMARY"

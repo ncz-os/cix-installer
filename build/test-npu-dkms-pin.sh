@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-npu-dkms-pin.sh -- the vendor cix-npu-driver-dkms +ncz3 deb (aipu 6.2.0) is a checksum-pinned build input.
+# test-npu-dkms-pin.sh -- the vendor cix-npu-driver-dkms deb (aipu 6.2.0) is a checksum-pinned build input.
 #
 # r201 arm64 (d90ed961): the SDK tarball is unreachable and the deb was copied by hand from the r200 tree, so a
 # clean checkout could not build the image. It now lives in the build-inputs store, pinned in
@@ -8,11 +8,13 @@
 #   2. the store holds a file with exactly that sha256 (SKIP loudly if no store is mounted)
 #   3. a clean tree + fixture store: the stager stages it; a tampered store copy is refused
 #   4. stage-canonical-assets.sh stages it from the store; verify-arm64-inputs.sh's miss message names the stager
+#   5. stage-canonical-assets.sh has no fallback: an unstageable pin is fatal, a superseded deb is removed
+#   6. no other arch pins or lists it
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAGER="$ROOT/build/stage-build-inputs.sh"
 TSV="$ROOT/manifests/build-inputs.tsv"
-N="cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz3_arm64.deb"
+N="cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz6_all.deb"
 D="assets/cix-debs/$N"
 T="$(mktemp -d "${TMPDIR:-/var/tmp}/npu.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
@@ -53,6 +55,23 @@ grep -q 'stage-build-inputs.sh --arch \$(ARCH)$' "$ROOT/Makefile" && ok "make im
 grep -q 'NPU SDK tarball not needed: all SDK-derived debs are already staged' "$ROOT/build/stage-canonical-assets.sh" \
     && grep -q 'elif \[ ! -f "$SRC_NPU_SDK_TGZ" \]' "$ROOT/build/stage-canonical-assets.sh" \
     && ok "stage-canonical-assets.sh: an unreachable SDK is not counted missing (no PARTIAL) once the SDK-derived debs are staged" || bad "stage-canonical-assets.sh still counts the SDK as missing after staging from the store"
+
+# 5: run the stage script in a scratch tree (real-tree path) with a store that lacks the deb.
+F="$T/fc"; mkdir -p "$F/build/lib" "$F/manifests" "$F/assets/cix-debs" "$F/empty"
+cp "$ROOT/build/stage-canonical-assets.sh" "$STAGER" "$F/build/"; cp "$ROOT"/build/lib/*.sh "$F/build/lib/"
+printf 'arm64\t%s\t%064d\t4096\tt\n' "$D" 0 > "$F/manifests/build-inputs.tsv"
+: > "$F/assets/cix-debs/cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz3_arm64.deb"
+NCZ_BUILD_INPUTS_DIR="$F/empty" XDG_CONFIG_HOME="$F/empty" NCZ_VENDOR_ARCHIVE_DIR="" bash "$F/build/stage-canonical-assets.sh" >"$T/o3" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "could not be staged from the build-inputs store" "$T/o3" \
+    && ok "stage-canonical-assets.sh fails closed when the pinned deb cannot be staged (no --strict)" || { bad "no fail-closed (rc=$rc)"; tail -20 "$T/o3"; }
+[ -z "$(ls "$F/assets/cix-debs")" ] && ok "no NPU deb is left behind (superseded one removed, none rebuilt)" || bad "left: $(ls "$F/assets/cix-debs")"
+: > "$F/manifests/build-inputs.tsv"
+NCZ_VENDOR_ARCHIVE_DIR="" bash "$F/build/stage-canonical-assets.sh" >"$T/o4" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "has no arm64 pin" "$T/o4" && ok "stage-canonical-assets.sh fails closed without a pin" || { bad "missing pin accepted (rc=$rc)"; tail -20 "$T/o4"; }
+
+# 6
+other="$(awk -F'\t' '$1!="arm64" && /cix-npu-driver-dkms/' "$TSV"; grep -s 'cix-npu-driver-dkms' "$ROOT/sbom/expected-assets-amd64.txt")"
+[ -z "$other" ] && ok "no other arch pins or lists the NPU deb" || bad "non-arm64 reference: $other"
 
 echo "--- $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

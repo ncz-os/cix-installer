@@ -49,6 +49,11 @@
 # GPT whose partitions start where the installer's will and carry old ext4
 # filesystems (a reinstall over an earlier NCZ-OS install): the new root must
 # still get a non-empty, correct root=PARTUUID= and the system must boot.
+# NCZ_GATE_REINSTALL_FROM=DISK.qcow2 installs over a copy-on-write overlay of
+# a disk an earlier gate run really installed, attached as NVMe like the
+# machines people reinstall. Just before the erase is confirmed the gate makes
+# udev's partition probe slow, so an erase that does not wait for udev fails
+# every time instead of now and then (two test laptops, 2026-12-23).
 #
 # SERVER VARIANT (Magnetar, docs/MAGNETAR-SERVER-VARIANT.md). NCZ_GATE_SERVER=1
 # runs the gate against a SERVER image (NCZ_VARIANT=server medium: it carries
@@ -380,6 +385,25 @@ elif [ -e /dev/kvm ]; then
   fi
 fi
 
+# ncz_extract_part RAW LBA END OUT -- carve one partition out of a whole-disk
+# raw image by sector range. dd, NOT `qemu-img convert --image-opts offset=...`:
+# qemu-img mis-reads the offset for the root partition here and writes an
+# unrecognised "data" image where dd reads a valid ext4 superblock, so
+# /etc/os-release and /etc/issue came back empty and the server gate reported
+# them "not extracted" (measured 2026-11-08 on the arm64 server-medium cell,
+# tip 9937de3c). dd reads the same sectors correctly; debugfs then reads the
+# os-release/issue from the carved root without needing a journal recovery.
+ncz_extract_part() {
+    local raw="$1" lba="$2" end="$3" out="$4"
+    [ -n "$lba" ] && [ -n "$end" ] && [ "$end" -ge "$lba" ] 2>/dev/null || return 1
+    local bytes=$(((end - lba + 1) * 512))
+    if ! dd if="$raw" of="$out" bs=1M iflag=skip_bytes,count_bytes skip=$((lba * 512)) \
+            count="$bytes" conv=sparse status=none || [ "$(stat -c %s "$out")" != "$bytes" ]; then
+        rm -f "$out"
+        return 1
+    fi
+}
+
 TEST_IMG="$WORK/$(basename "${IMG%.img}")-qemutest.img"
 
 # --- self-contained server medium: it must SAY it is a server ---------------
@@ -457,6 +481,28 @@ if [ "$ARCH" = amd64 ]; then
   echo "    installer kernel /linux is the pinned r2 build ($_want_kver, 2010 boot-GPU fix): $_want_vmlinuz"
   export VERIFY_EXPECT_KVER="${VERIFY_EXPECT_KVER:-$_want_kver}"
   export VERIFY_EXPECT_VMLINUZ_SHA256="${VERIFY_EXPECT_VMLINUZ_SHA256:-$_want_vmlinuz}"
+else
+  ( # Sky1 verification has its own cleanup, independent of the gate EXIT trap.
+    sky=$(mktemp -d "$WORK/sky1.XXXXXXXX")
+    trap 'rm -rf "$sky"' EXIT
+    bash "$SCRIPT_DIR/sky1-installer-package.sh" "$sky" || exit 2
+    mcopy -i "$TEST_IMG@@$ESP_OFF" ::/linux "$sky/linux" || exit 2
+    mcopy -i "$TEST_IMG@@$ESP_OFF" ::/initrd.gz "$sky/initrd.gz" || exit 2
+    cmp "$sky/linux" "$sky/boot/vmlinuz-$(cat "$sky/KVER")" || exit 2
+    python3 -I "$SCRIPT_DIR/verify-sky1-initrd.py" "$sky" || exit 2
+  )
+fi
+
+# Keep the release image read-only for converged Btrfs runs. Supply the
+# automatic answers via a separate FAT boot volume containing only the
+# installer ESP. The guest can only find NCZDATA on the release image.
+install_media=(-drive "file=$TEST_IMG,if=none,id=usbstick,format=raw")
+if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ] && [ "${NCZ_GATE_FS:-ext4}" = btrfs ]; then
+    esp_end=$("$SGDISK" -i 1 "$IMG" | awk '/^Last sector:/ {print $3}') || exit 2
+    ncz_extract_part "$IMG" "$ESP_LBA" "$esp_end" "$TEST_IMG" || exit 2
+    ESP_OFF=0
+    install_media+=(-drive "file=$IMG,if=none,id=release,format=raw,readonly=on"
+                    -device usb-storage,bus=xhci.0,drive=release,bootindex=2)
 fi
 
 echo "[3/6] patching the rEFInd Install entry for an unattended run"
@@ -481,7 +527,7 @@ case "$NCZ_GATE_USER_MODE" in
     dikey)   GATE_PARAMS="passwd/username=$GATE_USER passwd/user-fullname=NCZTestUser"
              GATE_PARAMS="$GATE_PARAMS passwd/user-password=$GATE_PASS passwd/user-password-again=$GATE_PASS" ;;
     chooser) GATE_PARAMS="ncz_username=$GATE_USER ncz_password=$GATE_PASS" ;;
-    default) GATE_PARAMS=""; GATE_PASS=""; GATE_USER=nczos ;;
+    default) GATE_PARAMS="ncz_allow_locked=1"; GATE_PASS=""; GATE_USER=nczos ;;
     # the installer's override asks for the reserved name "ncz": the chooser must refuse it cleanly and install the
     # default account (nczos) with the given password, never a silent no-account install (2026-11-24)
     reserved) GATE_PARAMS="ncz_username=ncz ncz_password=$GATE_PASS"; GATE_USER=nczos ;;
@@ -490,8 +536,22 @@ esac
 export NCZ_GATE_EXPECT_USER="$GATE_USER" NCZ_GATE_EXPECT_PASS="$GATE_PASS"
 GATE_FS="${NCZ_GATE_FS:-ext4}"
 case "$GATE_FS" in ext4|btrfs) ;; *) echo "GATE FAIL: NCZ_GATE_FS must be ext4 or btrfs" >&2; exit 2 ;; esac
-GATE_PARAMS="$GATE_PARAMS ncz_disk=/dev/vda ncz_fs=$GATE_FS ncz_unattended=1"
+TARGET_DEV=/dev/vda
+TARGET_MODEL=virtio-blk-pci,romfile=
+REINSTALL_FROM="${NCZ_GATE_REINSTALL_FROM:-}"
+if [ -n "$REINSTALL_FROM" ]; then
+    [ -f "$REINSTALL_FROM" ] || { echo "GATE FAIL: no installed disk to reinstall over: $REINSTALL_FROM" >&2; exit 2; }
+    [ "${NCZ_GATE_STALE_DISK:-0}" = 0 ] || { echo "GATE FAIL: use NCZ_GATE_REINSTALL_FROM or NCZ_GATE_STALE_DISK, not both" >&2; exit 2; }
+    [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ] || { echo "GATE FAIL: NCZ_GATE_REINSTALL_FROM needs a converged image (the erase review)" >&2; exit 2; }
+    REINSTALL_FROM=$(readlink -f "$REINSTALL_FROM")
+    TARGET_DEV=/dev/nvme0n1
+    TARGET_MODEL=nvme,serial=NCZGATE
+fi
+GATE_PARAMS="$GATE_PARAMS ncz_disk=$TARGET_DEV ncz_fs=$GATE_FS ncz_unattended=1"
 GATE_PARAMS="$GATE_PARAMS ncz_components=$GATE_COMPONENTS_ARG"
+if [ "$GATE_PROFILE:$GATE_FS" = server:btrfs ]; then
+    GATE_PARAMS="$GATE_PARAMS ncz_ssh=off ncz_telnet=off ncz_failsafe=off"
+fi
 # The install PROFILE, through the same kernel-cmdline seam the profile
 # chooser honours (preseed/profile-chooser.sh reads `ncz_profile=`). Only
 # added when a profile was asked for: the legacy single-profile media never
@@ -589,7 +649,12 @@ if [ "$NCZ_GATE_SERVER" = 1 ]; then
 fi
 
 rm -f "$DISK" "$VARS"
-qemu-img create -f qcow2 "$DISK" "${DISK_GB}G" >/dev/null || { echo "GATE FAIL: qemu-img" >&2; exit 2; }
+if [ -n "$REINSTALL_FROM" ]; then
+    qemu-img create -f qcow2 -b "$REINSTALL_FROM" -F qcow2 "$DISK" >/dev/null || { echo "GATE FAIL: reinstall overlay" >&2; exit 2; }
+    echo "  target disk already carries the install in $REINSTALL_FROM (NVMe)"
+else
+    qemu-img create -f qcow2 "$DISK" "${DISK_GB}G" >/dev/null || { echo "GATE FAIL: qemu-img" >&2; exit 2; }
+fi
 if [ "${NCZ_GATE_STALE_DISK:-0}" = 1 ]; then
     # An earlier install's layout: ESP, a 4 GB partition and a root, all at the
     # starts preseed/disk-fs-chooser.sh's recipes produce, with ext4 in the
@@ -648,15 +713,28 @@ ncz_gate_srv_rebase_manifest() {
     # gate's own server (lane A 2026-11-13T05:3xZ: bind a local address and
     # have the guest resolve the pin host to it).
     local img="$1" base="$2" _dpart _dlba _dend _db
-    _dpart=$("$SGDISK" -p "$img" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $NF == "NCZDATA" {print $1; exit}')
+    _dpart=$("$SGDISK" -p "$img" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $NF == "NCZDATA" && !found {print $1; found=1}') || return 1
     [ -n "$_dpart" ] && [ "$_dpart" -ge 1 ] || return 1
-    _dlba=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p')
-    _dend=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p')
+    _dlba=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p') || return 1
+    _dend=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p') || return 1
     [ -n "$_dlba" ] && [ -n "$_dend" ] || return 1
-    _db=$(mktemp "$WORK/.dead-data-XXXXXX.raw")
+    _db=$(mktemp "$WORK/.dead-data-XXXXXX.raw") || return 1
     if ! qemu-img convert --image-opts -S 4k -O raw \
         "driver=raw,file.driver=file,file.filename=$img,offset=$((_dlba * 512)),size=$(( ($_dend - _dlba + 1) * 512 ))" "$_db" >/dev/null 2>&1; then
         rm -f "$_db"; return 1
+    fi
+    if [ "${3:-}" = published ]; then
+        local profile
+        for profile in desktop server; do
+            if ! rm -f "$WORK/profile-$profile.tsv" ||
+               ! "$DEBUGFS" -R "dump ncz-payload/profile-$profile.tsv $WORK/profile-$profile.tsv" "$_db" ||
+               [ ! -s "$WORK/profile-$profile.tsv" ]; then
+                rm -f "$_db"
+                return 1
+            fi
+        done
+        rm -f "$_db"
+        return 0
     fi
     if ! "$SCRIPT_DIR/kvm-gate-dead-manifest.sh" "$_db" "$base" "${3:-}" "$WORK"; then
         rm -f "$_db"; return 1
@@ -805,12 +883,13 @@ if [ "$NCZ_GATE_SERVER" = 1 ] && [ "$NCZ_GATE_SERVER_OFFLINE" != 1 ]; then
         local img="$1" out="$2" _dpart _dlba _dend _db
         # The data partition is the one write-usb-image.py names NCZDATA
         # (partition 2 after NCZESP); find it by name, not by position.
-        _dpart=$("$SGDISK" -p "$img" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $NF == "NCZDATA" {print $1; exit}')
+        rm -f "$out" || return 1
+        _dpart=$("$SGDISK" -p "$img" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $NF == "NCZDATA" && !found {print $1; found=1}') || return 1
         [ -n "$_dpart" ] && [ "$_dpart" -ge 1 ] || return 1
-        _dlba=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p')
-        _dend=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p')
+        _dlba=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p') || return 1
+        _dend=$("$SGDISK" -i "$_dpart" "$img" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p') || return 1
         [ -n "$_dlba" ] && [ -n "$_dend" ] || return 1
-        _db=$(mktemp "$WORK/.srv-data-XXXXXX.raw")
+        _db=$(mktemp "$WORK/.srv-data-XXXXXX.raw") || return 1
         if ! qemu-img convert --image-opts -S 4k -O raw \
             "driver=raw,file.driver=file,file.filename=$img,offset=$((_dlba * 512)),size=$(( ($_dend - _dlba + 1) * 512 ))" "$_db" >/dev/null 2>&1; then
             rm -f "$_db"; return 1
@@ -983,34 +1062,139 @@ FWD_SSH_BOOT=$(ncz_free_port 2224)
 
 if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
     [ -n "$GATE_PROFILE" ] && [ "$NCZ_GATE_SERVER" = 0 ] || fail "profile payload requires a converged profile gate"
-    PROFILE_GATE_BASE="http://10.0.2.2:$(ncz_free_port 18081)"
-    ncz_gate_srv_rebase_manifest "$TEST_IMG" "$PROFILE_GATE_BASE" converged \
-        || fail "could not steer both online profile pin sets on the KVM copy"
-    trap 'ncz_srv_cleanup' EXIT
-    trap 'ncz_srv_cleanup; exit 130' INT TERM
-    ncz_gate_srv_start "$PROFILE_GATE_BASE" "$NCZ_GATE_PROFILE_PAYLOAD"
+    # Keep both NCZDATA pin sets intact. Only the unattended EFI options
+    # on the disposable test copy differ from the release image.
+    ncz_gate_srv_rebase_manifest "$IMG" "" published || fail "cannot read release pins"
+    # The guest downloads from the release URLs. Bind those pins to the
+    # candidate supplied by the caller, including an optional desktop hotfix.
+    profile_files=()
+    while IFS=$'\t' read -r name hash size url; do
+        case "$name" in ''|*/*|.|..) fail "invalid profile filename" ;; esac
+        file="$NCZ_GATE_PROFILE_PAYLOAD/$name"
+        digest=$(sha256sum "$file") || fail "cannot read profile file $name"
+        [ "${digest%% *}" = "$hash" ] && [ "$(stat -c %s "$file")" = "$size" ] ||
+            fail "profile file $name differs from release pin"
+        profile_files+=("$name")
+    done < "$WORK/profile-$GATE_PROFILE.tsv"
+    [ "${profile_files[*]}" = "$PROFILE_LAYERS" ] || fail "profile files differ from release pins"
 fi
 
 # The installed root is the LAST partition: p3 after ESP + NCZRESCUE, p2 when
 # the rescue partition was not selected (disk-fs-chooser.sh 2- or 3-stanza).
 ncz_last_partnum() {
-    "$SGDISK" -p "$1" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {n=$1} END {print n}'
+    local table
+    table=$("$SGDISK" -p "$1") || return 2
+    printf '%s\n' "$table" | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {n=$1} END {if (!n) exit 2; print n}'
 }
 
-# ncz_extract_part RAW LBA END OUT -- carve one partition out of a whole-disk
-# raw image by sector range. dd, NOT `qemu-img convert --image-opts offset=...`:
-# qemu-img mis-reads the offset for the root partition here and writes an
-# unrecognised "data" image where dd reads a valid ext4 superblock, so
-# /etc/os-release and /etc/issue came back empty and the server gate reported
-# them "not extracted" (measured 2026-11-08 on the arm64 server-medium cell,
-# tip 9937de3c). dd reads the same sectors correctly; debugfs then reads the
-# os-release/issue from the carved root without needing a journal recovery.
-ncz_extract_part() {
-    local raw="$1" lba="$2" end="$3" out="$4"
-    [ -n "$lba" ] && [ -n "$end" ] && [ "$end" -ge "$lba" ] 2>/dev/null || return 1
-    dd if="$raw" of="$out" bs=512 skip="$lba" count=$((end - lba + 1)) status=none 2>/dev/null
-    [ -s "$out" ]
+# A completely zero image needs no filesystem probe. cmp also returns 1
+# for early EOF, so check the size on both sides of the read.
+ncz_zero_image() {
+    local rc=0
+    [ "$(stat -c %s "$1")" = "$2" ] || return 2
+    cmp -s -n "$2" "$1" /dev/zero || rc=$?
+    [ "$(stat -c %s "$1")" = "$2" ] || return 2
+    return "$rc"
 }
+
+# Fetch can fail after partman. Accept an unpopulated root, return 1 for
+# installed content and 2 when we cannot establish what is on the disk.
+ncz_blank_target() (
+    local disk=$1 table sectors start end scratch root fs path result layout
+    local -a markers=(/etc/os-release /usr/lib/os-release /.installed /target/.installed /var/lib/dpkg)
+    ncz_zero_image "$disk" "$2" && exit 0
+    [ "$?" = 1 ] || exit 2
+
+    # The guided recipe puts the root last. Read its bounds from one
+    # successful listing, never from partial output of a failed probe.
+    table=$(LC_ALL=C "$SGDISK" -p "$disk") || exit 2
+    # Account for all usable sectors. A truncated listing can otherwise
+    # make the ESP look like the root, or make a populated GPT look empty.
+    sectors=$(awk '
+        /^First usable sector is [0-9]+, last usable sector is [0-9]+$/ {
+            first=$5+0; final=$10+0
+        }
+        /^Total free space is [0-9]+ sectors? / {free=$5; summary=1}
+        /^Number +Start/ {header=1; next}
+        header && $1 ~ /^[0-9]+$/ {
+            if ($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ ||
+                $2 < first || $3 > final || $3 < $2) exit 2
+            used += $3 - $2 + 1
+            last="root " $2 " " $3
+        }
+        END {
+            if (!header || !summary || !first || final < first ||
+                used + free != final - first + 1) exit 2
+            if (last) print last
+            else print "empty", first, final
+        }
+    ' <<< "$table") || exit 2
+    read -r layout start end <<< "$sectors"
+    (( start > 0 && start <= end && end < $2 / 512 )) || exit 2
+    local blkid
+    blkid=$(command -v blkid || echo /sbin/blkid)
+    if [ "$layout" = empty ]; then
+        # sgdisk also prints an empty, synthetic table for unknown data.
+        fs=$("$blkid" -p -s PTTYPE -o value "$disk") || exit 2
+        [ "$fs" = gpt ] || exit 2
+        # Clearing GPT entries leaves filesystem data intact. Without a
+        # root to inspect, require the entire usable range to be blank.
+        cmp -s -i "$((start * 512)):0" -n "$(((end - start + 1) * 512))" "$disk" /dev/zero || exit 2
+        exit 0
+    fi
+    scratch=$(mktemp -d "$(dirname "$disk")/.negative.XXXXXXXX") || exit 2
+    trap 'rm -rf "$scratch"' EXIT
+    root=$scratch/root
+    ncz_extract_part "$disk" "$start" "$end" "$root" || exit 2
+    ncz_zero_image "$root" "$(((end - start + 1) * 512))" && exit 0
+    [ "$?" = 1 ] || exit 2
+
+    fs=$("$blkid" -p -s TYPE -o value "$root") || exit 2
+    case "$fs" in
+        ext[234])
+            for path in "${markers[@]}"; do
+                # debugfs can exit zero on errors. Require an explicit
+                # negative lookup for every marker, including empty files.
+                result=$(LC_ALL=C "$DEBUGFS" -R "stat $path" "$root" 2>&1) || exit 2
+                case "$result" in
+                    *Inode:*) exit 1 ;;
+                    *"$path: File not found by ext2_lookup"*) ;;
+                    *) exit 2 ;;
+                esac
+            done ;;
+        btrfs)
+            mkdir "$scratch/tree" || exit 2
+            btrfs restore -S "$root" "$scratch/tree" || exit 2
+            # Do not follow restored links into the host filesystem.
+            for path in "${markers[@]}"; do
+                result=$(cd "$scratch/tree" && find . \( -path ".$path" -o -path "./@rootfs$path" \) -print -quit) || exit 2
+                [ -z "$result" ] || exit 1
+            done ;;
+        *) exit 2 ;;
+    esac
+)
+
+# Read the actual Btrfs tree without mounting it. Serialize its files,
+# directories and symlinks for debugfs. The reader checks contents and file
+# types only. Restoring ownership and privileged xattrs requires root.
+ncz_root_evidence() (
+    if [ "$GATE_FS" != btrfs ]; then
+        ncz_extract_part "$@" || exit 1
+        exit 0
+    fi
+    # Keep both images outside the tree that mke2fs copies.
+    local scratch root
+    scratch=$(mktemp -d "$(dirname "$4")/.restore.XXXXXXXX") || exit 1
+    trap 'rm -rf "$scratch"' EXIT
+    ncz_extract_part "$1" "$2" "$3" "$scratch/root.btrfs" || exit 1
+    root="$scratch/tree"
+    mkdir "$root" || exit 1
+    btrfs restore -S "$scratch/root.btrfs" "$root" || exit 1
+    if [ -d "$root/@rootfs" ]; then root="$root/@rootfs"; fi
+    [ -s "$root/var/lib/dpkg/status" ] && grep -Eq '[[:space:]]/[[:space:]]+btrfs' "$root/etc/fstab" || exit 1
+    mke2fs -q -F -t ext4 -d "$root" "$scratch/root.ext4" "${DISK_GB}G" || exit 1
+    mv "$scratch/root.ext4" "$4"
+)
 
 # ncz_carve_root DISK OUT -- carve the installed root partition of a target
 # qcow2 out to OUT (rootless): convert to raw, take the LAST GPT partition
@@ -1023,16 +1207,16 @@ ncz_extract_part() {
 ncz_carve_root() {
     local disk="$1" out="$2" evd part lba end
     [ -s "$disk" ] || return 1
-    rm -f "$out"
+    rm -f "$out" || return 1
     evd="$WORK/.carve-evidence.raw"
     rm -f "$evd"
     qemu-img convert -S 4k -O raw "$disk" "$evd" >/dev/null 2>&1 || { rm -f "$evd"; return 1; }
     part=$(ncz_last_partnum "$evd" || true)
     if [ -n "$part" ] && [ "$part" -ge 1 ] 2>/dev/null; then
-        lba=$("$SGDISK" -i "$part" "$evd" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p')
-        end=$("$SGDISK" -i "$part" "$evd" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p')
+        lba=$("$SGDISK" -i "$part" "$evd" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p') || { rm -f "$evd"; return 1; }
+        end=$("$SGDISK" -i "$part" "$evd" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p') || { rm -f "$evd"; return 1; }
         if [ -n "$lba" ] && [ -n "$end" ]; then
-            ncz_extract_part "$evd" "$lba" "$end" "$out" || true
+            ncz_root_evidence "$evd" "$lba" "$end" "$out" || { rm -f "$evd"; return 1; }
         fi
     fi
     rm -f "$evd"
@@ -1071,9 +1255,10 @@ timeout "$INSTALL_TIMEOUT" "$QEMU" \
   -M "$MACHINE" -accel "$ACCEL" -cpu "$CPU" -smp "$SMP" -m "$MEM" \
   -drive if=pflash,format=raw,unit=0,file="$CODE",readonly=on \
   -drive if=pflash,format=raw,unit=1,file="$VARS" \
-  -drive file="$DISK",if=virtio,format=qcow2 \
-  -drive file="$TEST_IMG",if=none,id=usbstick,format=raw \
+  -drive file="$DISK",if=none,id=targetdisk,format=qcow2 \
+  -device "$TARGET_MODEL,drive=targetdisk" \
   -device qemu-xhci,id=xhci \
+  "${install_media[@]}" \
   -device usb-storage,bus=xhci.0,drive=usbstick,bootindex=1 \
   -usb -chardev null,id=usbser -chardev file,id=usbbrl,path=/dev/null \
   -device usb-serial,chardev=usbser,always-plugged=on \
@@ -1091,7 +1276,7 @@ trap 'kill "$QEMU_PID" "$PROBE_PID" 2>/dev/null; wait "$QEMU_PID" "$PROBE_PID" 2
 # checks below then report it from the logs as usual.
 while kill -0 "$QEMU_PID" 2>/dev/null; do
     if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ] && [ "$confirmed" = 0 ] && [ -s "$S0" ]; then
-        if "$python" - "$S0" <<'PY'
+        if "$python" - "$S0" "$TARGET_DEV" <<'PY'
 import re
 import sys
 import pyte
@@ -1103,10 +1288,15 @@ with open(sys.argv[1], "rb") as serial:
         stream.feed(chunk)
 dialog = "\n".join(screen.display)
 sys.exit(0 if "ERASE and install?" in dialog and "CONTINUING ERASES EVERYTHING ON" in dialog
-         and set(re.findall(r"/dev/[a-z0-9]+", dialog)) == {"/dev/vda"}
+         and set(re.findall(r"/dev/[a-z0-9]+", dialog)) == {sys.argv[2]}
          and "Yes" in dialog and "No" in dialog else 1)
 PY
         then
+            if [ -n "$REINSTALL_FROM" ] && ! "$SCRIPT_DIR/kvm-installer-probe.sh" slow-udev "$FWD_SSH_INSTALL" "$WORK/slow-udev.log" "$TARGET_DEV"; then
+                echo "  could not slow the udev probe in the installer; stopping the guest"
+                kill "$QEMU_PID" 2>/dev/null || true
+                break
+            fi
             printf '\033[D\r' >&"$install_input"
             confirmed=1
         fi
@@ -1144,7 +1334,15 @@ trap - EXIT
 set -e
 if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
     exec {install_input}>&-
-    [ "$confirmed" = 1 ] || fail "never saw the converged erase review for the disposable /dev/vda"
+    [ "$confirmed" = 1 ] || fail "never saw the converged erase review for the disposable $TARGET_DEV (or could not prepare the reinstall)"
+    if [ -n "$REINSTALL_FROM" ]; then
+        # Without these lines the run was not a reinstall over a used disk.
+        for _want in "cleared signatures of ${TARGET_DEV#/dev/}p1 " "cleared signatures of ${TARGET_DEV#/dev/}p3 " "cleared stale GPT on $TARGET_DEV "; do
+            grep -aF "$_want" "$PROBE_LOG" >/dev/null || fail "reinstall: the installer log never said '$_want'"
+        done
+        grep -a '^slow_probe ' "$PROBE_LOG" >/dev/null || fail "reinstall: the slow udev probe never ran"
+        echo "  reinstall: old ESP, rescue and root cleared while udev was probing them"
+    fi
 else
     cat "$S0" >> "$ILOG" 2>/dev/null
 fi
@@ -1166,53 +1364,18 @@ if [ "$NCZ_GATE_SERVER" = 1 ] && [ "$NCZ_GATE_SERVER_OFFLINE" = 1 ]; then
     ncz_norm_log "$ILOG" | grep -aE '\[FETCH\] (HARD FAIL|FATAL)' >/dev/null \
         || fail "negative server run: the guest failed WITHOUT a loud [FETCH] failure on the serial console -- a silent fetch failure would leave a headless box with no rootfs and no message"
     echo "  negative run: the fetch failure was loud on the serial console"
-    # Nothing unverified may reach the disk. Convert the target (it may be
-    # blank, partitioned-but-unwritten, or carry a partial root) and assert
-    # no population: no os-release, no installed marker, no dpkg database.
-    mkdir -p "$EVIDENCE"
     EVIDENCE_DISK="$WORK/.target-evidence.raw"
-    EVIDENCE_ROOT="$WORK/.target-root-evidence.raw"
-    _neg_osrel=""; _neg_installed=""; _neg_varls=""; _neg_checked=0
-    rm -f "$EVIDENCE_DISK" "$EVIDENCE_ROOT"
-    if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK" >/dev/null 2>&1; then
-        ROOT_PART=$(ncz_last_partnum "$EVIDENCE_DISK" || true)
-        if [ -z "$ROOT_PART" ]; then
-            # d-i stopped before partitioning: the disk carries no partition
-            # table, so nothing can have been installed.
-            echo "  negative run: the target disk has no partition table -- nothing was installed"
-            _neg_checked=1
-        elif [ "$ROOT_PART" -ge 1 ] 2>/dev/null; then
-            ROOT_LBA=$("$SGDISK" -i "$ROOT_PART" "$EVIDENCE_DISK" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p')
-            ROOT_END_LBA=$("$SGDISK" -i "$ROOT_PART" "$EVIDENCE_DISK" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p')
-            if [ -n "$ROOT_LBA" ] && [ -n "$ROOT_END_LBA" ]; then
-                if ncz_extract_part "$EVIDENCE_DISK" "$ROOT_LBA" "$ROOT_END_LBA" "$EVIDENCE_ROOT"; then
-                    _neg_osrel="$WORK/.neg-osrel"; rm -f "$_neg_osrel"
-                    _neg_installed="$WORK/.neg-installed"; rm -f "$_neg_installed"
-                    _neg_varls="$WORK/.neg-varls"; rm -f "$_neg_varls"
-                    "$DEBUGFS" -R "dump /etc/os-release $_neg_osrel" "$EVIDENCE_ROOT" >/dev/null 2>&1 || true
-                    [ -s "$_neg_osrel" ] || "$DEBUGFS" -R "dump /usr/lib/os-release $_neg_osrel" "$EVIDENCE_ROOT" >/dev/null 2>&1 || true
-                    "$DEBUGFS" -R "dump /target/.installed $_neg_installed" "$EVIDENCE_ROOT" >/dev/null 2>&1 || true
-                    # stat, not ls -l: only stat prints an "Inode:" line, and only
-                    # when the path exists (ls -l lists entries by inode number).
-                    "$DEBUGFS" -R "stat /var/lib/dpkg" "$EVIDENCE_ROOT" > "$_neg_varls" 2>&1 || true
-                    if [ -s "$_neg_osrel" ]; then
-                        fail "negative server run: /etc/os-release on the target disk -- the failed fetch INSTALLED a rootfs (an unverified or half-written extract reached the disk)"
-                    fi
-                    if [ -s "$_neg_installed" ]; then
-                        fail "negative server run: an extraction ran despite the fetch failure"
-                    fi
-                    if grep  '^Inode:' "$_neg_varls" >/dev/null; then
-                        fail "negative server run: /var/lib/dpkg on the target disk -- debootstrap wrote to the target despite the fetch failure"
-                    fi
-                    echo "  negative run: the root partition holds no os-release, no extracted tree, no dpkg database -- nothing was installed"
-                    _neg_checked=1
-                fi
-            fi
-        fi
-    fi
-    rm -f "$EVIDENCE_DISK" "$EVIDENCE_ROOT" "$_neg_osrel" "$_neg_installed" "$_neg_varls" 2>/dev/null || true
-    [ "$_neg_checked" = 1 ] \
-        || fail "negative server run: could not read the target disk's root partition, so the no-rootfs contract is unproven"
+    qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK" || {
+        echo "GATE FAIL: cannot convert negative server target for verification" >&2
+        exit 2
+    }
+    blank_rc=0
+    ncz_blank_target "$EVIDENCE_DISK" "$((DISK_GB * 1024**3))" || blank_rc=$?
+    case $blank_rc in
+        0) rm -f "$EVIDENCE_DISK" ;;
+        1) fail "negative server run left installed content on the target" ;;
+        *) echo "GATE FAIL: unreadable target evidence" >&2; exit 2 ;;
+    esac
     ncz_srv_cleanup
     trap - EXIT
     echo
@@ -1243,6 +1406,7 @@ ncz_default_entry_root() {
         | sed -n 's/.*root=PARTUUID=\([^ "]*\).*/\1/p' | tr 'A-F' 'a-f'
 }
 rm -f "$EVIDENCE_DISK" "$EVIDENCE_ROOT"
+target_verified=0
 OPTION_FAIL=""
 if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK"; then
     ROOT_PART=$(ncz_last_partnum "$EVIDENCE_DISK")
@@ -1303,10 +1467,8 @@ if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK"; then
             OPTION_FAIL="$OPTION_FAIL; the installed ESP has no readable rEFInd menu"
         fi
     fi
-    if [ "$GATE_FS" != ext4 ]; then
-        echo "  root is $GATE_FS: target logs and the installed-target verifier need ext4 (debugfs); checked from the ESP, the GPT and the boot"
-    elif [ -n "$ROOT_LBA" ] && [ -n "$ROOT_END_LBA" ]; then
-        if ncz_extract_part "$EVIDENCE_DISK" "$ROOT_LBA" "$ROOT_END_LBA" "$EVIDENCE_ROOT"; then
+    if [ -n "$ROOT_LBA" ] && [ -n "$ROOT_END_LBA" ]; then
+        if ncz_root_evidence "$EVIDENCE_DISK" "$ROOT_LBA" "$ROOT_END_LBA" "$EVIDENCE_ROOT"; then
             "$DEBUGFS" -R "dump /var/log/cix-installer-late.log $EVIDENCE/cix-installer-late.log" \
                 "$EVIDENCE_ROOT" >/dev/null 2>&1 || true
             "$DEBUGFS" -R "rdump /var/log/cix-install $EVIDENCE" \
@@ -1374,11 +1536,24 @@ if qemu-img convert -S 4k -O raw "$DISK" "$EVIDENCE_DISK"; then
                     fail "$ARCH installed-target check failed (rc=$rc_v) -- raw image preserved at $WORK/target-root-evidence.kept.raw; see $EVIDENCE/cix-install/ for per-hook logs"
                 fi
                 echo "  $ARCH: installed-target artifacts verified"
+                if [ "$WANT_RESCUE" = 1 ]; then
+                    rescue_guid=$("$SGDISK" -i 2 "$EVIDENCE_DISK" | sed -n 's/^Partition unique GUID: //p' | tr A-F a-f)
+                    [ -n "$rescue_guid" ] || fail "missing rescue GUID"
+                    rm -f "$WORK/rescue.ready"
+                    "$DEBUGFS" -R "dump /usr/local/lib/cix-installer/RESCUE_READY $WORK/rescue.ready" "$EVIDENCE_ROOT" || fail "rescue marker unreadable"
+                    grep -Fxiq "PARTUUID=$rescue_guid" "$WORK/rescue.ready" || fail "rescue marker GUID mismatch"
+                fi
+                if [ "$GATE_PROFILE:$GATE_FS" = server:btrfs ]; then
+                    access=$("$DEBUGFS" -R "cat /etc/ncz/remote-access.verified" "$EVIDENCE_ROOT" 2>/dev/null) || fail "missing access policy"
+                    [ "$access" = "$(printf 'ssh=off\ntelnet=off\nfailsafe=off')" ] || fail "all-off server policy was not verified"
+                fi
+                target_verified=1
             fi
         fi
     fi
 fi
 
+[ "${target_verified:-0}" = 1 ] || fail "missing installed target evidence"
 # NCZ-GATE-PROFILE-CHECK-BEGIN
 # The install PROFILE, proven on the installed target.
 #
@@ -1609,6 +1784,14 @@ if [ -f "$PROGRESS_TSV" ] && grep  "^[0-9]*|[0-9]*|FAIL|" "$PROGRESS_TSV" >/dev/
     grep -E "^[0-9]*\|[0-9]*\|(FAIL|SKIP)\|" "$PROGRESS_TSV" | sed 's/^/    /' >&2
     failed_step="$(grep -m1 "^[0-9]*|[0-9]*|FAIL|" "$PROGRESS_TSV" | cut -d'|' -f7)"
     fail "post-install step ${failed_step:-unknown} failed -- see $EVIDENCE/cix-install/"
+fi
+
+# Every step finished, but the installer still ended on its error dialog: the
+# fault is after post-install (final checks, unmounting, the reboot request).
+if [ -f "$PROGRESS_TSV" ] && grep "^[0-9]*|[0-9]*|COMPLETE|" "$PROGRESS_TSV" >/dev/null &&
+   sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$ILOG" | tr -s ' ' | grep -a 'Failed to run preseeded command' >/dev/null; then
+    tail -n 25 "$EVIDENCE/cix-installer-late.log" 2>/dev/null | sed 's/^/    /' >&2
+    fail "post-install completed, but the installer failed between the last step and the reboot -- see $EVIDENCE/cix-installer-late.log"
 fi
 
 # ONLY NOW the serial-log heuristic, and ONLY because progress.tsv did not
@@ -1894,7 +2077,7 @@ timeout "$BOOT_TIMEOUT" "$QEMU" \
   -drive if=pflash,format=raw,unit=0,file="$CODE",readonly=on \
   -drive if=pflash,format=raw,unit=1,file="$VARS" \
   -drive file="$DISK",if=none,id=targetdisk,format=qcow2 \
-  -device virtio-blk-pci,drive=targetdisk,bootindex=1,romfile= \
+  -device "$TARGET_MODEL,drive=targetdisk,bootindex=1" \
   "${BOOT_VIDEO_ARGS[@]}" \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$FWD_SSH_BOOT-:22 -device virtio-net-pci,netdev=n0,romfile= \
   -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 \
@@ -1940,16 +2123,11 @@ echo "  default-boot kernel: ${DEFAULT_KVER:-<unknown>}"
 _gate_flavour=""
 _P2_ROOT="$WORK/.phase2-root.raw"
 _p2_ok=0
-if [ "$GATE_FS" = ext4 ]; then
     ncz_carve_root "$DISK" "$_P2_ROOT" \
         || fail "could not extract the booted root partition from $DISK, so the installed kernel lines cannot be checked"
     _p2_ok=1
     "$DEBUGFS" -R "dump /etc/ncz/flavour $WORK/installed-flavour" "$_P2_ROOT" >/dev/null 2>&1 || true
     if [ -s "$WORK/installed-flavour" ]; then IFS= read -r _gate_flavour < "$WORK/installed-flavour" || true; fi
-else
-    echo "  root is $GATE_FS (debugfs reads ext4 only): flavour taken from the gate variant, kernel files not re-checked on disk"
-    if [ "$NCZ_GATE_SERVER" = 1 ]; then _gate_flavour=server; else _gate_flavour=desktop; fi
-fi
 case "$_gate_flavour" in desktop|server) ;; *) fail "installed /etc/ncz/flavour missing or invalid (${_gate_flavour:-missing})" ;; esac
 if [ -n "$GATE_PROFILE" ] && [ "$_gate_flavour" != "$GATE_PROFILE" ]; then
     fail "installed kernel flavour $_gate_flavour differs from selected profile $GATE_PROFILE"
@@ -1979,14 +2157,62 @@ else
     fail "KVM boot did not select the flavour default"
 fi
 
+# Exercise the selected installed entry on an independent file copy.
+ncz_entry_boot() (
+    local label="$1" expected="$2" entry="$WORK/$1.conf" raw="$WORK/$1.raw"
+    local log="$WORK/$label-boot.log" serial="$WORK/$label-serial.log" rc=0 _wo_start
+    trap 'rm -f "$raw"' EXIT
+    qemu-img convert -S 4k -O raw "$DISK" "$raw" || exit 1
+    ncz_refind_entry_ok "$EVIDENCE/installed-refind.conf" "$expected" \
+        "$EVIDENCE/installed-esp-ncz.list" "$label" > "$entry" || exit 1
+    if [ "$label" = rescue ]; then
+        grep -Fi "root=PARTUUID=$rescue_guid " "$entry" >/dev/null || exit 1
+        "$SGDISK" -d "$ROOT_PART" "$raw" || exit 1
+    fi
+    # The booted release is read from the serial log. The rescue system has no NCZ console banner
+    # and the console log level hides "Linux version", so raise it on this test copy of the entry.
+    sed -i 's/^\([[:space:]]*options[[:space:]]*"[^"]*\)"/\1 ignore_loglevel"/' "$entry" || exit 1
+    grep -q ' ignore_loglevel"' "$entry" || exit 1
+    mcopy -o -i "$raw@@$((ESP1_LBA * 512))" "$entry" ::/EFI/BOOT/refind.conf || exit 1
+    # Write the copy out to the host disk before the guest starts. qemu-img leaves the whole copy
+    # (many GB) dirty in the host page cache, and the guest's first cache flush then waits until
+    # the host has written all of it. A btrfs root sends that flush while systemd-remount-fs
+    # remounts / (a synchronous commit), and udev starts only after the remount; on a slow work
+    # disk the wait passes the 90 s device timeout, the console and ESP units fail, and the entry
+    # never offers a login. Pay the write-out here, outside the guest's timeouts.
+    _wo_start=$SECONDS
+    sync "$raw" || exit 1
+    echo "  $label-boot: test copy written out to the work disk in $((SECONDS - _wo_start))s"
+    rm -f "$serial" || exit 1
+    timeout "$BOOT_TIMEOUT" "$QEMU" \
+  -M "$MACHINE" -accel "$ACCEL" -cpu "$CPU" -smp "$SMP" -m "$MEM" \
+  -drive if=pflash,format=raw,unit=0,file="$CODE",readonly=on \
+  -drive if=pflash,format=raw,unit=1,file="$VARS" \
+  -drive file="$raw",if=none,id=targetdisk,format=raw \
+  -device "$TARGET_MODEL,drive=targetdisk,bootindex=1" \
+  "${BOOT_VIDEO_ARGS[@]}" \
+  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$FWD_SSH_BOOT-:22 -device virtio-net-pci,netdev=n0,romfile= \
+  -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 \
+  -serial "file:$serial" \
+  -display none -no-reboot \
+  > "$log" 2>&1 || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 124 ] || exit 1
+    cat "$serial" >> "$log" || exit 1
+    [ "$(ncz_boot_kernel_version "$log")" = "$expected" ] &&
+        grep -aqE '[A-Za-z0-9.-]+ login:' "$log" && ! grep -aq 'Kernel panic' "$log"
+)
+ncz_entry_boot alternate "$_gate_other" || fail "alternate kernel did not reach login"
+echo "  alternate-boot kernel: $_gate_other"
+if [ "$WANT_RESCUE" = 1 ]; then
+    recovery=$(ncz_kl_recovery_kver "$ARCH") || fail "unknown rescue kernel"
+    ncz_entry_boot rescue "$recovery" || fail "rescue entry failed without main root"
+fi
+
 # First-boot health: the installed system writes `systemctl --failed` to
 # /var/log/ncz-first-boot-report.txt 30 s after multi-user.target (97-firstboot-report.sh; images
 # before 2026-10-26 named it ncz-first-boot-failed.txt, which is still read as a fallback). Read it
 # off the disk phase 2 just booted; any failed unit that is not on the allow-list fails the gate.
-if [ "$GATE_FS" != ext4 ]; then
-    echo "  first-boot report not read (root is $GATE_FS; debugfs reads ext4 only): the login prompt above is the boot check"
-else
-    echo
+{
     echo "  first-boot failed-unit report"
     FBR="$WORK/first-boot-report.txt"; rm -f "$FBR"
     FB_DISK="$WORK/.fb-disk.raw"; FB_ROOT="$WORK/.fb-root.raw"; rm -f "$FB_DISK" "$FB_ROOT"
@@ -1994,8 +2220,7 @@ else
         FB_P=$(ncz_last_partnum "$FB_DISK"); FB_P="${FB_P:-0}"
         FB_S=$("$SGDISK" -i "$FB_P" "$FB_DISK" | sed -n 's/^First sector:[[:space:]]*\([0-9]\+\).*/\1/p')
         FB_E=$("$SGDISK" -i "$FB_P" "$FB_DISK" | sed -n 's/^Last sector:[[:space:]]*\([0-9]\+\).*/\1/p')
-        if [ -n "$FB_S" ] && [ -n "$FB_E" ] && qemu-img convert --image-opts -S 4k -O raw \
-            "driver=raw,file.driver=file,file.filename=$FB_DISK,offset=$((FB_S * 512)),size=$(((FB_E - FB_S + 1) * 512))" "$FB_ROOT"; then
+        if ncz_root_evidence "$FB_DISK" "$FB_S" "$FB_E" "$FB_ROOT"; then
             # The guest was stopped by timeout, so its root is usually needs_recovery and debugfs cannot open it
             # until the journal is replayed (lib/guest-ext4.sh). Only the scratch copy is touched.
             if ! ncz_guest_ext4_recover "$FB_ROOT" "$WORK/first-boot-e2fsck.log"; then
@@ -2039,14 +2264,17 @@ else
     #   static:  every .ko under updates/ and extra/ of the booted kernel must
     #            have an in-tree module's this_module size and vermagic;
     #   runtime: the guest's ncz-module-abi-probe (97-firstboot-report.sh)
-    #            modprobes each one under the real kernel; any rejection fails.
+    #            modprobes each one and the in-tree T2 pair under the real kernel;
+    #            any rejection fails.
     if [ -z "$DEFAULT_KVER" ] || [ ! -d "$WORK/installed-modules/$DEFAULT_KVER/kernel" ]; then
         fail "could not read /usr/lib/modules/${DEFAULT_KVER:-<unknown>}/kernel from the installed root -- cannot check the out-of-tree module ABI"
     fi
-    # The guest probe counted the module names under updates/ and extra/; the
-    # copy read off the disk must hold at least that many files, so a partial
-    # rdump cannot turn into a vacuous pass.
-    _probe_n=$(sed -n 's/^# module-abi-probe=modules:\([0-9]*\).*/\1/p' "$FBR" | tail -1)
+    # Compare the disk copy with the probe's out-of-tree count. Older probes
+    # only counted updates/ and extra/ in their summary.
+    _probe_n=$(sed -n 's/^# module-abi-probe-out-of-tree=\([0-9][0-9]*\)$/\1/p' "$FBR" | tail -1)
+    if [ -z "$_probe_n" ]; then
+        _probe_n=$(sed -n 's/^# module-abi-probe=modules:\([0-9]*\).*/\1/p' "$FBR" | tail -1)
+    fi
     _abi_rc=0
     python3 "$SCRIPT_DIR/verify-module-abi.py" --allow-empty --min-count "${_probe_n:-0}" \
         "$WORK/installed-modules/$DEFAULT_KVER" > "$WORK/module-abi.txt" 2>&1 || _abi_rc=$?
@@ -2156,7 +2384,7 @@ else
         fail "units failed on the installed system's first boot:$BAD (fix them, or add to build/first-boot-failed-allowlist.txt with the reason)"
     fi
     echo "    no unexpected failed units on first boot ($(echo "$FAILED_UNITS" | grep -c . || true) allowed)"
-fi
+}
 
 # Installer console UI: the dialogs the operator reads must be branded and clean, and the screen must never go blank
 # after the component dialog (build/kvm-installer-ui-check.sh; needs pyte). A regression here fails the image.
@@ -2168,18 +2396,8 @@ elif [ "${NCZ_SKIP_UI_CHECK:-0}" = 1 ]; then
     echo "    SKIPPED by NCZ_SKIP_UI_CHECK=1 (not for shipping images)"
 elif [ -x "$SCRIPT_DIR/kvm-installer-ui-check.sh" ]; then
     # A server run judges the Magnetar Server screens (no component dialog, "Magnetar Server" in every title, no "Cygnus").
-    _ui_variant=desktop; [ "$NCZ_GATE_SERVER" = 1 ] && _ui_variant=server
+    _ui_variant=desktop; [ "$NCZ_GATE_SERVER${NCZ_GATE_SERVER_MEDIUM:-0}" = 00 ] || _ui_variant=server
     _ui_image="$IMG"
-    if [ -n "${NCZ_GATE_PROFILE_PAYLOAD:-}" ]; then
-        # Keep the local download endpoints but restore the interactive Install
-        # entry from the shipped image. The unattended parameters skip the UI.
-        mcopy -o -i "$IMG@@$ESP_OFF" ::/EFI/BOOT/refind.conf "$CFG"
-        mcopy -o -i "$TEST_IMG@@$ESP_OFF" "$CFG" ::/EFI/BOOT/refind.conf
-        _ui_image="$TEST_IMG"
-        trap 'ncz_srv_cleanup' EXIT
-        trap 'ncz_srv_cleanup; exit 130' INT TERM
-        ncz_gate_srv_start "$PROFILE_GATE_BASE" "$NCZ_GATE_PROFILE_PAYLOAD"
-    fi
     NCZ_UI_CHECK_VARIANT=$_ui_variant bash "$SCRIPT_DIR/kvm-installer-ui-check.sh" "$_ui_image" "$ARCH" "$WORK/ui-check" 2>&1 | sed 's/^/    /'
     [ "${PIPESTATUS[0]}" = 0 ] || fail "the installer console UI check failed (see $WORK/ui-check): chatter over the dialogs, an unbranded dialog, or a blank screen after the component dialog"
 else

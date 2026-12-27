@@ -7,6 +7,7 @@
 #     linux-headers-* are NCZ's namespace: always allowed.
 #   * a Debian-named package (libdrm2, fonts-liberation, ...) is allowed ONLY if
 #     it is a row of ncz_apt_debian_overrides (and for its listed architectures).
+#     or one exact version in ncz_deb_transition_ok (build/lib/deb-version-gate.sh).
 #   * Debian's own kernels (linux-image-amd64, linux-image-*-arm64, ...) are
 #     never allowed in the NCZ suite.
 #
@@ -22,6 +23,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 # shellcheck source=../post-install/lib/apt-separation.sh
 . "$HERE/../post-install/lib/apt-separation.sh"
+# shellcheck source=lib/deb-version-gate.sh
+. "$HERE/lib/deb-version-gate.sh"
 
 BK_BASE="${NCZ_BK_BASE:-https://packages.buildkite.com/ncz-os/ncz/any/dists/any}"
 R2_BASE="${NCZ_R2_BASE:-https://pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev/dists/any}"
@@ -41,6 +44,7 @@ judge() {  # label name version arch
             echo "FAIL: $label: $name $ver ($arch) is a Debian kernel name; NCZ kernels must not use Debian's -amd64/-arm64 names"
             BAD=$((BAD + 1)) ;;
         *)
+            if ncz_deb_transition_ok "$name" "$ver" "$arch"; then return 0; fi
             echo "FAIL: $label: $name $ver ($arch) is a Debian-named package in the NCZ suite and is not in the allowlist (ncz_apt_debian_overrides in post-install/lib/apt-separation.sh)"
             BAD=$((BAD + 1)) ;;
     esac

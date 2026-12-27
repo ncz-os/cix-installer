@@ -1,0 +1,182 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:29:10 -0500
+Subject: [PATCH] settings: stay open while a screensaver preview is on screen
+
+---
+ meson.build                         |  7 ++++
+ src/components/sidebar/sidebar.vala | 20 ++++++++++-
+ src/core/screensaver_state.vala     | 37 ++++++++++++++++++++
+ tests/screensaver_state_test.vala   | 52 +++++++++++++++++++++++++++++
+ 4 files changed, 115 insertions(+), 1 deletion(-)
+ create mode 100644 src/core/screensaver_state.vala
+ create mode 100644 tests/screensaver_state_test.vala
+
+diff --git a/meson.build b/meson.build
+index 1c31229..5bf8577 100644
+--- a/meson.build
++++ b/meson.build
+@@ -431,6 +431,7 @@ singularity_core_sources = files(
+     'src/core/wallpaper_manager.vala',
+     'src/core/wallpaper_file_check.vala',
+     'src/core/gtk_theme_settings.vala',
++    'src/core/screensaver_state.vala',
+     'src/core/dynamic_wallpaper.vala',
+     'src/core/dynamic_wallpaper_heic.vala',
+     'src/core/heic_decoder.c',
+@@ -1306,3 +1307,9 @@ wallpaper_file_check_test = executable('wallpaper-file-check-test',
+   dependencies: [dependency('gobject-2.0'), dependency('glib-2.0'), dependency('gio-2.0'), dependency('gdk-pixbuf-2.0'), gee_dep, json_dep, cc.find_library('m')],
+ )
+ test('wallpaper-file-check', wallpaper_file_check_test)
++
++screensaver_state_test = executable('screensaver-state-test',
++  sources: ['src/core/screensaver_state.vala', 'tests/screensaver_state_test.vala'],
++  dependencies: [dependency('gobject-2.0'), dependency('glib-2.0'), dependency('gio-2.0')],
++)
++test('screensaver-state', screensaver_state_test)
+diff --git a/src/components/sidebar/sidebar.vala b/src/components/sidebar/sidebar.vala
+index 6e8cdc0..7e7e6de 100644
+--- a/src/components/sidebar/sidebar.vala
++++ b/src/components/sidebar/sidebar.vala
+@@ -146,7 +146,8 @@ namespace Singularity {
+                             && !desktop_settings.get_boolean("bar-layout-edit-mode")
+                             && !Singularity.DebugManager.get_default().sidebar_pinned
+                             && !hold_for_focus_move()
+-                            && !hold_for_shell_dialog()) {
++                            && !hold_for_shell_dialog()
++                            && !hold_for_screensaver()) {
+                             animated_close();
+                         }
+                         return GLib.Source.REMOVE;
+@@ -205,6 +206,22 @@ namespace Singularity {
+             return true;
+         }
+ 
++        // A screensaver preview started from this panel takes the keyboard.
++        // Stay open, and take the keyboard back when it ends.
++        private bool hold_for_screensaver() {
++            int pid = Singularity.running_screensaver_pid(Environment.get_user_runtime_dir());
++            if (pid == 0) return false;
++            _focus_held = true;
++            if (_saver_watch_id != 0) return true;
++            _saver_watch_id = Timeout.add(500, () => {
++                if (Singularity.is_screensaver_process(pid)) return GLib.Source.CONTINUE;
++                _saver_watch_id = 0;
++                regain_focus();
++                return GLib.Source.REMOVE;
++            });
++            return true;
++        }
++
+         private bool hold_for_shell_dialog() {
+             if (_polkit_busy) {
+                 _focus_held = true;
+@@ -527,6 +544,7 @@ namespace Singularity {
+         private bool _focus_held = false;
+         private const uint FOCUS_MOVE_MS = 2000;
+         private uint _focus_move_id = 0;
++        private uint _saver_watch_id = 0;
+         private DBusProxy? _polkit_agent = null;
+         private bool _polkit_busy = false;
+ 
+diff --git a/src/core/screensaver_state.vala b/src/core/screensaver_state.vala
+new file mode 100644
+index 0000000..3164de4
+--- /dev/null
++++ b/src/core/screensaver_state.vala
+@@ -0,0 +1,37 @@
++namespace Singularity {
++
++    /**
++     * The process of a screensaver that is on screen now, or 0.
++     *
++     * ncz-screensaver keeps state.json in its runtime directory while it runs,
++     * a preview from the settings included. A preview takes the keyboard, which
++     * must not close the settings panel that started it.
++     */
++    public int running_screensaver_pid(string runtime_dir) {
++        try {
++            string state;
++            FileUtils.get_contents(Path.build_filename(runtime_dir, "ncz-screensaver", "state.json"), out state);
++            MatchInfo match;
++            if (!/"pid":\s*([0-9]+)/.match(state, 0, out match)) return 0;
++            int pid = int.parse(match.fetch(1));
++            return is_screensaver_process(pid) ? pid : 0;
++        } catch (Error e) {
++            return 0;
++        }
++    }
++
++    public bool is_screensaver_process(int pid) {
++        if (pid <= 1) return false;
++        try {
++            uint8[] cmdline;
++            File.new_for_path("/proc/%d/cmdline".printf(pid)).load_contents(null, out cmdline, null);
++            // The arguments are separated by NUL bytes.
++            for (int i = 0; i < cmdline.length; i++) {
++                if (cmdline[i] == 0) cmdline[i] = ' ';
++            }
++            return ((string) cmdline).contains("ncz-screensaver");
++        } catch (Error e) {
++            return false;
++        }
++    }
++}
+diff --git a/tests/screensaver_state_test.vala b/tests/screensaver_state_test.vala
+new file mode 100644
+index 0000000..91b5054
+--- /dev/null
++++ b/tests/screensaver_state_test.vala
+@@ -0,0 +1,52 @@
++using Singularity;
++
++private string runtime_with(string state) {
++    try {
++        string dir = DirUtils.make_tmp("saverstate-XXXXXX");
++        DirUtils.create_with_parents(Path.build_filename(dir, "ncz-screensaver"), 0700);
++        FileUtils.set_contents(Path.build_filename(dir, "ncz-screensaver", "state.json"), state);
++        return dir;
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++}
++
++private void test_no_screensaver() {
++    assert(running_screensaver_pid("/nonexistent") == 0);
++    assert(running_screensaver_pid(runtime_with("{}")) == 0);
++    assert(running_screensaver_pid(runtime_with("{\"pid\": 999999999}")) == 0);
++}
++
++private void test_running_screensaver() {
++    try {
++        var saver = new Subprocess(SubprocessFlags.NONE, "/bin/sh", "-c", "sleep 30; :", "ncz-screensaver");
++        int pid = int.parse(saver.get_identifier());
++        string dir = runtime_with("{\"pid\": %d, \"hack\": \"x\"}".printf(pid));
++        assert(running_screensaver_pid(dir) == pid);
++        saver.force_exit();
++        saver.wait();
++        assert(running_screensaver_pid(dir) == 0);
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++}
++
++private void test_another_process_is_not_a_screensaver() {
++    try {
++        var other = new Subprocess(SubprocessFlags.NONE, "/bin/sleep", "30");
++        int pid = int.parse(other.get_identifier());
++        assert(running_screensaver_pid(runtime_with("{\"pid\": %d}".printf(pid))) == 0);
++        other.force_exit();
++        other.wait();
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++}
++
++public int main(string[] args) {
++    Test.init(ref args);
++    Test.add_func("/screensaver-state/none", test_no_screensaver);
++    Test.add_func("/screensaver-state/running", test_running_screensaver);
++    Test.add_func("/screensaver-state/other-process", test_another_process_is_not_a_screensaver);
++    return Test.run();
++}

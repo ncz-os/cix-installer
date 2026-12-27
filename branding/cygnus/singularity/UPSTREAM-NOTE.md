@@ -1,15 +1,11 @@
 # Singularity theme priority: what Cygnus can and cannot set today
 
-**Status:** this comes from reading the code (upstream libsingularity, HEAD as
-of 2026-09-25). As of item I of the Cygnus 26.10 integration the fix below is
-carried as an **NCZ overlay patch**,
-`assets/singularity/patches/libsingularity/0002-user-theme-loads-above-base.patch`,
-and its effect is exercised by
-`branding/cygnus/tests/test_cygnus_singularity.py`. The patch is proposed
-upstream to Mirko Brombin (the maintainer) but **not filed** by this task;
-once it lands upstream, delete the patch and the README entry. It has not yet
-been confirmed on a running session (the full payload build + on-device check
-is the orchestrator's).
+**Status:** fixed upstream in libsingularity `e8c3310` (2026-11-24): user
+themes load at `PRIORITY_USER + 3` and `+ 4`, above the base. The NCZ patch
+`0002-user-theme-loads-above-base.patch` was retired with the pin that contains
+it (see `assets/singularity/patches/README.md`). The text below describes
+libsingularity before that commit; any pin older than it needs the patch again,
+and `branding/cygnus/tests/test_cygnus_singularity.py` fails on such a pin.
 
 ## What upstream documents
 

@@ -95,7 +95,7 @@ ans()   { printf '%s' "$2" > "$FDB/ans/$(printf '%s' "$1" | tr '/' '%')"; }
 asked() { grep -cx "$1" "$FDB/inputs" 2>/dev/null || true; }
 sel()   {   # run component-selector.sh [--prompt]; prints its exit status
     PATH="$W/bin:$PATH" NCZ_CONFMODULE="$W/confmodule" NCZ_CMDLINE="$W/cmdline.$T" NCZ_TMP="$STMP" NCZ_COMP_STATE="$STATE" \
-        NCZ_TARGET="$TGT" NCZ_LOGGER="$W/bin/logger" NCZ_UNAME_M="${ARCH:-x86_64}" NCZ_PCI_DEVICES="$W/pci" NCZ_UI_SH=/nonexistent \
+        NCZ_TARGET="$TGT" NCZ_LOGGER="$W/bin/logger" NCZ_UNAME_M="${ARCH:-x86_64}" NCZ_PCI_DEVICES="$W/pci" NCZ_UI_SH=/nonexistent NCZ_PROFILE_FILE=/nonexistent \
         $SHX "$PRE/component-selector.sh" "$@" >> "$W/log.$T" 2>&1
     echo $?
 }
@@ -194,9 +194,9 @@ check "first early_command run asks nothing" "$(asked ncz/components)" 0
 ans ncz/components ""
 check "--prompt run exits 0" "$(sel --prompt)" 0
 check "the dialog was shown once" "$(asked ncz/components)" 1
-grep -q '^Choices-C: mgmt-container, rescue-partition$' "$FDB/tpl/ncz-components.templates" \
-    && grep -q '^Choices: ncz-recovery management container (nspawn), 4 GiB NCZRESCUE partition (rescue rootfs + kernel)$' "$FDB/tpl/ncz-components.templates" \
-    && ok "Macmini5,1 shape: exactly the two components were offered (Choices-C: tokens, Choices: display labels)" \
+grep -q '^Choices-C: mgmt-container, rescue-partition, ssh, telnet, failsafe$' "$FDB/tpl/ncz-components.templates" \
+    && grep -q '^Choices: ncz-recovery management container (nspawn), 4 GiB NCZRESCUE partition (rescue rootfs + kernel), SSH - port 22' "$FDB/tpl/ncz-components.templates" \
+    && ok "Macmini5,1 shape: exactly the two components and the three remote access boxes were offered (Choices-C: tokens, Choices: display labels)" \
     || bad "unexpected Choices/Choices-C: $(grep -E '^Choices' "$FDB/tpl/ncz-components.templates")"
 check "authoritative record: nothing selected" "$(rec)" none
 check "/tmp mirror matches the record" "$(mir)" none
@@ -254,7 +254,7 @@ newdb srv; export NCZ_VARIANT=server; sel >/dev/null; sel --prompt >/dev/null
 # default should be rescue-partition only (mgmt-container stripped)
 check "server profile: default has no mgmt-container" "$(rec)" "rescue-partition"
 # verify the template default line does not contain mgmt-container
-grep -q '^Default: rescue-partition$' "$FDB/tpl/ncz-components.templates" && ok "server profile: template Default is rescue-partition only" || bad "server profile: template Default incorrect: $(grep '^Default:' "$FDB/tpl/ncz-components.templates")"
+grep -q '^Default: rescue-partition, ssh, telnet$' "$FDB/tpl/ncz-components.templates" && ok "server profile: template Default has no container and no failsafe console" || bad "server profile: template Default incorrect: $(grep '^Default:' "$FDB/tpl/ncz-components.templates")"
 unset NCZ_VARIANT
 
 # server profile authority over legacy desktop token

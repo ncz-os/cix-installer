@@ -1,46 +1,46 @@
 {
-  "generated_utc": "2026-12-16T02:41:15Z",
+  "generated_utc": "2026-12-21T00:49:38Z",
   "generator": "build/kernel-manifest.py",
   "kernel_debs": [
     {
-      "file": "build/kernel-debs/cixmini-boot_1.9+r321_arm64.deb",
-      "sha256": "e118f090a55dcb88ca620e591305ab40421201cc8c4d95c1308291a40b4f054d"
+      "file": "build/kernel-debs/cixmini-boot_1.9+r323_arm64.deb",
+      "sha256": "ab95064c604abea21fc4f7681085daf4c37beec3d4aea062c5e43f4209df875a"
     },
     {
-      "file": "build/kernel-debs/linux-headers-7.3.9-sky1-ncz_7.3.9-sky1-ncz+r320_arm64.deb",
-      "sha256": "9e3171e0e0915450183ad303dc907e4defd492f5310487a47d06115ca879debb"
+      "file": "build/kernel-debs/linux-headers-7.3.10-sky1-ncz_7.3.10-sky1-ncz+r322_arm64.deb",
+      "sha256": "98b77e3b6bc8acc974215976fe3cc20ebdb64705404f18927b245f6fda141b57"
     },
     {
-      "file": "build/kernel-debs/linux-headers-7.4.0-rc7-sky1-ncz_7.4.0-rc7-sky1-ncz+r321_arm64.deb",
-      "sha256": "a73ec1e49f8f902a3b216c330edc08b8a8c9f176ff889a16cf0299bcc63fcfe4"
+      "file": "build/kernel-debs/linux-headers-7.4.0-sky1-ncz_7.4.0-sky1-ncz+r1_arm64.deb",
+      "sha256": "63670d1f1e5643dd70077d064db4254712a5e8042e9fc99ddf3c87a336c9018d"
     },
     {
-      "file": "build/kernel-debs/linux-image-7.3.9-sky1-ncz_7.3.9-sky1-ncz+r320_arm64.deb",
-      "sha256": "7a71625a2cadb9fabe9b2934206966ee6879661e71c93ce2c92fc8c627c3418d"
+      "file": "build/kernel-debs/linux-image-7.3.10-sky1-ncz_7.3.10-sky1-ncz+r322_arm64.deb",
+      "sha256": "a0cc0722f66a52b1378ace131ee5ab9f3d57add21ed629dbc837d5b8c27c8b26"
     },
     {
-      "file": "build/kernel-debs/linux-image-7.4.0-rc7-sky1-ncz_7.4.0-rc7-sky1-ncz+r321_arm64.deb",
-      "sha256": "ed62471990c978fd45cc13021d78e6307c6cbbc39ab7206c7c8a2bb5c4d95037"
+      "file": "build/kernel-debs/linux-image-7.4.0-sky1-ncz_7.4.0-sky1-ncz+r1_arm64.deb",
+      "sha256": "3982e2bd666d101612496bf9378daf39e09792d2be3f78e41921f50d86d30430"
     }
   ],
   "schema": 1,
   "variants": {
     "mainline": {
       "config": {
-        "file": "assets/kernel/mainline/config-7.4.0-rc7-sky1-ncz",
-        "sha256": "736973a197604f30eef7a457666fdf1b4139cd803b8583c7c6a05e97382be00b"
+        "file": "assets/kernel/mainline/config-7.4.0-sky1-ncz",
+        "sha256": "4075695493659c5914b424d7549ed81843be1824975284e1646078035021ef83"
       },
       "dir": "assets/kernel/mainline",
       "image": {
         "file": "assets/kernel/mainline/Image-cixmini.bin",
-        "sha256": "3e7ab8e9dd1db2198afd72f7aed6121541cbe05ead50bfc8031996e272f0f413",
+        "sha256": "cdde4bea326444c952e82da2c40edabd413694b5292f3b43ea20eaba39a15919",
         "size": 50641408
       },
-      "kver": "7.4.0-rc7-sky1-ncz",
+      "kver": "7.4.0-sky1-ncz",
       "modules": {
         "file": "assets/kernel/mainline/modules-cixmini.tgz",
-        "sha256": "e8feec6e569b40ca122571473976a85e67e23849d5d9c42a0d2b9ad3c4003427",
-        "size": 12207343
+        "sha256": "612806678f924b4fd696db2a3a573568b53c03a6b62cb52000ddd7d9d49c7d98",
+        "size": 12206875
       },
       "npu": null
     }

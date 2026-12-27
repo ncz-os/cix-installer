@@ -62,8 +62,9 @@
 #   --audit-ok FILE           image audit result; every image sha256 in SHA256SUMS
 #                             needs a line "PASS <sha256> [name]" and no line
 #                             may start with FAIL. Also $NCZ_RELEASE_AUDIT_FILE.
-#   --no-retire               stop after step 5 (other releases stay; the
-#                             final full parity check then reports them)
+#   --no-retire               keep the other releases and their packaged
+#                             files: no retire step, no GitLab package
+#                             pruning, final parity ignores other releases
 #   --allow-prerelease        allow PRERELEASE=yes for a tag that is not a
 #                             preview tag (preview tags need no flag)
 #   --github-repo OWNER/NAME  default ncz-os/cix-installer ($NCZ_GITHUB_REPO)
@@ -225,7 +226,9 @@ rf_render_github "$DIR/NOTES.md" "$GH_REPO" "$GL_PROJECT" "$TAG" "$W/aliases.tsv
 
 # ---- 3. GitLab ------------------------------------------------------------------------
 log "== GitLab: tools/publish-release-gitlab.sh"
-glargs=(--dir "$DIR" --tag "$TAG" --project "$GL_PROJECT" --name "$TITLE" --notes "$DIR/NOTES.md" --prune-old)
+glargs=(--dir "$DIR" --tag "$TAG" --project "$GL_PROJECT" --name "$TITLE" --notes "$DIR/NOTES.md")
+# --no-retire keeps the other releases, so their packaged files must stay too
+[ "$RETIRE" -eq 0 ] || glargs+=(--prune-old)
 [ "$APPLY" -eq 1 ] || glargs+=(--dry-run)
 NCZ_GITLAB_TOKEN_HELPER="" NCZ_GITLAB_TOKEN_VAR=RF_TOKEN_GITLAB RF_TOKEN_GITLAB="${RF_TOKEN_GITLAB:-}" \
   bash "$HERE/publish-release-gitlab.sh" "${glargs[@]}" 2>&1 | sed 's/^/   /'
@@ -360,7 +363,12 @@ fi
 [ "$(jq -r --arg t "$TAG" '[.[] | select(.tag_name==$t)][0].upcoming_release // false' "$W/gl-after.json")" = false ] || die "GitLab release $TAG is an upcoming release"
 log "ok    GitHub lists $(jq length "$W/gh-after.json") release(s) ($TAG, prerelease=$PRE); GitLab release $TAG exists and is not upcoming"
 log "== final parity"
+[ "$RETIRE" -eq 1 ] || pargs+=(--ignore-other-releases)
 bash "$HERE/check-release-parity.sh" "${pargs[@]}" 2>&1 | sed 's/^/   /'
 rc=${PIPESTATUS[0]}
 [ "$rc" -eq 0 ] || die "final parity check failed (exit $rc)"
-log "Done: $TAG is the one release page on both forges."
+if [ "$RETIRE" -eq 1 ]; then
+  log "Done: $TAG is the one release page on both forges."
+else
+  log "Done: $TAG is published on both forges; other releases and their files are kept."
+fi

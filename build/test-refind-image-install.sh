@@ -14,6 +14,7 @@
         dpkg-deb -R "$out/ncz-boot-refresh_${version}_$arch.deb" "$out/refresh"
         dpkg-deb -R "$out/ncz-boot-install_${version}_all.deb" "$out/install"
         grep -Fxq "Depends: ncz-boot-refresh (= $version)" "$out/install/DEBIAN/control"
+        grep -Fxq 'Recommends: ncz-kernel-stable, ncz-kernel-next' "$out/install/DEBIAN/control"
         for deb in "$out"/*.deb; do
             dpkg-deb -c "$deb" | awk '$6 == "./" && $1 == "drwxr-xr-x" {ok=1} END {exit !ok}'
         done

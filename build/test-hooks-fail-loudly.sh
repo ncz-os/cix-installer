@@ -22,18 +22,28 @@ bad() { fail=$((fail + 1)); echo "FAIL $1"; }
 # ---------- 86: aipu build failure ----------
 HOOK86="${NCZ_HOOK86_UNDER_TEST:-$ROOT/post-install/86-cix-dkms-register.sh}"
 KV=7.3.0-rc6-sky1-ncz
-mk86() {  # <name> <headers: yes|no> <dkms build rc>
+# The hook finds the kernels through lib/sky1-kernels.sh, runs itself once per
+# kernel, then asks dkms whether every shipped module is installed.
+mk86() {  # <name> <headers: yes|no> <dkms build rc> [module dkms reports missing]
     local b="$T/$1"
-    mkdir -p "$b/bin" "$b/usr/local/lib/cix-installer" "$b/usr/src/aipu-6.2.0" "$b/lib/modules/$KV"
+    mkdir -p "$b/bin" "$b/usr/local/lib/cix-installer" "$b/usr/src/aipu-6.2.0" "$b/usr/lib/modules/$KV" "$b/lib"
+    ln -s ../usr/lib/modules "$b/lib/modules"
     echo "$KV" > "$b/usr/local/lib/cix-installer/KVER_NEXT"; echo x > "$b/usr/src/aipu-6.2.0/dkms.conf"
     [ "$2" = yes ] && { mkdir -p "$b/lib/modules/$KV/build"; echo x > "$b/lib/modules/$KV/build/Makefile"; }
     printf '#!/bin/sh\ncase "$1" in --print-architecture) echo arm64 ;; *) exit 0 ;; esac\n' > "$b/bin/dpkg"
     cat > "$b/bin/dkms" <<SH
 #!/bin/sh
-case "\$1" in build) exit $3 ;; *) exit 0 ;; esac
+case "\$1" in
+    build) exit $3 ;;
+    status) [ "\$2" != -m ] || [ "\$3" = "${4:-}" ] || [ "\$3:$3" = aipu:2 ] || echo "\$3/1, \$5, aarch64: installed" ;;
+esac
 SH
     chmod +x "$b/bin/"*
-    sed -E "s#(^|[^A-Za-z0-9_./\$-])/(etc|usr|var|lib)/#\1$b/\2/#g" "$HOOK86" > "$b/hook.sh"
+    local src
+    for src in "$HOOK86" "$ROOT/post-install/lib/sky1-kernels.sh"; do
+        sed -E "s#(^|[^A-Za-z0-9_./\$-])/(etc|usr|var|lib)/#\1$b/\2/#g" "$src" > "$b/lib/$(basename "$src")"
+    done
+    mv "$b/lib/$(basename "$HOOK86")" "$b/hook.sh"; chmod +x "$b/hook.sh"
     env -i PATH="$b/bin:/usr/bin:/bin" bash "$b/hook.sh" >"$b/out" 2>&1; echo $? > "$b/rc"
 }
 mk86 fail yes 2
@@ -43,6 +53,8 @@ mk86 good yes 0
 [ "$(cat "$T/good/rc")" = 0 ] && grep -q 'dkms built+installed aipu/6.2.0' "$T/good/out" && ok "86: a successful build exits 0" || { bad "86: good build rc $(cat "$T/good/rc")"; tail -5 "$T/good/out"; }
 mk86 nohdr no 2
 [ "$(cat "$T/nohdr/rc")" = 0 ] && grep -q 'no kernel headers' "$T/nohdr/out" && ok "86: no headers (deferred to a kernel upgrade) is not a failure" || { bad "86: no-headers case rc $(cat "$T/nohdr/rc")"; tail -3 "$T/nohdr/out"; }
+mk86 novpu yes 0 cix-vpu-driver
+[ "$(cat "$T/novpu/rc")" != 0 ] && grep -q "DKMS module not installed for: cix-vpu-driver@$KV\$" "$T/novpu/out" && ok "86: a module dkms does not list as installed is named" || { bad "86: missing-module case rc $(cat "$T/novpu/rc")"; tail -5 "$T/novpu/out"; }
 
 # ---------- 36 / 55: apt status behind | tail ----------
 mkdir -p "$T/bin"

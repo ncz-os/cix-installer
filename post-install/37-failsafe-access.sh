@@ -61,6 +61,7 @@ _ncz_genpass() {
     printf '%s-%s-%s-%s\n' "${raw:0:5}" "${raw:5:5}" "${raw:10:5}" "${raw:15:5}"
 }
 
+set +x
 if [ -n "${NCZ_FAILSAFE_PASS:-}" ] && [ "${NCZ_FAILSAFE_PASS}" != "random" ]; then
     FS_PASS="$NCZ_FAILSAFE_PASS"
     FS_PASS_SRC="NCZ_FAILSAFE_PASS (bake-time override)"
@@ -87,8 +88,6 @@ chmod 0600 /etc/ncz/failsafe-password
 echo "[37] break-glass passphrase: $FS_PASS_SRC"
 echo "[37]   stored at /etc/ncz/failsafe-password (root-only, 0600)"
 case "$FS_PASS_SRC" in
-  "generated per-install")
-        echo "[37]   value: $FS_PASS" ;;
   "distributed default"*)
         echo "[37]   DEFAULT PASSPHRASE IS \"failsafe\" -- change it on any"
         echo "[37]   network you do not control. See docs/REMOTE-ACCESS.md."

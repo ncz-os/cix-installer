@@ -168,7 +168,7 @@ mkfs() {
 run() {
     local H="$1" arch="$2"; shift 2
     env -u NCZ_YOCTO_SHARED_DIR -u NCZ_SUBSTRATE_CACHE_DIRS -u NCZ_KERNEL_STAGING_DIR \
-        -u NCZ_SUDO_PASS_FILE -u NCZ_IMAGEBUILD_TAG -u TMPDIR \
+        -u NCZ_SUDO_PASS_FILE -u NCZ_IMAGEBUILD_TAG -u TMPDIR -u NCZ_GATE_QEMU_ACCEL \
         HOME="$H/nohome" XDG_CONFIG_HOME="$H/nohome/.config" \
         PATH="$H/bin:$PATH" \
         bash "$HR" --arch "$arch" --root "$H/clone" --run-dir "$H/run" \
@@ -368,6 +368,43 @@ grep -q '^\[host-ready\] FAIL kvm ' <<<"$out" \
 # without the kvm gate the same host is READY
 out="$(run "$H" amd64 --no-publish --kvm "$H/no-such-kvm" --gates provenance)"; rc=$?
 [ "$rc" = 0 ] && ok "absent kvm, no kvm gate: READY (rc=$rc)" || bad "absent kvm without the gate: rc=$rc, wanted 0" "$out"
+
+echo "== 12b. no /dev/kvm, but the site declares a QEMU launcher with its own accelerator =="
+mkdir -p "$H/qbin" "$H/nohome/.config/ncz"
+printf '#!/bin/sh\nexit 0\n' > "$H/qbin/qemu-system-aarch64"; chmod +x "$H/qbin/qemu-system-aarch64"
+printf 'hvf\n' > "$H/nohome/.config/ncz/gate-qemu-accel"
+out="$(run "$H" arm64 --no-publish --kvm "$H/no-such-kvm" --gate-path "$H/qbin")"
+grep -q '^\[host-ready\] OK   kvm .*launcher with its own accelerator (hvf)' <<<"$out" \
+    && ok "declared launcher on the gate path: kvm is OK and names the accelerator" || bad "declared launcher: kvm not OK" "$out"
+# the launcher is looked up for the target arch on the gate's PATH only
+out="$(run "$H" amd64 --no-publish --kvm "$H/no-such-kvm" --gate-path "$H/qbin")"; rc=$?
+{ [ "$rc" = 1 ] && grep -q '^\[host-ready\] FAIL kvm .*qemu-system-x86_64 is not on the gate' <<<"$out"; } \
+    && ok "declared accelerator, no launcher for this arch: FAIL kvm" || bad "declared accelerator without a launcher: rc=$rc" "$out"
+chmod -x "$H/qbin/qemu-system-aarch64"
+out="$(run "$H" arm64 --no-publish --kvm "$H/no-such-kvm" --gate-path "$H/qbin")"
+grep -q '^\[host-ready\] FAIL kvm ' <<<"$out" \
+    && ok "declared launcher that is not executable: FAIL kvm" || bad "non-executable launcher accepted" "$out"
+chmod +x "$H/qbin/qemu-system-aarch64"
+for v in tcg kvm 'hvf;x' 'HVF'; do
+    printf '%s\n' "$v" > "$H/nohome/.config/ncz/gate-qemu-accel"
+    out="$(run "$H" arm64 --no-publish --kvm "$H/no-such-kvm" --gate-path "$H/qbin")"
+    grep -q '^\[host-ready\] FAIL kvm .*is not valid' <<<"$out" \
+        && ok "declared accelerator '$v' is refused" || bad "declared accelerator '$v' accepted" "$out"
+done
+# without the declaration the launcher alone changes nothing
+rm -f "$H/nohome/.config/ncz/gate-qemu-accel"
+out="$(run "$H" arm64 --no-publish --kvm "$H/no-such-kvm" --gate-path "$H/qbin")"
+grep -q '^\[host-ready\] FAIL kvm ' <<<"$out" \
+    && ok "launcher without a declaration: FAIL kvm" || bad "undeclared launcher accepted" "$out"
+# the declaration never overrides a KVM device that exists but is unusable
+printf 'hvf\n' > "$H/nohome/.config/ncz/gate-qemu-accel"
+: > "$H/kvm-locked"; chmod 000 "$H/kvm-locked"
+if [ "$(id -u)" != 0 ]; then
+    out="$(run "$H" arm64 --no-publish --kvm "$H/kvm-locked" --gate-path "$H/qbin")"
+    grep -q '^\[host-ready\] FAIL kvm .*not usable' <<<"$out" \
+        && ok "an unusable KVM device still fails with a declaration present" || bad "declaration overrode an unusable KVM device" "$out"
+fi
+rm -f "$H/nohome/.config/ncz/gate-qemu-accel"
 
 # ===========================================================================
 echo "== 13. negative: the container image is absent =="

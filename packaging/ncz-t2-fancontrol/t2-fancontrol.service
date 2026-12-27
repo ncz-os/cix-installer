@@ -1,0 +1,19 @@
+[Unit]
+Description=T2 Fan Control daemon
+After=systemd-modules-load.service
+ConditionArchitecture=x86-64
+
+[Service]
+User=root
+Group=ncz-t2-fancontrol
+RuntimeDirectory=t2-fancontrol
+RuntimeDirectoryMode=0750
+UMask=0007
+ExecCondition=/bin/bash -c '. /usr/lib/ncz/t2-fancontrol/ncz-t2-detect.sh && ncz_is_t2_hardware'
+ExecStartPre=/usr/sbin/modprobe t2smc
+ExecStart=/usr/bin/t2-fancontrol-gtk --daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

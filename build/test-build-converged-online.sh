@@ -27,13 +27,15 @@ BUILD="$ROOT/build" MAGNETAR_DIR="$RUN_DIR/payload"
 export NCZ_VARIANT=converged NCZ_DESKTOP_PAYLOAD_BASE_URL="$base"
 mkdir -p "$ROOT/assets/squashfs" "$BUILD" "$MAGNETAR_DIR"
 ln -s "$repo/build/converged-manifest.py" "$BUILD/converged-manifest.py"
+LAYERPLAN_PY=$t/fake-layerplan.py NCZ_PIN_FILE=$t/pin LAYERS_DIR=$ROOT/assets/squashfs
+printf 'import sys\nassert sys.argv[1] == "check"\n' >"$LAYERPLAN_PY"
 printf 'base' > "$ROOT/assets/squashfs/base.squashfs"
 touch "$MAGNETAR_DIR/desktop-hotfix.squashfs" "$MAGNETAR_DIR/desktop-hotfix.overlay-manifest"
 for f in stage_image ncz_magnetar_prepare ncz_find_image ncz_record_converged_payload ncz_reset_converged_results; do
     eval "$(awk -v f="$f" '$0 == f "() {" {p=1} p {print} p && /^}/ {exit}' "$repo/build/build-image.sh")"
 done
 NCZ_CRUN_ENV=() NCZ_CRUN_MOUNTS=() NCZ_CRUN_HOSTENV=()
-ncz_sudo() { [ "$1" = chown ]; }
+ncz_sudo() { [ "$1" = find ] && [ "$2" = "$MAGNETAR_DIR" ]; }
 ncz_container_run() {
     [ "$1" = "make image ARCH=amd64 BUILD_SHA=abc1234" ] || return 1
     [ "$NCZ_CRUN_STAGE" = image ] && [ "${NCZ_CRUN_MOUNTS[1]}" = "$MAGNETAR_DIR:/work/magnetar-payload" ] || return 1
@@ -99,9 +101,18 @@ set -eu
 test "$1" = "$GATE_TEST_IMAGE"
 test "$NCZ_GATE_PROFILE" = "$NCZ_UI_CHECK_PROFILE"
 test "$NCZ_GATE_PROFILE_PAYLOAD" = "$GATE_TEST_PAYLOAD"
+if [ -n "${NCZ_GATE_REINSTALL_FROM:-}" ]; then
+    test "$NCZ_GATE_REINSTALL_FROM" = "${GATE_TEST_CALLS%/*}/gate/ext4/desktop/kvm-gate/target.qcow2"
+    test "$2" = "${GATE_TEST_CALLS%/*}/gate/reinstall/desktop/kvm-gate"
+    echo "reinstall $NCZ_GATE_FS $NCZ_GATE_PROFILE" >> "$GATE_TEST_CALLS"
+    if [ "${GATE_TEST_FAILURE:-}" = reinstall ]; then exit 1; fi
+    if [ "${GATE_TEST_FAILURE:-}" != evidence ]; then echo '  reinstall: old ESP, rescue and root cleared while udev was probing them'; fi
+    echo 'GATE PASS (phase 1+2)'
+    exit 0
+fi
 test "$NCZ_GATE_UI_CHECK" = 1 && test "$NCZ_SKIP_UI_CHECK" = 0
-test "$2" = "${GATE_TEST_CALLS%/*}/gate/$NCZ_GATE_PROFILE/kvm-gate"
-echo "$NCZ_GATE_PROFILE" >> "$GATE_TEST_CALLS"
+test "$2" = "${GATE_TEST_CALLS%/*}/gate/$NCZ_GATE_FS/$NCZ_GATE_PROFILE/kvm-gate"
+echo "$NCZ_GATE_FS $NCZ_GATE_PROFILE" >> "$GATE_TEST_CALLS"
 if [ "$NCZ_GATE_PROFILE" = server ] && [ "${GATE_TEST_FAILURE:-}" = install ]; then exit 1; fi
 if [ "$NCZ_GATE_PROFILE" != server ] || [ "${GATE_TEST_FAILURE:-}" != ui ]; then echo 'UI CHECK PASS'; fi
 echo 'GATE PASS (phase 1+2)'
@@ -113,10 +124,11 @@ CHECK
 done
 ncz_sudo_bash() { bash -c "$@"; }
 stage_kvm_gate_converged "$GATE_TEST_IMAGE" "$t/gate" 1000:1000 "$t/python"
-printf 'desktop\nserver\n' > "$t/expected-calls"
+printf 'ext4 desktop\next4 server\nbtrfs desktop\nbtrfs server\nreinstall btrfs desktop\n' > "$t/expected-calls"
 cmp "$t/expected-calls" "$GATE_TEST_CALLS"
 for p in desktop server; do grep -Fxq "$p=PASS" "$RUN_DIR/kvm-gate.result"; done
-for failure in install ui; do
+grep -Fxq 'reinstall=PASS' "$RUN_DIR/kvm-gate.result"
+for failure in install ui reinstall evidence; do
     export GATE_TEST_FAILURE="$failure"
     if stage_kvm_gate_converged "$GATE_TEST_IMAGE" "$t/gate" 1000:1000 "$t/python"; then
         echo "FAIL: accepted a failed $failure check" >&2; exit 1

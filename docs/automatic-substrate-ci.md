@@ -1,6 +1,6 @@
 # Automatic substrate CI — design note
 
-Status: design (not yet implemented). Branch `hv/ncz-lt-substrate-20261106`.
+Status: **rollout phase 1 implemented and installable** (2026-12-21). Phase 1 is the daily, read-only proposal pipeline: it never merges and never builds images. Stages 0-3 are live; stages 4-6 (per-arch image builds) are phase 2 and not yet scheduled. Implementation: `build/substrate-ci.py` (decision core + phase-1 helpers), `build/substrate-ci-daily.sh` (the driver), `build/systemd/ncz-substrate-ci-daily.{service,timer}` + `build/install-substrate-ci-daily.sh` (units + installer). Tests: `build/test-substrate-ci.sh`.
 Order: OPERATOR ORDER 2026-11-06T02:45Z, item 2 ("design and build the AUTOMATIC process ... deliver
 the design note first (docs), then the pipeline + tests").
 
@@ -191,6 +191,80 @@ network.
    runs.
 4. Singularity desktop last: its patch queue (currently 22 patches needing port) must be green in CI
    before its pins are allowed to move automatically.
+
+
+### Phase 1 daily proposals
+
+Set `NCZ_CI_CANDIDATE_DIR` to the directory containing a prepared pin advance. Use
+`build/repin.sh` to prepare the coordinated pins and review any new sid exceptions.
+Provide the following paths relative to that directory.
+
+- `release.conf`, `manifests/base.pin`, `manifests/forky-snapshot.tsv`,
+  `manifests/determinism.pin`, `manifests/sid-exceptions.tsv`, and
+  `manifests/build-inputs.tsv` with the rebuilt rootfs rows.
+- `build/testdata/forky-snapshot/InRelease` and `manifests/di-build-markers.tsv`.
+  Keep the existing d-i marker rows and add the rows measured from each new ISO's
+  initrd dpkg status. The driver requires new marker rows for both architecture-specific
+  ISO pins.
+- `downloads/debian-testing-amd64-netinst.iso`, `downloads/debian-testing-arm64-netinst.iso`,
+  and the rebuilt rootfs artifacts under `<arch>/assets/mgmt` and
+  `<arch>/assets/rescue`. The architecture prefix keeps the two management
+  rootfs archives distinct even though their build path is the same.
+
+Stage the rebuilt forky mirror at `<store>/ncz-mirror-cache/<snapshot>/forky` when
+`NCZ_SUBSTRATE_CI_STORE` or `NCZ_BUILD_INPUTS_DIR` is configured. Otherwise place
+the mirror at `forky` under the prepared directory.
+
+The daily driver checks snapshot availability using the current pin's Debian archive
+URL or the `NCZ_BASE_MIRROR` override. A degraded
+snapshot service produces an alert and leaves the pin alone. A run with a healthy mirror
+and an advancing candidate commits the pin files once in a temporary Git worktree.
+It checks both architectures' substrate pin and input provenance, the pinned InRelease
+fixture, pin coherence, and the forky mirror against that candidate. A failed or skipped
+gate stops the proposal and the journal records the failure.
+
+After those checks pass, the driver creates `substrate-ci/<snapshot-id>` and saves
+`substrate-ci-delta-<snapshot-id>.json` under `NCZ_CI_SCRATCH` with the gate verdict.
+Cache retention keeps the newest two snapshots plus the current pin and candidate.
+`--no-push` saves the local branch and report. Otherwise the driver uses the
+single push URL for `NCZ_CI_PUSH_REMOTE` (default `origin`) after checking it against
+the public forge restrictions. The orchestrator merges. A run with no prepared
+advance stops after preflight. `--dry-run` prints the plan without creating any
+files or contacting the snapshot service.
+
+**Preconditions (refusals).** A live run exits 3 if another daily run holds the busy marker.
+The driver also refuses when `build-image.sh` is running or has a busy marker, when disk space
+is below the 20480 MiB floor (`NCZ_CI_MIN_DISK_MIB`), when scratch is on `tmpfs`/`ramfs`, or
+when the busy-marker directory is unwritable. Scratch is under
+`~/Projects/ncz-substrate-ci` (`NCZ_CI_SCRATCH`). The driver cleans its per-run directory on
+success and failure. A live run claims its busy marker in
+`~/.config/hive-worker/busy.d/substrate-ci-daily.marker` so Hive workers hold off, and removes
+its marker on exit. `NCZ_CI_AUTOMERGE` must be `false`; anything else is refused.
+
+**How to install.** The units ship but are NOT installed on any host by this job; the
+orchestrator runs the installer on the host that should run the job:
+
+```
+# on the build host, from the checkout:
+build/install-substrate-ci-daily.sh            # install the user units, print enable steps
+build/install-substrate-ci-daily.sh --now      # install and enable/start the timer
+systemctl --user list-timers ncz-substrate-ci-daily.timer
+journalctl --user -u ncz-substrate-ci-daily.service
+```
+
+Host-specific settings (repo path, mirror store, internal remote, disk floor) live in
+`/etc/ncz/substrate-ci.env` — see `build/systemd/substrate-ci.env.example`. Nothing
+host-specific is baked into the unit; the repo defaults to `%h/Projects/cix-installer`.
+
+**How to stop it.**
+
+```
+systemctl --user disable --now ncz-substrate-ci-daily.timer   # stop scheduling
+build/install-substrate-ci-daily.sh --uninstall               # remove the installed units
+```
+
+A run in progress is stopped with `systemctl --user stop ncz-substrate-ci-daily.service`
+(the busy marker is removed on exit).
 
 ## 7. Open questions for the orchestrator
 

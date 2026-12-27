@@ -19,7 +19,7 @@ cmp -s "$T/h46.txt" "$T/cli.txt" && ok "hook 46 and assets/ncz-cli.sh carry the 
 grep -q '^NCZ_SYS_GROUP=_ncz$' "$T/h46.txt" && ok "the shared group is _ncz" || no "NCZ_SYS_GROUP is not _ncz"
 
 # no literal use of a group/user named ncz remains anywhere a hook, package script or helper could create or use it
-bad="$(grep -rnIE '(groupadd|addgroup|useradd|adduser)([[:space:]]+-[A-Za-z-]+)*[[:space:]]+ncz([[:space:]]|$)|(chgrp|chown)[[:space:]]+([^[:space:]]*[[:space:]]+)?[^[:space:]]*:?ncz[[:space:]]|install[^|;&]*[[:space:]]-g[[:space:]]+ncz([[:space:]]|$)|Group=ncz|SupplementaryGroups=[^[:space:]]*\bncz\b|usermod[^|;&]*[[:space:]]ncz([[:space:]]|$)|gpasswd[^|;&]*[[:space:]]ncz([[:space:]]|$)' \
+bad="$(grep -rnIE '(groupadd|addgroup|useradd|adduser)([[:space:]]+-[A-Za-z-]+)*[[:space:]]+ncz([[:space:]]|$)|(chgrp|chown)[[:space:]]+([^[:space:]]*[[:space:]]+)?[^[:space:]]*:?ncz[[:space:]]|install[^|;&]*[[:space:]]-g[[:space:]]+ncz([[:space:]]|$)|Group=ncz([[:space:]]|$)|SupplementaryGroups=[^[:space:]]*\bncz\b|usermod[^|;&]*[[:space:]]ncz([[:space:]]|$)|gpasswd[^|;&]*[[:space:]]ncz([[:space:]]|$)' \
         "$ROOT/post-install" "$ROOT/packaging" "$ROOT/assets/ncz-cli.sh" "$ROOT/assets/ncz-compat-paths.sh" "$ROOT/assets/agent-stack" 2>/dev/null \
         | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#|legacy\.sha256|nczuser|nczos')"
 [ -z "$bad" ] && ok "nothing creates or uses a group/user literally named ncz" || { no "a hook still uses ncz as a group or user name:"; printf '%s\n' "$bad" | sed 's/^/    /'; }

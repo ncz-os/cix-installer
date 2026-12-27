@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:02:14 -0500
+Subject: [PATCH] wallpapers: leave the timer to an installed external
+ scheduler
+
+NCZ ran two ten-minute timers, so the wallpaper changed twice each period, and
+the two disagreed about whether rotation was on before the user chose.
+---
+ src/core/wallpaper_rotation_state.vala   | 30 ++++++++++++++++++++----
+ src/core/wallpaper_rotator.vala          |  3 ++-
+ tests/wallpaper_rotation_state_test.vala | 19 +++++++++++++++
+ 3 files changed, 47 insertions(+), 5 deletions(-)
+
+diff --git a/src/core/wallpaper_rotation_state.vala b/src/core/wallpaper_rotation_state.vala
+index bb3b958..50a6a7f 100644
+--- a/src/core/wallpaper_rotation_state.vala
++++ b/src/core/wallpaper_rotation_state.vala
+@@ -6,10 +6,22 @@ namespace Singularity {
+         private const int DEFAULT_INTERVAL_SECONDS = 600;
+         private const int MIN_INTERVAL_SECONDS = 30;
+ 
++        // A distribution that runs its own wallpaper timer creates this file.
++        // Its content is the collection that timer uses before the user picks one.
++        private const string SCHEDULER_FILE = "/etc/singularity/wallpaper-rotation/external-scheduler";
++
+         private string config_dir;
++        private string scheduler_file;
+ 
+-        public WallpaperRotationState(string config_dir) {
++        public WallpaperRotationState(string config_dir, string? scheduler_file = null) {
+             this.config_dir = config_dir;
++            this.scheduler_file = scheduler_file
++                ?? GLib.Environment.get_variable("SINGULARITY_WALLPAPER_SCHEDULER_FILE")
++                ?? SCHEDULER_FILE;
++        }
++
++        public bool has_external_scheduler() {
++            return FileUtils.test(scheduler_file, FileTest.EXISTS);
+         }
+ 
+         public static string default_config_dir() {
+@@ -50,17 +62,27 @@ namespace Singularity {
+ 
+         public string get_selected_collection(string default_id) {
+             string? value = read_trimmed("collection");
+-            return (value == null || value == "") ? default_id : value;
++            if (value == null || value == "") {
++                string scheduled = "";
++                try {
++                    if (has_external_scheduler()) FileUtils.get_contents(scheduler_file, out scheduled);
++                } catch (Error e) {}
++                value = scheduled.strip();
++                if (value == "") return default_id;
++            }
++            // Earlier NCZ images listed the built-in pictures a second time.
++            return value == "singularity-default" ? "singularity" : value;
+         }
+ 
+         public void set_selected_collection(string id) {
+             write("collection", id);
+         }
+ 
+-        // Rotation is opt-in; an absent state file must remain off.
++        // Rotation is opt-in; an absent state file must remain off, unless an
++        // external timer is installed, which is on until switched off.
+         public bool get_rotate_enabled() {
+             string? value = read_trimmed("rotate-enabled");
+-            if (value == null) return false;
++            if (value == null) return has_external_scheduler();
+             string lowered = value.down();
+             return lowered != "0" && lowered != "false" && lowered != "off";
+         }
+diff --git a/src/core/wallpaper_rotator.vala b/src/core/wallpaper_rotator.vala
+index c505bdf..6c770c3 100644
+--- a/src/core/wallpaper_rotator.vala
++++ b/src/core/wallpaper_rotator.vala
+@@ -86,7 +86,8 @@ namespace Singularity {
+ 
+         public void reschedule() {
+             cancel_tick();
+-            if (!state.get_rotate_enabled()) return;
++            // One timer only: two of them changed the wallpaper twice a period.
++            if (state.has_external_scheduler() || !state.get_rotate_enabled()) return;
+             int interval = state.get_rotate_interval_seconds();
+             armed_interval_seconds = interval;
+             tick_id = Timeout.add_seconds(interval, () => {
+diff --git a/tests/wallpaper_rotation_state_test.vala b/tests/wallpaper_rotation_state_test.vala
+index 0842072..062d877 100644
+--- a/tests/wallpaper_rotation_state_test.vala
++++ b/tests/wallpaper_rotation_state_test.vala
+@@ -64,6 +64,24 @@ private void test_rotate_interval_garbage_on_disk_reads_as_default() {
+     assert(state.get_rotate_interval_seconds() == 600);
+ }
+ 
++private void test_external_scheduler_defaults() {
++    string dir = make_tmp_dir();
++    string marker = GLib.Path.build_filename(dir, "external-scheduler");
++    var without = new WallpaperRotationState(dir, marker);
++    assert(!without.has_external_scheduler());
++    assert(without.get_rotate_enabled() == false);
++    try {
++        FileUtils.set_contents(marker, "cygnus-2610\n");
++    } catch (Error e) { error("test setup failed: %s", e.message); }
++    var with_timer = new WallpaperRotationState(dir, marker);
++    assert(with_timer.get_rotate_enabled() == true);
++    assert(with_timer.get_selected_collection("singularity") == "cygnus-2610");
++    with_timer.set_selected_collection("singularity-default");
++    assert(with_timer.get_selected_collection("x") == "singularity");
++    with_timer.set_rotate_enabled(false);
++    assert(with_timer.get_rotate_enabled() == false);
++}
++
+ public int main(string[] args) {
+     Test.init(ref args);
+     Test.add_func("/wallpaper-rotation-state/selected-collection-defaults-when-unset", test_selected_collection_defaults_when_unset);
+@@ -75,5 +93,6 @@ public int main(string[] args) {
+     Test.add_func("/wallpaper-rotation-state/rotate-interval-roundtrips", test_rotate_interval_roundtrips);
+     Test.add_func("/wallpaper-rotation-state/rotate-interval-clamps-to-30-minimum", test_rotate_interval_clamps_to_30_minimum);
+     Test.add_func("/wallpaper-rotation-state/rotate-interval-garbage-on-disk-reads-as-default", test_rotate_interval_garbage_on_disk_reads_as_default);
++    Test.add_func("/wallpaper-rotation-state/external-scheduler", test_external_scheduler_defaults);
+     return Test.run();
+ }

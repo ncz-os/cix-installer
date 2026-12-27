@@ -39,7 +39,19 @@ mkschema() { # $1 = dir, $2 = "with" | "without" (cygnus in the enum)
 </schemalist>
 XML
 }
-run() { NCZ_SS_SCHEMA_DIR="$1" bash "$HOOK" >"$T/out" 2>&1; echo $?; }
+# The hook reads the installed system's BUILD_VARIANT from an absolute path. Run a copy that reads a fixture, so the
+# result does not depend on the variant of the machine that runs this test (a Magnetar server has the file).
+VF="$T/BUILD_VARIANT"
+sed "s#/usr/local/lib/cix-installer/BUILD_VARIANT#$VF#g" "$HOOK" > "$T/hook.sh"
+if grep -qF "$VF" "$T/hook.sh"; then ok "hook reads the fixture variant"; else bad "BUILD_VARIANT path not found in the hook, fixture not applied"; fi
+run() { NCZ_SS_SCHEMA_DIR="$1" bash "$T/hook.sh" >"$T/out" 2>&1; echo $?; }
+
+# 0. a server has no screensaver: nothing is written even when the schema supports it
+echo server > "$VF"
+mkschema "$T/server" with
+rc=$(run "$T/server")
+if [ "$rc" = 0 ] && [ ! -e "$T/server/99-ncz-cygnus-screensaver.gschema.override" ]; then ok "server variant: no override"; else bad "server variant wrote an override (rc=$rc)"; fi
+echo desktop > "$VF"
 
 # 1. schema with cygnus -> override installed and the combination compiles
 mkschema "$T/with" with

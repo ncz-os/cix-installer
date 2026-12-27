@@ -93,5 +93,33 @@
 # 2026-11-23 (arm64 new upstream, the lane): the arm64 row is the NEW-UPSTREAM payload 20261123201942+bk0+tgz98201b1d (same recipe and pins as the amd64 n6 row; ships-patches OK, 307 iride icons,
 # labwc shader check OK, plugin ABI superset +586 with all 30 imported symbols present vs the r2f arm64 baseline). Published to Buildkite Packages + R2; artifact store
 # ncz-singularity-debs/payload-20261123-new/arm64 (158075768 bytes).
-amd64	c39680d890dacfe5d05c31c2a0f36db395c6da45bf6a8b8faf2371c014f53d3b	ncz-singularity-desktop_20261201075509+bk0+git10fe7c5f_amd64.deb
-arm64	3af93e853054dc6c34f8fee2a1290332f28eb178eb05566a105df8980b9e16f4	ncz-singularity-desktop_20261201073707+bk0+git10fe7c5f_arm64.deb
+# 2026-12-24 (UTC): file chooser portal fix. Only libexec/xdg-desktop-portal-singularity differs from the 20261224 shell debs
+# (singularity-replace-shell.py with that member): portal patch 0001, built from build/pr6-portal-file-picker-20261224, which is the
+# 7656b2d3 pin file and queue plus the portal patch. libsingularity is byte-identical. Artifact store:
+# ncz-singularity-debs/pr6-20261224-file-picker/{amd64,arm64}.
+# 2026-12-24 (UTC): second shell-only fix, made the same way as the 2026-12-23 one below. Adds singularity-shell patches 0036
+# (Set Background opens the wallpaper settings), 0037 (Settings stays open when Workspaces per Display changes), 0038 (opening the Desktop
+# page does not choose a wallpaper pack) and 0039 (tests). Artifact store: ncz-singularity-debs/pr6-20261223-settings-ux/{amd64,arm64}.
+# 2026-12-23: shell-only fix on the 20261201 payload. singularity-shell patches 0034 (desktop settings keep saving after a
+# wallpaper change) and 0035 (a closed desktop icons window stays closed). Built from the same pins with the 2026-12-01 toolchain
+# (build/singularity-build-base.Containerfile). libsingularity came out byte-identical, so the screensaver plugin 0.3.30 and its lock stay
+# valid. bin/singularity-desktop is the only file that differs from the 20261201 deb: the rest of the tree is the shipped one
+# (build/singularity-replace-shell.py), because the wlroots branch labwc follows had moved from 0.20.2 to 0.20.3.
+# Artifact store: ncz-singularity-debs/pr6-20261223-settings-icons/{amd64,arm64}.
+# Sources of the 20261224 rows: the pins and patch queue of cix-installer 7656b2d3
+# (branch build/pr6-desktop-settings-ux-20261223), which are those of the 20261201
+# payload (9caae9d4) plus shell 0034 to 0039. The
+# greeter, loginui and nearby pins in the pin file are newer and are NOT in this
+# payload; a full rebuild from the pin file also changes those three.
+# 2026-12-24: settings and menu fixes. singularity-shell patches 0040 to 0047, made the same shell-only way as above on the 20261224
+# file-picker deb (libsingularity, labwc and the portal are that deb's bytes), and wrapped with the current packaging script
+# (payload edits applied at deb build, hyprpicker recommended). Artifact store: ncz-singularity-debs/pr6-20261224-menu-fixes/{amd64,arm64}.
+# 2026-12-25: accent icon theme fix (libsingularity queue 0006). Full rebuild with the pin set and the greeter, loginui and nearby
+# queues of the payloads above (not the newer three pins of the pin file) and the 56 patch menu-fixes queue plus 0006. Per file against
+# the menu-fixes debs: only libsingularity.so.0.1.0 and the build date in seven labwc man pages differ (amd64 also libiride.so, same size);
+# Depends is the same. Artifact store: ncz-singularity-debs/pr6-20261225-accent-icons/{amd64,arm64} (cmp.txt, build logs).
+# libsingularity must not go behind the commit the payload carries.
+# build/test-singularity-pins.sh compares the next line with the pin file.
+# payload-libsingularity: b315e5faaee006a4217b7ea78391ffc235912fa3
+amd64	3d5e105794e74badcef766df0c78047f136bff16eb6cce7dcecb3cf59179fbb0	ncz-singularity-desktop_20261226010527+bk0+git10fe7c5f_amd64.deb
+arm64	ca1f0ca1cdd8d80311b5b144631a35ba0c00c6371cda1c6e1092c40a1fc58a0c	ncz-singularity-desktop_20261226013025+bk0+git10fe7c5f_arm64.deb

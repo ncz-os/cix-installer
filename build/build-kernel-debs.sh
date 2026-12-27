@@ -326,6 +326,12 @@ CIXMINI_BOOT_MIN_VER="1.9+r310"
 _SNAPSHOT_EPOCH="$SOURCE_DATE_EPOCH"
 kernel_deb_epoch() {
     # $1 = package version (<kver>+rNNN) of the line being packaged.
+    # A per-KVER revision that is already pinned keeps the epoch its debs were
+    # built at; otherwise a substrate re-pin changes their bytes and the kernel
+    # pin refuses the rebuild.
+    case "$1" in
+        7.4.0-sky1-ncz+r1) printf '%s\n' 1797216363; return ;;   # 2026-12-14T02:46:03Z (ledger rows for r1 and boot r323)
+    esac
     # Final Sky1 releases from 7.4.0 use per-KVER revisions; do not
     # collide with historical wildcard revision entries below.
     if [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9]+)?-sky1-ncz\+r[0-9]+$ ]]; then
@@ -386,6 +392,7 @@ kernel_deb_epoch() {
         *+r320) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (stable line, ledger rows for r320)
         # r321 (7.4.0-rc7-sky1-ncz: r318 plus the arm-dma350 source-trigger-bit and channel-coherency fixes that r320 carries) replaces r318 as the next line (2026-12-15).  Same frozen base.pin arm64 epoch.
         *+r321) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next line, ledger rows for r321)
+        *+r322) printf '%s\n' 1797216363 ;;   # frozen kernel package epoch
         *) printf '%s\n' "$_SNAPSHOT_EPOCH" ;;
     esac
 }
@@ -509,6 +516,12 @@ build_kernel_deb() {
     # lands at /usr/lib/modules/$kver (usrmerge-safe; see 10-our-kernel.sh).
     tar xzf "$ASSETS/$label/modules-cixmini.tgz" -C "$root/usr" --keep-directory-symlink
     [ -d "$root/usr/lib/modules/$kver" ] || { echo "ERROR: modules tgz did not yield $kver"; exit 1; }
+    # modules_install leaves build/source links to the build host's tree
+    # (e.g. build -> /w/o). They dangle on a target, and build/ belongs to the
+    # matching linux-headers package: shipping both made dpkg refuse to
+    # unpack the image over its own headers ("trying to overwrite
+    # .../build, which is also in package linux-headers-<KVER>").
+    rm -f "$root/usr/lib/modules/$kver/build" "$root/usr/lib/modules/$kver/source"
     local mc
     # SHIP THE OUT-OF-TREE GPU MODULES WITH THE KERNEL THAT MATCHES THEM.
     #
@@ -1415,6 +1428,16 @@ _dup="$(for _d in "$OUT"/linux-image-*_*.deb "$OUT"/linux-headers-*_*.deb; do
 if [ -n "$_dup" ]; then
     echo "ERROR: versioned kernel packages share file paths (not co-installable):" >&2
     printf '  %s\n' $_dup >&2
+    exit 1
+fi
+# A path that is a directory in one package and a file or link in another is
+# the same conflict (dpkg refuses the unpack); the check above only sees files.
+_kind="$(for _d in "$OUT"/linux-image-*_*.deb "$OUT"/linux-headers-*_*.deb; do
+             [ -f "$_d" ] && dpkg-deb -c "$_d" | awk '{p=$6; sub(/\/$/, "", p); print p "\t" ($1 ~ /^d/ ? "d" : "f")}'
+         done | LC_ALL=C sort -u | cut -f1 | LC_ALL=C uniq -d)"
+if [ -n "$_kind" ]; then
+    echo "ERROR: kernel packages ship a path as a directory and as a file or link (not co-installable):" >&2
+    printf '  %s\n' $_kind >&2
     exit 1
 fi
 unset _dup _d

@@ -3,8 +3,9 @@
 # real Debian package for publication to the NCZ-OS apt repository.
 #
 # The input is the singularity-opt.tgz produced by build-singularity.sh.  The
-# tarball's opt/singularity tree is retained byte-for-byte under /opt in the
-# package; the package maintainer scripts only manage the ldconfig integration.
+# tarball's opt/singularity tree is kept under /opt in the package except for the
+# NCZ edits in build/lib/singularity-payload-edits.sh; the maintainer scripts
+# manage the ldconfig integration, the schemas and the wallpaper timer marker.
 #
 # Usage:
 #   ./build/build-singularity-deb.sh [path-to-singularity-opt.tgz]
@@ -89,6 +90,9 @@ mkdir -p "$STAGE/DEBIAN"
 tar -C "$STAGE" -xzf "$TGZ"
 test -x "$STAGE/opt/singularity/bin/singularity-desktop"
 test -x "$STAGE/opt/singularity/bin/singularity-labwc-session"
+# shellcheck source=lib/singularity-payload-edits.sh
+. "$REPO/build/lib/singularity-payload-edits.sh"
+ncz_payload_edits "$STAGE"
 # iride animated-icon runtime: build-singularity.sh stages /usr/lib/libiride.so*
 # into opt/singularity/lib. The .deb must carry it, or the desktop cannot render
 # its animated icons. Fail closed rather than package a payload without it.
@@ -207,7 +211,8 @@ fi
 #   xdg-desktop-portal         frontend for xdg-desktop-portal-singularity
 #   gstreamer1.0-gtk4          playbin sink for videos/music
 #   gstreamer1.0-plugins-base, -good, gstreamer1.0-libav  media playback
-RECOMMENDS="adwaita-icon-theme, gsettings-desktop-schemas, dconf-gsettings-backend, glib-networking, ca-certificates, xdg-desktop-portal, gstreamer1.0-gtk4, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav"
+#   hyprpicker                 "Pick color from screen" in Settings
+RECOMMENDS="adwaita-icon-theme, gsettings-desktop-schemas, dconf-gsettings-backend, glib-networking, ca-certificates, xdg-desktop-portal, gstreamer1.0-gtk4, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, hyprpicker"
 
 cat > "$STAGE/DEBIAN/control" <<CONTROL
 Package: $PKG
@@ -257,6 +262,18 @@ if [ "$1" = configure ]; then
     if [ -x /usr/bin/glib-compile-schemas ] \
        && [ -d /opt/singularity/share/glib-2.0/schemas ]; then
         glib-compile-schemas /opt/singularity/share/glib-2.0/schemas || true
+    fi
+
+    # An installed wallpaper timer owns rotation: tell the shell, so that it
+    # does not run a second one (hook 45 writes the same file on a new install).
+    marker=/etc/singularity/wallpaper-rotation/external-scheduler
+    if [ -x /usr/local/bin/ncz-wallpaper-daemon ] && [ ! -e "$marker" ]; then
+        collection=ncz
+        if [ -e /opt/singularity/share/singularity/wallpaper-collections/cygnus-2610.collection ]; then
+            collection=cygnus-2610
+        fi
+        mkdir -p "${marker%/*}"
+        echo "$collection" > "$marker"
     fi
 fi
 

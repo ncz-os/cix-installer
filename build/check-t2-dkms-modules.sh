@@ -1,17 +1,16 @@
 #!/bin/bash
 # check-t2-dkms-modules.sh -- KVM-gate assertion (operator ORDER #27(2),
-# 2026-11-14): on amd64 the gate forces post-install/56-t2-dkms.sh's build
+# 2026-11-14): on amd64 the gate forces post-install/56-t2-dkms.sh
 # (ncz_t2_dkms_force=1 on the rEFInd Install entry options -> preseed/late.sh
-# exports NCZ_T2_DKMS_FORCE=1 -> the hook builds t2smc/t2gmux inside the VM
-# against the shipped kernel), and this check asserts the gate evidence
-# proves both modules exist for the shipped kernel:
+# exports NCZ_T2_DKMS_FORCE=1), and this check asserts the gate evidence
+# proves both required T2 modules exist for each shipped kernel:
 #
-#   * kvm-gate/target-logs/cix-install/56-t2-dkms.log -- the forced build
-#     ran and reported BOTH modules "installed for <kver>", and neither was
+#   * kvm-gate/target-logs/cix-install/56-t2-dkms.log -- the hook ran and
+#     reported both modules installed by DKMS or provided in-tree. Neither was
 #     ever "NOT installed"/FAILED. A DMI "skipping" line here means the
 #     force flag never reached the hook.
 #   * kvm-gate/first-boot-report.txt -- the in-guest ncz-module-abi-probe
-#     (which modprobes every updates/extra module under the real booted
+#     (which modprobes updates/extra and in-tree T2 modules under the real booted
 #     kernel) recorded a line for each of t2gmux and t2smc and neither is
 #     a FAIL verdict. The gate itself (verify-module-abi.py --probe-report)
 #     already fails the run on any FAIL or kernel-log reject; this check
@@ -104,14 +103,15 @@ check_run() {
         say "ERROR: --arch must be amd64 or arm64 (got '$arch')"
         return 2
     fi
-    local repo expected_kvers kver
+    local repo kver kver_list
     repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
     # KVERs and their order come only from the shared kernel-lines contract.
     # The evidence is rejected if the hook attempted a different or incomplete set.
     # shellcheck source=lib/kernel-lines.sh
     . "$repo/build/lib/kernel-lines.sh"
     local -a expected_kvers=()
-    mapfile -t expected_kvers < <(ncz_kl_all_kvers amd64) || return 1
+    kver_list=$(ncz_kl_all_kvers amd64) || return 1
+    mapfile -t expected_kvers <<< "$kver_list"
     local log="$gatedir/target-logs/cix-install/56-t2-dkms.log"
     if [ ! -f "$log" ]; then
         say "FAIL: no $log -- the install hook chain did not log 56-t2-dkms"
@@ -122,40 +122,33 @@ check_run() {
         return 1
     fi
 
-    # The hook must have taken the BUILD path, not the DMI skip.
+    # A DMI skip means the gate did not exercise the hook.
     if grep -q '; skipping' "$log"; then
         say "FAIL: 56-t2-dkms skipped on DMI -- ncz_t2_dkms_force=1 never reached the hook (gate cmdline/late.sh wiring broken)"
         say "      $(grep -m1 '; skipping' "$log")"
         return 1
     fi
-    if ! grep -q '\[56\] installing T2 DKMS modules against ' "$log"; then
-        say "FAIL: 56-t2-dkms.log has no build attempt ('[56] installing T2 DKMS modules against')"
-        return 1
-    fi
-
-    # Require attempts and successful builds for each contract KVER, not merely
-    # every KVER the hook happened to report.
+    # Require a successful provider record for both modules on every contract kernel.
     for kver in "${expected_kvers[@]}"; do
-        grep -Fqx "[56] installing T2 DKMS modules against $kver" "$log" || {
-            say "FAIL: missing T2 DKMS build attempt for $kver"; bad=1; continue;
-        }
+        if ! grep -Fqx -e "[56] checking T2 modules for $kver" \
+                      -e "[56] installing T2 DKMS modules against $kver" "$log"; then
+            say "FAIL: missing T2 module check for $kver"
+            bad=1
+            continue
+        fi
         local line
         line=$(grep -F "[56] installed for $kver:" "$log" | tail -1)
         for m in t2smc t2gmux; do
-            if ! printf '%s\n' "$line" | grep -q "$m/"; then
-                say "FAIL: $kver has no successful $m install record"
+            if [[ "$line" != *" $m/"* ]] &&
+               ! grep -Fqx "[56] provided in-tree for $kver: $m" "$log"; then
+                say "FAIL: $kver has no DKMS install or in-tree record for $m"
                 bad=1
             fi
         done
     done
 
     for m in t2smc t2gmux; do
-        # Success line: "[56] installed for <kver>: t2smc/ver t2gmux/ver"
-        if ! grep '^\[56\] installed for ' "$log" | grep -q "$m/"; then
-            say "FAIL: 56-t2-dkms did not install $m for the shipped kernel (no '[56] installed for ... $m/' line)"
-            bad=1
-        fi
-        if grep 'NOT installed' "$log" | grep -q "$m/"; then
+        if grep -Eq "NOT installed.* $m([^[:alnum:]_]|$)" "$log"; then
             say "FAIL: 56-t2-dkms reported $m NOT installed/FAILED to build"
             bad=1
         fi
@@ -165,7 +158,7 @@ check_run() {
     # In-guest probe saw both names, with no FAIL verdict on either.
     for m in t2smc t2gmux; do
         if ! grep -q "^# module-abi: $m " "$fbr"; then
-            say "FAIL: first-boot module-abi probe never saw $m -- the module is not on the installed system (updates/extra of the shipped kernel)"
+            say "FAIL: first-boot module-abi probe never saw $m on the booted kernel"
             bad=1
         elif grep "^# module-abi: $m " "$fbr" | grep -q 'FAIL'; then
             say "FAIL: first-boot module-abi probe rejected $m:"
@@ -186,7 +179,7 @@ check_run() {
         *) say "FAIL: module-abi probe summary reports failures: $summary"; return 1 ;;
     esac
 
-    say "OK -- t2smc + t2gmux built for both contract kernels and probe-verified on the booted default ($summary)"
+    say "OK -- t2smc and t2gmux present for both contract kernels and probe-verified on the booted default ($summary)"
     return 0
 }
 
@@ -219,6 +212,16 @@ if [ "${SELF_TEST:-0}" = 1 ]; then
     mkrun good; printf '%s\n' "$LOGW" > "$T/good/kvm-gate/target-logs/cix-install/56-t2-dkms.log"
     printf '%s\n' "$FBRW" > "$T/good/kvm-gate/first-boot-report.txt"
     check_run amd64 "$T/good" >/dev/null && say "self-test PASS: good run accepted" || { say "self-test FAIL: good run rejected"; r=1; }
+
+    mkrun mixed
+    sed -e 's/installing T2 DKMS modules against/checking T2 modules for/' \
+        -e "/^\[56\] installed for $_test_next:/c\[56] provided in-tree for $_test_next: t2smc\n[56] provided in-tree for $_test_next: t2gmux" \
+        "$T/good/kvm-gate/target-logs/cix-install/56-t2-dkms.log" > "$T/mixed/kvm-gate/target-logs/cix-install/56-t2-dkms.log"
+    printf '%s\n' "$FBRW" > "$T/mixed/kvm-gate/first-boot-report.txt"
+    check_run amd64 "$T/mixed" >/dev/null && say "self-test PASS: mixed providers accepted" || { say "self-test FAIL: mixed providers rejected"; r=1; }
+    sed -i "/^\[56\] provided in-tree for $_test_next: t2gmux$/d" "$T/mixed/kvm-gate/target-logs/cix-install/56-t2-dkms.log"
+    check_run amd64 "$T/mixed" >/dev/null && { say "self-test FAIL: missing per-kernel provider accepted"; r=1; } \
+        || say "self-test PASS: missing per-kernel provider caught"
 
     # A successful build for only one of the two contract lines is incomplete.
     mkrun oneline

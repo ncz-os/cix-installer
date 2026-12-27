@@ -1228,6 +1228,31 @@ def stage_fetch_aria2c(medium_dir: Path, arch: str) -> dict:
     return {"path": dst.name, "version": rows["source"][1], "sha256": got, "size": size}
 
 
+def expanded_bytes(path):
+    """Budget allocated blocks before d-i has anywhere to download layers."""
+    if path.name.endswith(".tar.gz"):
+        import tarfile
+        with tarfile.open(path, "r|gz") as archive:
+            return sum((member.size // 4096 + 1) * 4096 for member in archive)
+    listing = subprocess.check_output(["unsquashfs", "-lln", str(path)], text=True, errors="replace")
+    # -lln prints mode, numeric uid/gid, bytes, date, time and path.
+    # Check both neighbors of the size before using it for disk selection.
+    regular = re.compile(r"^-\S{9}\s+[0-9]+/[0-9]+\s+([0-9]+)\s+\d{4}-\d{2}-\d{2}\s")
+    sizes = []
+    metadata = 0
+    for row in listing.splitlines():
+        if row.startswith(("d", "l", "b", "c", "p", "s")):
+            metadata += 4096
+        elif row.startswith("-"):
+            match = regular.match(row)
+            if not match:
+                raise ValueError(f"unexpected unsquashfs -lln format for {path}: {row!r}")
+            sizes.append(int(match[1]))
+    if not sizes:
+        raise ValueError(f"empty layer inventory: {path}")
+    return metadata + sum((size // 4096 + 1) * 4096 for size in sizes)
+
+
 def stage_converged_payload(payload_dir: Path, medium_dir: Path, arch: str,
                             work_dir: Path, server_dir: Path | None) -> dict:
     """Write the shared base and ordered profile pins from the bytes being shipped."""
@@ -1275,7 +1300,12 @@ def stage_converged_payload(payload_dir: Path, medium_dir: Path, arch: str,
 
     # d-i has no JSON parser. Its profile TSV is a projection of the exact
     # generated pins, including the base as the first verified file.
+    base_bytes = expanded_bytes(pin_root / base)
     for profile in ("desktop", "server"):
+        files = ([pin_root / name for name in desktop if name.endswith(".squashfs")]
+                 if profile == "desktop" else [server_dir / name for name in server])
+        budget = base_bytes + sum(map(expanded_bytes, files))
+        (medium_dir / f"expanded-{profile}").write_text(f"{budget}\n")
         (medium_dir / f"profile-{profile}.tsv").write_text(generator.profile_tsv(manifests[profile]))
     helper = REPO_ROOT / "preseed" / "ncz-fetch-payload.sh"
     shutil.copy2(helper, medium_dir / helper.name)
@@ -1481,19 +1511,12 @@ def build_ncz_payload_tree(stage_dir: Path, payload_dir: Path, arch: str,
                     symlinks=True)
 
     rescue_dir = REPO_ROOT / "assets" / "rescue"
-    rescue_candidates = [
-        rescue_dir / f"rescue-rootfs-{arch}.tar.zst",
-        rescue_dir / "rescue-rootfs.tar.zst",
-    ]
-    rescue_src = next((p for p in rescue_candidates if p.is_file()), None)
-    if rescue_src is None:
-        raise RuntimeError(
-            f"FATAL: no {arch} rescue rootfs (checked: "
-            f"{', '.join(str(p) for p in rescue_candidates)}). "
-            f"Build it before emitting install media: sudo bash "
-            f"build/build-rescue-rootfs.sh build/rescue-rootfs-{arch} "
-            f"assets/rescue/rescue-rootfs-{arch}.tar.zst forky {arch}"
-        )
+    rescue_src = rescue_dir / f"rescue-rootfs-{arch}.tar.zst"
+    rows = (REPO_ROOT / "manifests/build-inputs.tsv").read_text().splitlines()
+    pins = {fields[2] for row in rows if len(fields := row.split("\t")) >= 3
+            and fields[:2] == [arch, str(rescue_src.relative_to(REPO_ROOT))]}
+    if not rescue_src.is_file() or pins != {sha256_file(rescue_src)}:
+        raise RuntimeError(f"FATAL: missing or unverified {arch} rescue archive")
     (assets_dst / "rescue").mkdir(parents=True, exist_ok=True)
     shutil.copy2(str(rescue_src),
                  str(assets_dst / "rescue" / "rescue-rootfs.tar.zst"))

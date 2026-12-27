@@ -117,13 +117,28 @@ build_root() {   # $1 = root dir to populate with a healthy installed system
     fi
     # sudo
     printf 'Package: sudo\nStatus: install ok installed\n\n' >> "$r/var/lib/dpkg/status"
+    mkdir -p "$r/usr/share/keyrings" "$r/etc/apt/sources.list.d"
+    echo fixture > "$r/usr/share/keyrings/debian-archive-keyring.pgp"   # layout of debian-archive-keyring 2025.1
+    ln -sf debian-archive-keyring.pgp "$r/usr/share/keyrings/debian-archive-keyring.gpg"
+    cat > "$r/etc/apt/sources.list.d/ncz-base.sources" <<'APTBASE'
+Types: deb
+URIs: https://deb.debian.org/debian
+Suites: forky
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+APTBASE
     # NCZ/Debian apt separation (r201): pins, ONE enabled NCZ repo (R2 disabled), ncz-apt-policy installed
     mkdir -p "$r/etc/apt/preferences.d" "$r/etc/apt/sources.list.d"
+    : > "$r/etc/apt/preferences.d/empty.pref"
     ( . "$ROOT/post-install/lib/kernel-purity.sh"; ncz_kernel_purity_pin_text > "$r/etc/apt/preferences.d/00-ncz-kernel-purity.pref"
       . "$ROOT/post-install/lib/apt-separation.sh"; ncz_apt_separation_pin_text > "$r/etc/apt/preferences.d/$NCZ_APT_PIN_NAME" )
     echo 'deb [signed-by=/x] https://packages.buildkite.com/ncz-os/ncz/any/ any main' > "$r/etc/apt/sources.list.d/ncz-os-apt-buildkite.list"
     echo 'deb [signed-by=/x] https://pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev any main' > "$r/etc/apt/sources.list.d/ncz-os-apt-r2.list.disabled"
     printf 'Package: ncz-apt-policy\nStatus: install ok installed\nVersion: 1.0.1\n\n' >> "$r/var/lib/dpkg/status"
+    for f in ncz-kernel-stable ncz-kernel-next ncz-t2-sleep; do
+        [ "$f" != ncz-t2-sleep ] || [ "${TEST_ARCH:-arm64}" = amd64 ] || continue
+        printf 'Package: %s\nStatus: install ok installed\nVersion: 1\n\n' "$f" >> "$r/var/lib/dpkg/status"
+    done
     # network firmware packages named in manifests/net-firmware.tsv (13-firmware-bom)
     while IFS= read -r f; do
         printf 'Package: %s\nArchitecture: all\nStatus: install ok installed\n\n' "$f" >> "$r/var/lib/dpkg/status"
@@ -270,6 +285,10 @@ m_opt_none() {   # every option off: no desktop layer, no browsers, no recovery 
     sed -i '/^Package: google-chrome-stable$/,+2d; /^Package: chromium-ncz-sky1$/,+2d; /^Package: systemd-coredump$/,+3d' "$1/var/lib/dpkg/status"
 }
 m_opt_none_failsafe()  { m_opt_none "$1"; mkdir -p "$1/opt/ncz-failsafe/bin"; echo x > "$1/opt/ncz-failsafe/bin/busybox"; echo x > "$1/etc/systemd/system/ncz-failsafe.service"; }
+m_opt_none_fsbox()     { m_opt_none_failsafe "$1"; echo 1 > "$1/etc/cix-installer/FAILSAFE_SELECTED"; }
+m_opt_none_fsbox_missing() { m_opt_none "$1"; echo 1 > "$1/etc/cix-installer/FAILSAFE_SELECTED"; }
+m_opt_full_fsoff()     { mkdir -p "$1/etc/ncz"; printf 'telnet=on\nssh=on\nfailsafe=off\n' > "$1/etc/ncz/remote-access.conf"; }
+m_opt_full_fsoff_masked() { m_opt_full_fsoff "$1"; m_opt_full_no_failsafe "$1"; ln -s /dev/null "$1/etc/systemd/system/ncz-failsafe.service"; }
 m_opt_none_marker()    { m_opt_none "$1"; printf 'PARTUUID=0000-test\n' > "$1/usr/local/lib/cix-installer/RESCUE_READY"; }
 m_opt_full_no_marker() { m_opt_strip_rescue "$1"; }
 m_opt_full_no_failsafe() { rm -rf "$1/opt/ncz-failsafe" "$1/etc/systemd/system/ncz-failsafe.service"; }
@@ -486,6 +505,8 @@ m_id_arch()     { echo arm64 > "$1/usr/local/lib/cix-installer/BUILD_ARCH"; }
 m_id_release()  { echo 'NCZ_PRODUCT_NAME="Other"' > "$1/usr/local/lib/cix-installer/RELEASE"; }
 m_apt_nopin()    { rm -f "$1/etc/apt/preferences.d/10-ncz-origin-separation.pref"; }
 m_apt_tworepos() { mv "$1/etc/apt/sources.list.d/ncz-os-apt-r2.list.disabled" "$1/etc/apt/sources.list.d/ncz-os-apt-r2.list"; }
+m_no_kernel_next() { sed -i '/^Package: ncz-kernel-next$/,/^$/d' "$1/var/lib/dpkg/status"; }
+m_no_t2_sleep() { m_amd64_strip "$1"; sed -i '/^Package: ncz-t2-sleep$/,/^$/d' "$1/var/lib/dpkg/status"; }
 m_apt_nopolicy() { sed -i '/^Package: ncz-apt-policy$/,/^$/d' "$1/var/lib/dpkg/status"; }
 m_ld_dropin()   { rm -f "$1/etc/systemd/system/ldconfig.service.d/10-ncz-tolerate-race.conf"; }
 m_ld_stamp()    { rm -f "$1/etc/.updated"; }
@@ -580,6 +601,12 @@ m_amd64_no_t2_dkms() {
     . "$ROOT/build/lib/kernel-lines.sh"
     local k; k="$(ncz_kl_kver next amd64)"
     rm -f "$1/usr/lib/modules/$k/updates/dkms/t2gmux.ko"
+}
+m_amd64_mixed_t2_modules() {
+    m_amd64_strip "$1"
+    local tree="$1/usr/lib/modules/$(ncz_kl_kver next amd64)"
+    mkdir -p "$tree/kernel/drivers/staging/t2-apple"
+    mv "$tree/updates/dkms/t2gmux.ko" "$tree/kernel/drivers/staging/t2-apple/t2gmux.ko.xz"
 }
 m_amd64_no_nvidia_dkms() {   # driver installed (dkms tree exists) but the module is missing for one kernel
     m_amd64_strip "$1"
@@ -807,6 +834,7 @@ run_case "amd64: stale Bing plugin fails"                           1 m_amd64_st
 run_case "amd64: NCZ Chromium VPU tour slide leak fails"           1 m_amd64_leak_tour_vpu
 run_case "amd64: no kernel module tree fails"                       1 m_amd64_strip_nokernel
 run_case "amd64: missing T2 DKMS module fails"                       1 m_amd64_no_t2_dkms
+run_case "amd64: mixed in-tree and DKMS T2 modules pass"            0 m_amd64_mixed_t2_modules
 run_case "amd64: missing NVIDIA DKMS module fails"                   1 m_amd64_no_nvidia_dkms "nvidia DKMS module missing"
 run_case "amd64: nvidia driver installed with both modules passes"       0 m_amd64_nvidia_dkms_ok
 run_case "amd64: GPU-less target (skipped:no-nvidia-gpu) passes"         0 m_amd64_strip
@@ -844,6 +872,8 @@ run_case "identity: RELEASE not NCZ-OS fails"                   1 m_id_release
 run_case "apt separation: pin file missing fails"             1 m_apt_nopin
 run_case "apt separation: two NCZ repos enabled fails"        1 m_apt_tworepos
 run_case "apt separation: ncz-apt-policy not installed fails" 1 m_apt_nopolicy
+run_case "kernel lines: a missing metapackage fails" 1 m_no_kernel_next "ncz-kernel-next is not installed"
+TEST_ARCH=amd64 run_case "kernel lines: amd64 without ncz-t2-sleep fails" 1 m_no_t2_sleep "ncz-t2-sleep is not installed"
 run_case "ldconfig: tolerate-race drop-in missing fails"        1 m_ld_dropin
 run_case "ldconfig: /etc/.updated stamp missing fails"         1 m_ld_stamp
 # ---- install options (both architectures) ----------------------------------------------------------
@@ -860,6 +890,14 @@ for TEST_ARCH in arm64 amd64; do
     VERIFY_EXPECT_COMPONENTS=none run_case "$TEST_ARCH options: all off (minimal console) passes" 0 m_t3
     m_t4() { [ -n "$_m" ] && "$_m" "$1"; m_opt_none_failsafe "$1"; }
     run_case "$TEST_ARCH options: failsafe console installed with mgmt off fails" 1 m_t4 "ncz-failsafe"
+    m_f1() { [ -n "$_m" ] && "$_m" "$1"; m_opt_none_fsbox "$1"; }
+    run_case "$TEST_ARCH options: failsafe box ticked without mgmt passes" 0 m_f1
+    m_f2() { [ -n "$_m" ] && "$_m" "$1"; m_opt_none_fsbox_missing "$1"; }
+    run_case "$TEST_ARCH options: failsafe box ticked but no console fails" 1 m_f2 "ncz-failsafe"
+    m_f3() { [ -n "$_m" ] && "$_m" "$1"; m_opt_full_fsoff_masked "$1"; }
+    run_case "$TEST_ARCH options: mgmt on, failsafe box unticked (masked unit) passes" 0 m_f3
+    m_f4() { [ -n "$_m" ] && "$_m" "$1"; m_opt_full_fsoff "$1"; }
+    run_case "$TEST_ARCH options: failsafe box unticked but the console is installed fails" 1 m_f4 "ncz-failsafe"
     m_t5() { [ -n "$_m" ] && "$_m" "$1"; m_opt_none_marker "$1"; }
     run_case "$TEST_ARCH options: RESCUE_READY with rescue off fails" 1 m_t5 "RESCUE_READY exists"
     m_t6() { [ -n "$_m" ] && "$_m" "$1"; m_opt_full_no_marker "$1"; }

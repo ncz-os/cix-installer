@@ -1,0 +1,128 @@
+#!/bin/bash
+# ncz-t2-sleep -- system sleep policy for Apple T2 Macs.
+#
+#   status   show whether sleep is blocked
+#   block    turn system sleep off (the default on a T2 Mac)
+#   allow    permit sleep; a suspend is then S3 or it fails
+#   apply    used by the package: apply the default, keep every local change
+#   remove   used by the package: take back what this tool applied
+#
+# Resume from suspend is not reliable on these Macs with the shipped kernels.
+# The files, masks and the /etc/ncz/t2-allow-sleep marker are the same as those
+# of the installer (post-install/64-t2-power-cap.sh). Other hardware is never
+# changed.
+set -u
+root="${NCZ_T2_SLEEP_ROOT:-}"
+share="${NCZ_T2_SLEEP_SHARE:-/usr/share/ncz-t2-sleep}"
+marker="$root/etc/ncz/t2-allow-sleep"
+state="$root/var/lib/ncz-t2-sleep/applied"
+block_files=(systemd/sleep.conf.d/10-ncz-t2-no-sleep.conf systemd/logind.conf.d/10-ncz-t2-no-sleep.conf)
+guard_file=systemd/sleep.conf.d/20-ncz-t2-deep-only.conf
+units=(sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target)
+# shellcheck source=assets/refind/ncz-t2-detect.sh
+. "$share/ncz-t2-detect.sh"
+
+is_t2() { ncz_is_t2_hardware && ncz_t2_pci_bridge_present; }
+source_of() {
+    case "$1" in
+        */sleep.conf.d/*) printf '%s/sleep-%s\n' "$share" "${1##*/}" ;;
+        *) printf '%s/logind-%s\n' "$share" "${1##*/}" ;;
+    esac
+}
+recorded() { [ -f "$state" ] && grep -Fqx -- "$1" "$state"; }
+record() { recorded "$1" || { mkdir -p "${state%/*}" && printf '%s\n' "$1" >> "$state"; }; }
+forget() {
+    recorded "$1" || return 0
+    grep -Fvx -- "$1" "$state" > "$state.new" || true
+    mv -f "$state.new" "$state"
+}
+present() { [ -e "$1" ] || [ -L "$1" ]; }
+ours() { [ -f "$root/etc/$1" ] && [ ! -L "$root/etc/$1" ] && cmp -s "$(source_of "$1")" "$root/etc/$1"; }
+masked() { [ "$(readlink "$root/etc/systemd/system/$1" 2>/dev/null)" = /dev/null ]; }
+
+# A recorded item that is gone was removed by the administrator: leave it gone.
+put_file() {
+    local dest="$root/etc/$1"
+    if ours "$1"; then record "$1"; return; fi
+    if present "$dest"; then echo "ncz-t2-sleep: kept the local $dest"; return 0; fi
+    recorded "$1" && return 0
+    mkdir -p "${dest%/*}" && install -m 0644 "$(source_of "$1")" "$dest" && record "$1"
+}
+put_mask() {
+    local dest="$root/etc/systemd/system/$1"
+    if masked "$1"; then
+        # The installer writes the masks together with its files.
+        [ "$2" = 0 ] || record "$1"
+        return 0
+    fi
+    if present "$dest"; then echo "ncz-t2-sleep: kept the local $dest"; return 0; fi
+    recorded "$1" && return 0
+    mkdir -p "${dest%/*}" && ln -s /dev/null "$dest" && record "$1"
+}
+drop_file() {
+    if recorded "$1" && ours "$1"; then rm -f -- "$root/etc/$1" || return 1; fi
+    forget "$1"
+}
+drop_mask() {
+    if recorded "$1" && masked "$1"; then rm -f -- "$root/etc/systemd/system/$1" || return 1; fi
+    forget "$1"
+}
+reload() {
+    [ -z "$root" ] && [ -d /run/systemd/system ] || return 0
+    systemctl daemon-reload || true
+    # A reload keeps every session; a restart would not.
+    systemctl reload systemd-logind.service 2>/dev/null || true
+}
+apply() {
+    local rc=0 item adopt=0
+    put_file "$guard_file" || rc=1
+    if [ ! -e "$marker" ]; then
+        ! ours "${block_files[0]}" || adopt=1
+        for item in "${block_files[@]}"; do put_file "$item" || rc=1; done
+        for item in "${units[@]}"; do put_mask "$item" "$adopt" || rc=1; done
+    fi
+    return "$rc"
+}
+lift() {
+    local rc=0 item
+    for item in "${block_files[@]}"; do drop_file "$item" || rc=1; done
+    for item in "${units[@]}"; do drop_mask "$item" || rc=1; done
+    return "$rc"
+}
+status() {
+    local item count=0
+    if ! is_t2; then echo 'not an Apple T2 Mac: nothing is changed'; return 0; fi
+    for item in "${units[@]}"; do ! masked "$item" || count=$((count + 1)); done
+    if [ "$count" = "${#units[@]}" ]; then echo 'system sleep: blocked'
+    elif [ -e "$marker" ]; then echo 'system sleep: allowed (/etc/ncz/t2-allow-sleep)'
+    else echo "system sleep: changed locally ($count of ${#units[@]} targets masked)"; fi
+    if ours "$guard_file"; then echo 'suspend type: S3 only'; else echo 'suspend type: set locally'; fi
+}
+need_t2() { is_t2 || { echo 'ncz-t2-sleep: this is not an Apple T2 Mac; nothing changed' >&2; exit 1; }; }
+
+case "${1:-status}" in
+    status) status ;;
+    block)
+        need_t2
+        rm -f -- "$marker"
+        for item in "${block_files[@]}" "$guard_file" "${units[@]}"; do forget "$item"; done
+        apply || { echo 'ncz-t2-sleep: could not write every setting' >&2; exit 1; }
+        reload; status ;;
+    allow)
+        need_t2
+        apply || exit 1
+        mkdir -p "${marker%/*}" && : > "$marker" || exit 1
+        lift || { echo 'ncz-t2-sleep: could not remove every setting' >&2; exit 1; }
+        reload; status ;;
+    apply)
+        is_t2 || exit 0
+        apply || { echo 'ncz-t2-sleep: could not write every setting' >&2; exit 1; }
+        reload ;;
+    remove)
+        rc=0
+        lift || rc=1
+        drop_file "$guard_file" || rc=1
+        [ -s "$state" ] || rm -rf -- "${state%/*}"
+        reload; exit "$rc" ;;
+    *) echo "usage: ncz-t2-sleep status|block|allow" >&2; exit 2 ;;
+esac

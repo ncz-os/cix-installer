@@ -29,8 +29,8 @@ KERNEL_LINES_FILE=assets/kernel/KERNEL-LINES
 # still an -rcN and RC_DEFAULT_ALLOWED=1 with an expiry note. The next line is
 # an -rcN until the final 7.4 kernel ships; the verifier fails an -rcN default
 # when this is 0, and fails a stale 1 once the default is no longer an -rcN.
-RC_DEFAULT_ALLOWED=1
-RC_DEFAULT_EXPIRY_NOTE=the next line is 7.4.0-rc5 until the final 7.4 kernel replaces it; the allowance is removed when KERNEL-LINES next moves to a final release
+RC_DEFAULT_ALLOWED=0
+RC_DEFAULT_EXPIRY_NOTE=none: the next line moved to the final 7.4.0 release on 2026-12-20
 
 # RESCUE is INDEPENDENT of the flavour default: the rescue entry and the
 # recovery partition boot the STABLE line (RECOVERY_LINE in KERNEL-LINES),

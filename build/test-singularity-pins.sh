@@ -37,6 +37,16 @@ for p in . subprojects/libsingularity subprojects/singularity-shell vetro singul
     grep -qE '^[0-9a-f]{40}$' <<<"$s" && ok "pinned: $p @ ${s:0:12}" || nok "no 40-hex pin for $p"
 done
 
+echo "== libsingularity pin matches the pinned payload =="
+# The four libsingularity patches retired on 2026-11-25 are upstream only from
+# b315e5f on. On 2026-12-20 the pin went back to an older commit while the queue
+# stayed without them, so a rebuilt payload would have lost those fixes (the
+# user theme would no longer override the built-in colors).
+want="$(sed -n 's/^# payload-libsingularity: //p' "$ROOT/manifests/singularity-payload.tsv")"
+have="$(bash "$PINS_SH" sha subprojects/libsingularity 2>/dev/null)"
+[ -n "$want" ] && [ "$have" = "$want" ] && ok "libsingularity pin is the payload's ${want:0:12}" \
+    || nok "libsingularity pin ${have:-missing} is not the payload's ${want:-(none recorded)}"
+
 echo "== wiring (fails on a tree that still builds from branch heads) =="
 B="$ROOT/build/build-singularity.sh"
 grep -q 'singularity-pins.sh checkout-tree singularity-desktop' "$B" && ok "build-singularity: submodules checked out at their pins" || nok "build-singularity does not call checkout-tree"

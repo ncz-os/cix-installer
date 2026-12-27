@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:01:36 -0500
+Subject: [PATCH] settings: a wheel turn over a slider scrolls the page
+
+GtkRange's own scroll controller changed the value of whatever slider was
+under the pointer while the page was being scrolled, and the change was saved.
+---
+ meson.build                                         |  1 +
+ src/components/sidebar/pages/desktop_page.vala      |  6 ++++++
+ .../sidebar/pages/display_color_page.vala           |  1 +
+ src/components/sidebar/pages/displays_page.vala     |  1 +
+ src/components/sidebar/pages/equalizer_page.vala    |  1 +
+ src/components/sidebar/pages/keyboard_page.vala     |  2 ++
+ src/components/sidebar/pages/night_light_page.vala  |  1 +
+ .../sidebar/pages/screen_reader_page.vala           |  1 +
+ src/components/sidebar/pages/sound_page.vala        |  3 +++
+ src/components/sidebar/pages/spoken_voice_page.vala |  1 +
+ src/components/sidebar/pages/tablet_page.vala       |  1 +
+ src/components/sidebar/widgets/scroll_guard.vala    | 13 +++++++++++++
+ 12 files changed, 32 insertions(+)
+ create mode 100644 src/components/sidebar/widgets/scroll_guard.vala
+
+diff --git a/meson.build b/meson.build
+index 422c160..c5ebb8a 100644
+--- a/meson.build
++++ b/meson.build
+@@ -541,6 +541,7 @@ singularity_core_sources = files(
+     'src/components/sidebar/pages/sharing_detail_pages.vala',
+     'src/components/sidebar/pages/firewall_page.vala',
+     'src/components/sidebar/pages/desktop_page.vala',
++    'src/components/sidebar/widgets/scroll_guard.vala',
+     'src/components/sidebar/pages/dynamic_wallpaper_group.vala',
+     'src/components/sidebar/pages/wallpaper_provider_browser.vala',
+     'src/components/sidebar/pages/provider_credential_group.vala',
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index 0925378..e01408a 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -88,6 +88,7 @@ namespace Singularity {
+             var row = new ActionRow(title, subtitle);
+             row.activatable = false;
+             var scale = new Scale.with_range(Orientation.HORIZONTAL, 0, max, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(scale);
+             scale.width_request = 170;
+             scale.draw_value = true;
+             scale.digits = 0;
+@@ -634,6 +635,7 @@ namespace Singularity {
+             transparency_row.activatable = false;
+             var transparency_scale = new Scale.with_range(
+                 Orientation.HORIZONTAL, 0, 90, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(transparency_scale);
+             transparency_scale.width_request = 170;
+             transparency_scale.draw_value = true;
+             transparency_scale.digits = 0;
+@@ -652,6 +654,7 @@ namespace Singularity {
+             blur_strength_row.activatable = false;
+             var blur_strength_scale = new Scale.with_range(
+                 Orientation.HORIZONTAL, 0, 100, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(blur_strength_scale);
+             blur_strength_scale.width_request = 170;
+             blur_strength_scale.draw_value = true;
+             blur_strength_scale.digits = 0;
+@@ -1527,6 +1530,7 @@ namespace Singularity {
+             opacity_lbl.halign = Align.START;
+             opacity_box.append(opacity_lbl);
+             var opacity_scale = new Scale.with_range(Orientation.HORIZONTAL, 0, 100, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(opacity_scale);
+             opacity_scale.draw_value = true;
+             opacity_scale.value_pos = PositionType.RIGHT;
+             opacity_scale.hexpand = true;
+@@ -1577,6 +1581,7 @@ namespace Singularity {
+             gap_lbl.halign = Align.START;
+             gap_box.append(gap_lbl);
+             var gap_scale = new Scale.with_range(Orientation.HORIZONTAL, 0, 40, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(gap_scale);
+             gap_scale.draw_value = true;
+             gap_scale.value_pos = PositionType.RIGHT;
+             gap_scale.hexpand = true;
+@@ -1599,6 +1604,7 @@ namespace Singularity {
+             size_lbl.halign = Align.START;
+             size_box.append(size_lbl);
+             var size_scale = new Scale.with_range(Orientation.HORIZONTAL, 16, 128, 4);
++            Singularity.SidebarPages.keep_scroll_for_page(size_scale);
+             size_scale.draw_value = true;
+             size_scale.value_pos = PositionType.RIGHT;
+             size_scale.hexpand = true;
+diff --git a/src/components/sidebar/pages/display_color_page.vala b/src/components/sidebar/pages/display_color_page.vala
+index 68da381..ed766a8 100644
+--- a/src/components/sidebar/pages/display_color_page.vala
++++ b/src/components/sidebar/pages/display_color_page.vala
+@@ -70,6 +70,7 @@ namespace Singularity.SidebarPages {
+             sdr_row = new ActionRow(_("Standard Content Brightness"), "");
+             sdr_row.activatable = false;
+             sdr_scale = new Scale.with_range(Orientation.HORIZONTAL, DisplayColor.SDR_MIN, DisplayColor.SDR_MAX, 10);
++            Singularity.SidebarPages.keep_scroll_for_page(sdr_scale);
+             sdr_scale.width_request = 150;
+             sdr_scale.draw_value = true;
+             sdr_scale.value_pos = PositionType.RIGHT;
+diff --git a/src/components/sidebar/pages/displays_page.vala b/src/components/sidebar/pages/displays_page.vala
+index c4c03b9..1f0e791 100644
+--- a/src/components/sidebar/pages/displays_page.vala
++++ b/src/components/sidebar/pages/displays_page.vala
+@@ -330,6 +330,7 @@ namespace Singularity.SidebarPages {
+             var row = new ActionRow(title, subtitle);
+             row.activatable = false;
+             var scale = new Scale.with_range(Orientation.HORIZONTAL, min, max, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(scale);
+             scale.width_request = 170;
+             scale.draw_value = true;
+             scale.value_pos = PositionType.RIGHT;
+diff --git a/src/components/sidebar/pages/equalizer_page.vala b/src/components/sidebar/pages/equalizer_page.vala
+index dc1ea7a..6d410c2 100644
+--- a/src/components/sidebar/pages/equalizer_page.vala
++++ b/src/components/sidebar/pages/equalizer_page.vala
+@@ -113,6 +113,7 @@ namespace Singularity {
+                 value.add_css_class("equalizer-value");
+                 values[i] = value;
+                 var scale = new Scale.with_range(Orientation.VERTICAL, EqualizerBands.MIN_GAIN, EqualizerBands.MAX_GAIN, 0.5);
++                Singularity.SidebarPages.keep_scroll_for_page(scale);
+                 scale.inverted = true;
+                 scale.draw_value = false;
+                 scale.set_size_request(-1, 150);
+diff --git a/src/components/sidebar/pages/keyboard_page.vala b/src/components/sidebar/pages/keyboard_page.vala
+index 096d5c0..4335717 100644
+--- a/src/components/sidebar/pages/keyboard_page.vala
++++ b/src/components/sidebar/pages/keyboard_page.vala
+@@ -210,6 +210,7 @@ namespace Singularity {
+             var row = new ActionRow(title, subtitle);
+             row.activatable = false;
+             var scale = new Scale.with_range(Orientation.HORIZONTAL, min, max, factor >= 100 ? 5 : 1);
++            Singularity.SidebarPages.keep_scroll_for_page(scale);
+             scale.width_request = 170;
+             scale.draw_value = true;
+             scale.value_pos = PositionType.RIGHT;
+@@ -237,6 +238,7 @@ namespace Singularity {
+             var row = new ActionRow(title, subtitle);
+             row.activatable = false;
+             var scale = new Scale.with_range(Orientation.HORIZONTAL, 25, 175, 5);
++            Singularity.SidebarPages.keep_scroll_for_page(scale);
+             scale.width_request = 170;
+             scale.draw_value = true;
+             scale.value_pos = PositionType.RIGHT;
+diff --git a/src/components/sidebar/pages/night_light_page.vala b/src/components/sidebar/pages/night_light_page.vala
+index bad1405..d35ef50 100644
+--- a/src/components/sidebar/pages/night_light_page.vala
++++ b/src/components/sidebar/pages/night_light_page.vala
+@@ -69,6 +69,7 @@ namespace Singularity.SidebarPages {
+             temp_box.append(temp_lbl);
+             temp_scale = new Scale.with_range(Orientation.HORIZONTAL,
+                 (double) NightLightManager.TEMP_MIN, (double) NightLightManager.TEMP_MAX, 100);
++            Singularity.SidebarPages.keep_scroll_for_page(temp_scale);
+             temp_scale.draw_value = true;
+             temp_scale.hexpand = true;
+             temp_scale.value_changed.connect(() => {
+diff --git a/src/components/sidebar/pages/screen_reader_page.vala b/src/components/sidebar/pages/screen_reader_page.vala
+index fd55237..3096301 100644
+--- a/src/components/sidebar/pages/screen_reader_page.vala
++++ b/src/components/sidebar/pages/screen_reader_page.vala
+@@ -212,6 +212,7 @@ namespace Singularity.SidebarPages {
+             var row = new ActionRow(title, subtitle);
+             row.activatable = false;
+             var scale = new Scale.with_range(Orientation.HORIZONTAL, min, max, step);
++            Singularity.SidebarPages.keep_scroll_for_page(scale);
+             scale.width_request = 150;
+             scale.draw_value = true;
+             scale.value_pos = PositionType.RIGHT;
+diff --git a/src/components/sidebar/pages/sound_page.vala b/src/components/sidebar/pages/sound_page.vala
+index 530997e..edce2c0 100644
+--- a/src/components/sidebar/pages/sound_page.vala
++++ b/src/components/sidebar/pages/sound_page.vala
+@@ -20,6 +20,7 @@ namespace Singularity {
+             vol_box.margin_end = 12;
+             var vol_icon = new Image.from_icon_name("audio-volume-high-symbolic");
+             var vol_scale = new Scale.with_range(Orientation.HORIZONTAL, 0, audio.max_volume, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(vol_scale);
+             vol_scale.draw_value = false;
+             if (audio.max_volume > 100) vol_scale.add_mark(100, PositionType.BOTTOM, null);
+             audio.notify["max-volume"].connect(() => {
+@@ -66,6 +67,7 @@ namespace Singularity {
+             in_vol_box.margin_end = 12;
+             var in_vol_icon = new Image.from_icon_name("audio-input-microphone-symbolic");
+             var in_vol_scale = new Scale.with_range(Orientation.HORIZONTAL, 0, 100, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(in_vol_scale);
+             in_vol_scale.draw_value = false;
+             in_vol_scale.value_pos = PositionType.RIGHT;
+             in_vol_scale.hexpand = true;
+@@ -240,6 +242,7 @@ namespace Singularity {
+                 name_label.ellipsize = Pango.EllipsizeMode.END;
+ 
+                 var scale = new Scale.with_range(Orientation.HORIZONTAL, 0, 100, 1);
++                Singularity.SidebarPages.keep_scroll_for_page(scale);
+                 scale.set_size_request(150, -1);
+                 scale.draw_value = false;
+                 scale.set_value(input.volume);
+diff --git a/src/components/sidebar/pages/spoken_voice_page.vala b/src/components/sidebar/pages/spoken_voice_page.vala
+index 99305e7..a832b35 100644
+--- a/src/components/sidebar/pages/spoken_voice_page.vala
++++ b/src/components/sidebar/pages/spoken_voice_page.vala
+@@ -76,6 +76,7 @@ namespace Singularity.SidebarPages {
+             var row = new ActionRow(title, subtitle);
+             row.activatable = false;
+             var scale = new Scale.with_range(Orientation.HORIZONTAL, min, max, step);
++            Singularity.SidebarPages.keep_scroll_for_page(scale);
+             scale.width_request = 160;
+             scale.draw_value = true;
+             scale.value_pos = PositionType.RIGHT;
+diff --git a/src/components/sidebar/pages/tablet_page.vala b/src/components/sidebar/pages/tablet_page.vala
+index e6be5f3..87c2ec7 100644
+--- a/src/components/sidebar/pages/tablet_page.vala
++++ b/src/components/sidebar/pages/tablet_page.vala
+@@ -345,6 +345,7 @@ namespace Singularity.SidebarPages {
+             box.margin_start = 12;
+             box.margin_end = 12;
+             feel = new Scale.with_range(Orientation.HORIZONTAL, 0, PressureCurve.PRESET_COUNT - 1, 1);
++            Singularity.SidebarPages.keep_scroll_for_page(feel);
+             feel.draw_value = false;
+             feel.round_digits = 0;
+             feel.hexpand = true;
+diff --git a/src/components/sidebar/widgets/scroll_guard.vala b/src/components/sidebar/widgets/scroll_guard.vala
+new file mode 100644
+index 0000000..c2bd738
+--- /dev/null
++++ b/src/components/sidebar/widgets/scroll_guard.vala
+@@ -0,0 +1,13 @@
++namespace Singularity.SidebarPages {
++
++    // A wheel turn over a settings slider belongs to the page, not the value.
++    // GtkRange adds its own scroll controller; switch it off so the event
++    // reaches the scrolled window. Dragging, clicking and arrow keys still work.
++    public static void keep_scroll_for_page(Gtk.Widget slider) {
++        var controllers = slider.observe_controllers();
++        for (uint i = 0; i < controllers.get_n_items(); i++) {
++            var scroll = controllers.get_item(i) as Gtk.EventControllerScroll;
++            if (scroll != null) scroll.propagation_phase = Gtk.PropagationPhase.NONE;
++        }
++    }
++}

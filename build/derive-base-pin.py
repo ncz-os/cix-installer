@@ -249,6 +249,10 @@ def main() -> int:
     ap.add_argument("--scratch", required=True)
     ap.add_argument("--min-coverage", type=float, default=99.0)
     a = ap.parse_args()
+    # Reject a bad channel before the long snapshot scan.
+    channel = os.environ.get("NCZ_SUBSTRATE_CHANNEL") or "weekly"
+    if channel not in ("weekly", "daily"):
+        ap.error("NCZ_SUBSTRATE_CHANNEL must be weekly or daily")
     # The per-candidate index cache persists across runs (entries are keyed by
     # snapshot timestamp, so they stay valid) instead of living in the
     # throwaway --scratch dir: a re-run against a flaky service then only
@@ -345,8 +349,10 @@ def main() -> int:
            "# snapshot does not authorize the substrate, or if the substrate is\n"
            "# older than NCZ_SUBSTRATE_MAX_AGE_DAYS at build time.\n"
            "# arch\tsubstrate_sha256\tsubstrate_date\tsnapshot\tcoverage_pct\tsource_url\n")
+    channel_path = {"weekly": "weekly-builds",
+                    "daily": "daily-builds/daily/arch-latest"}[channel]
     line = (f"{a.arch}\t{iso_sha}\t{sub_date}\t{ts}\t{cov:.1f}\t"
-            f"https://cdimage.debian.org/cdimage/weekly-builds/{a.arch}/iso-cd/"
+            f"https://cdimage.debian.org/cdimage/{channel_path}/{a.arch}/iso-cd/"
             f"debian-testing-{a.arch}-netinst.iso\n")
     # merge: keep other arches' rows
     rows = {}

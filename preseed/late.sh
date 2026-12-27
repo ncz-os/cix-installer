@@ -118,7 +118,7 @@ late_cleanup() {
     fi
     LATE_CLEANED=1
     late_timing_finish "$rc"
-    sync || true
+    sync || return 1
 }
 trap 'late_cleanup "$?" || exit 1' EXIT
 trap 'exit 129' HUP
@@ -585,6 +585,9 @@ if [ ! -f /target/usr/local/lib/cix-installer/post-install/run-all.sh ]; then
     echo "[late] FATAL: /target/usr/local/lib/cix-installer/post-install/run-all.sh is missing after the copy step" >&2
     exit 1
 fi
+if [ -s /tmp/ncz-rescue-plan ]; then
+    cp /tmp/ncz-rescue-plan /target/usr/local/lib/cix-installer/RESCUE_PLAN || exit 1
+fi
 chmod 755 /target/usr/local/lib/cix-installer/post-install/*.sh
 install -D -m 0755 /target/usr/local/lib/cix-installer/post-install/ncz-remote-access /target/usr/sbin/ncz-remote-access
 # Persist installer overrides before any network-access hooks run. Defaults are
@@ -656,6 +659,17 @@ for _ncz_key in ssh telnet failsafe; do
 done
 printf 'telnet=%s\nssh=%s\nfailsafe=%s\n' "$_ncz_telnet" "$_ncz_ssh" "$_ncz_failsafe" > /target/etc/ncz/remote-access.conf
 chmod 0600 /target/etc/ncz/remote-access.conf
+# A ticked failsafe box, or ncz_failsafe=on on the kernel command line, installs the
+# console on its own, without the management container (run-all.sh reads this marker).
+# The preseed default is not a choice: preseed.cfg always carries it.
+rm -f /target/etc/cix-installer/FAILSAFE_SELECTED
+_ncz_fs_chosen=0
+case "$_ncz_cmdline" in *" ncz_failsafe=on "*) _ncz_fs_chosen=1 ;; esac
+if grep -qsx 'failsafe=on' /var/lib/ncz-components/REMOTE_ACCESS /tmp/ncz-remote-access; then _ncz_fs_chosen=1; fi
+if [ "$_ncz_failsafe" = on ] && [ "$_ncz_fs_chosen" = 1 ]; then
+    mkdir -p /target/etc/cix-installer
+    echo 1 > /target/etc/cix-installer/FAILSAFE_SELECTED
+fi
 echo "[late] remote access persisted (telnet=$_ncz_telnet ssh=$_ncz_ssh failsafe=$_ncz_failsafe installer-toggle=$_ncz_ra)"
 echo "    copy ok"
 echo
@@ -1847,7 +1861,7 @@ ncz_npu_install_time || echo "[npu] install-time NPU fixes returned nonzero (non
 # d-i had nothing to consume the finish flow and dropped to the raw MAIN MENU
 # instead of rebooting (observed on the MS-R1 test board, 2026-07-03). By the time we get here
 # run-all.sh's EXIT trap has already installed the bootloader, so this ESP
-# check is authoritative. FINALIZE_OK = "install succeeded OR is bootable".
+# check is authoritative. Completion requires successful hooks and verified boot files.
 # ncz_bootable: TRUE iff rEFInd is on the ESP — INDEPENDENT of efibootmgr /
 # efivars. 70-bootloader writes BOTH the arch's fallback binary
 # (/EFI/BOOT/BOOTX64.EFI on amd64, /EFI/BOOT/BOOTAA64.EFI on arm64) and
@@ -2018,6 +2032,47 @@ ncz_reboot_countdown() {
     done
 }
 
+# Processes that have something open under mount $1, one per line.
+ncz_mount_users() {
+    for _p in /proc/[0-9]*; do
+        if ls -l "$_p/cwd" "$_p/root" "$_p/exe" "$_p/fd" 2>/dev/null | grep -qE -- "-> $1(/|\$)"; then
+            echo "[late]   used by pid ${_p#/proc/}: $(tr '\000' ' ' < "$_p/cmdline" 2>/dev/null | cut -c1-120)"
+        fi
+    done
+}
+
+# Unmount $1. A process that is just ending can keep a mount busy for a
+# moment, and one busy answer must not turn a finished install into an error
+# (KVM gate, 2026-12-24), so try for up to NCZ_UMOUNT_TRIES seconds.
+ncz_unmount_retry() {
+    _try=1
+    while ! _err=$(umount "$1" 2>&1); do
+        echo "[late] cannot unmount $1 (try $_try of ${NCZ_UMOUNT_TRIES:-10}): $_err"
+        [ "$_try" -gt 1 ] || ncz_mount_users "$1"
+        [ "$_try" -lt "${NCZ_UMOUNT_TRIES:-10}" ] || return 1
+        _try=$((_try + 1))
+        sleep 1
+    done
+}
+
+# Release everything mounted under /target before the reboot. The helper mounts
+# hold no data, so one that stays busy is reported and left to the reboot. The
+# boot partition has no journal: it must be unmounted or at least read-only.
+ncz_unmount_target() {
+    for _m in /target/cdrom /target/dev/pts /target/dev /target/proc /target/sys; do
+        grep -qs " $_m " /proc/mounts || continue
+        ncz_unmount_retry "$_m" || echo "[late] WARN: $_m is still mounted; rebooting anyway"
+    done
+    grep -qs " /target/boot/efi " /proc/mounts || return 0
+    ncz_unmount_retry /target/boot/efi && return 0
+    sync && mount -o remount,ro /target/boot/efi && {
+        echo "[late] WARN: /target/boot/efi stayed busy; it is read-only now"
+        return 0
+    }
+    echo "[late] FATAL: /target/boot/efi can be neither unmounted nor made read-only"
+    return 1
+}
+
 ncz_force_reboot() {
     ncz_preserve_di_logs
     echo "[late r181] forcing clean reboot ($1) — rEFInd on ESP; not relying on finish-install menu"
@@ -2029,47 +2084,119 @@ ncz_force_reboot() {
     # path — an unattended install (qemu KVM-gate harness, automated runs) has
     # no one watching tty1 and must stay exactly as fast as before.
     [ "$2" = "1" ] && ncz_reboot_countdown "${NCZ_REBOOT_COUNTDOWN_SECS:-5}"
-    late_cleanup 0 || exit 1
-    # best-effort unmount of the target so the reboot is clean; ignore fails
-    for _m in /target/cdrom /target/dev/pts /target/dev /target/proc /target/sys; do
-        umount "$_m" 2>/dev/null || true
+    late_cleanup 0 || { echo "[late] cleanup before the reboot failed"; sync; exit 1; }
+    ncz_unmount_target || { sync; exit 1; }
+    sync || exit 1
+    reboot || reboot -f || { echo "[late] the reboot request failed"; sync; exit 1; }
+    exit 0
+}
+
+ncz_final_access() {
+    # Use the target's offline systemd unit search path. Never start units
+    # in the installer. A disabled socket matters as much as the service.
+    unit_state() {
+        rc=0
+        status=$(chroot /target systemctl is-enabled "$1" 2>/dev/null) || rc=$?
+        # Some systemd versions report a missing optional unit only on stderr.
+        if [ -z "$status" ] && [ "$rc" = 4 ]; then status=not-found; fi
+        case "$status" in
+            enabled) echo on ;;
+            disabled|masked|not-found|static) echo off ;;
+            *) return 1 ;;
+        esac
+    }
+    if [ "$_ncz_ssh" = off ]; then
+        chroot /target systemctl disable ssh.service ssh.socket || return 1
+    else
+        chroot /target systemctl enable ssh.service || return 1
+    fi
+    [ "$(unit_state ssh.service)" = "$_ncz_ssh" ] || return 1
+    if [ "$_ncz_ssh" = off ]; then [ "$(unit_state ssh.socket)" = off ] || return 1; fi
+    if [ "$_ncz_telnet" = off ]; then
+        if [ -f /target/etc/inetd.conf ]; then
+            sed -i '/^[[:space:]]*telnet[[:space:]]/s/^/# ncz-disabled /' /target/etc/inetd.conf || return 1
+        fi
+        if [ "$(unit_state telnetd.socket)" = on ]; then
+            chroot /target systemctl disable telnetd.socket || return 1
+        fi
+        [ "$(unit_state telnetd.socket)" = off ] || return 1
+        if grep -qs '^[[:space:]]*telnet[[:space:]]' /target/etc/inetd.conf; then return 1; fi
+    elif [ "$(unit_state telnetd.socket)" != on ]; then
+        grep -qs '^[[:space:]]*telnet[[:space:]]' /target/etc/inetd.conf || return 1
+        [ "$(unit_state openbsd-inetd.service)" = on ] || [ "$(unit_state inetd.service)" = on ] || return 1
+    fi
+    if [ "$_ncz_failsafe" = off ]; then
+        if [ "$(unit_state ncz-failsafe.service)" = on ]; then
+            chroot /target systemctl disable ncz-failsafe.service || return 1
+        fi
+        [ "$(unit_state ncz-failsafe.service)" = off ] || return 1
+    elif grep -qx 1 /target/etc/cix-installer/COMPONENTS_mgmt-container 2>/dev/null ||
+         [ -e /target/etc/cix-installer/FAILSAFE_SELECTED ]; then
+        [ "$(unit_state ncz-failsafe.service)" = on ] || return 1
+    fi
+    mkdir -p /target/etc/ncz &&
+        printf 'ssh=%s\ntelnet=%s\nfailsafe=%s\n' "$_ncz_ssh" "$_ncz_telnet" "$_ncz_failsafe" > /target/etc/ncz/remote-access.verified || {
+        echo "[late] cannot record verified remote access policy" >&2
+        return 1
+    }
+}
+
+ncz_default_ready() {
+    esp=/target/boot/efi
+    dir=$esp/EFI/BOOT
+    source=$(awk '$2=="/target"{print $1}' /proc/mounts) || return 1
+    props=$(udevadm info -q property -n "$source") || return 1
+    uuid=$(printf '%s\n' "$props" | sed -n 's/^ID_PART_ENTRY_UUID=//p') || return 1
+    [ -n "$uuid" ] || return 1
+    menu=$dir/refind.conf
+    if grep -Fxq 'include ncz/a/menu.conf' "$menu"; then
+        # The two-slot pointer prefers B when both menus are populated.
+        if grep -Fxq 'include ncz/b/menu.conf' "$menu" &&
+           grep -q '^menuentry ' "$dir/ncz/b/menu.conf" 2>/dev/null; then
+            menu=$dir/ncz/b/menu.conf
+        else
+            menu=$dir/ncz/a/menu.conf
+        fi
+    fi
+    pair=$(awk -F'"' -v root="root=PARTUUID=$uuid" '
+        /^default_selection / {title=$2}
+        /^menuentry / {selected=(title!="" && $2==title)}
+        selected && / loader / {split($0,a," "); kernel=a[2]}
+        selected && / initrd / {split($0,a," "); initrd=a[2]}
+        selected && / options / {n=split($2,a," "); for (i=1;i<=n;i++) if (a[i]==root) ok=1}
+        selected && /^}/ {if (ok && kernel && initrd) print kernel,initrd; exit}
+    ' "$menu") || return 1
+    loader=${pair% *}
+    case "$loader" in *..*) return 1 ;; /ncz/*/vmlinuz) ;; *) return 1 ;; esac
+    tag=${loader%/vmlinuz}
+    [ "${pair#* }" = "$tag/initrd" ] || return 1
+    version=${tag%-*}; version=${version%-*}; version=${version##*/}
+    for kind in vmlinuz initrd; do
+        name=$kind; [ "$kind" != initrd ] || name=initrd.img
+        [ -s "$esp$tag/$kind" ] && [ -s "/target/boot/$name-$version" ] || return 1
+        a=$(sha256sum "$esp$tag/$kind") && b=$(sha256sum "/target/boot/$name-$version") || return 1
+        [ "${a%% *}" = "${b%% *}" ] || return 1
     done
-    reboot 2>/dev/null || reboot -f 2>/dev/null || true
 }
 FINALIZE_OK=0
-{ [ "$RUNALL_RET" = "0" ] || ncz_bootable; } && FINALIZE_OK=1
+if [ "$RUNALL_RET" = 0 ]; then
+    if ncz_final_access; then
+        if ncz_bootable && ncz_default_ready; then
+            FINALIZE_OK=1
+        elif [ ! -s "$(ncz_boot_binary)" ]; then
+            echo "[late] no rEFInd at $(ncz_boot_binary)" >&2
+        else
+            echo "[late] cannot verify the default rEFInd entry and boot files" >&2
+        fi
+    else
+        echo "[late] remote access verification failed" >&2
+    fi
+fi
 
-# 2026-08-26 round-2 HARD-FAIL MECHANICAL VERIFICATION GATE.
-#
-# Why here (and not anywhere later): every reboot path from this script
-# originates BELOW this point — the unattended branch's ncz_force_reboot
-# (~line ~1361), the interactive branch's ncz_force_reboot (~line ~1383),
-# and the final r155 fallback `if ncz_bootable; then ... exit 0; fi` near
-# the bottom of the file (~line ~1406). By placing the gate here, before
-# anything that can call reboot(8) or exit 0, every reboot path MUST pass
-# this check first.
-#
-# What it checks: stat -c '%a' /target must read 755. The corrective
-# chmod earlier in this script (right after run-all.sh returned) makes a
-# best-effort fix; this gate is the operator-required safety net that
-# refuses to ship a broken install even if a later step we haven't yet
-# identified re-broke the root mode. Same fail-loud pattern as the round-1
-# extract-rootfs.sh gate (FATAL message, set RET, force the existing
-# exit-code mapping at the very end of this file to do the non-zero exit).
-#
-# Why we also force FINALIZE_OK=0 and a separate _ncz_root_mode_ok flag on
-# failure: the existing r155 logic (`if ncz_bootable; then ... exit 0; fi`)
-# intentionally swallows non-zero RETs from optional hook failures when
-# rEFInd is present on the ESP, to avoid finish-install's red error on
-# boards where efibootmgr/efivars are unavailable (Sky1 METAL). That logic
-# assumes rEFInd-present == system boots. A root at 0700 VIOLATES that
-# assumption: rEFInd loads, but the kernel cannot traverse / for any
-# non-root UID, so greetd/NIC/RTC all fail and the system never reaches a
-# login. We must NOT honour the r155 exit-0 heuristic for this failure
-# class, so we route around it via _ncz_root_mode_ok.
+# Check root mode before any reboot. Keep failed installs on the common
+# reporting and teardown path, preserving the original hook status.
 _ncz_root_mode_final=$(ls -ld /target 2>/dev/null | awk '{print $1}')
 [ -n "$_ncz_root_mode_final" ] || _ncz_root_mode_final="???"
-_ncz_root_mode_ok=1
 if [ "$_ncz_root_mode_final" != "drwxr-xr-x" ]; then
     echo "[late round2/7de5ce6] FATAL: /target root mode is $_ncz_root_mode_final, expected drwxr-xr-x/0755 — refusing to ship a broken install"
     ttymsg "FATAL: /target root mode $_ncz_root_mode_final (expected drwxr-xr-x/0755) — install refused"
@@ -2080,16 +2207,10 @@ if [ "$_ncz_root_mode_final" != "drwxr-xr-x" ]; then
     _ncz_root_mode_recheck=$(ls -ld /target 2>/dev/null | awk '{print $1}')
     [ -n "$_ncz_root_mode_recheck" ] || _ncz_root_mode_recheck="???"
     if [ "$_ncz_root_mode_recheck" != "drwxr-xr-x" ]; then
-        # Same fail-loud pattern as the round-1 extract-rootfs.sh gate:
-        # mark failure on the existing RET axis and force the r155
-        # bootability heuristic off so finish-install surfaces the failure.
-        # Preserve an existing non-zero RET (a run-all failure we shouldn't
-        # overwrite); only stamp RET=1 if run-all had succeeded.
         if [ "${RUNALL_RET:-0}" = "0" ]; then
             RUNALL_RET=1
         fi
         FINALIZE_OK=0
-        _ncz_root_mode_ok=0
         echo "[late round2/7de5ce6] FATAL: /target root mode still $_ncz_root_mode_recheck after corrective chmod — refusing to boot"
     fi
 fi
@@ -2103,11 +2224,6 @@ db_try db_subst ncz/install-step STEP "NCZ post-install complete - finalizing...
 db_try db_progress INFO ncz/install-step
 ttymsg "post-install hooks finished (rc=$RUNALL_RET); finalizing apt sources + bootloader."
 
-# review A2 fix: don't leave bind-mount around after late_command finishes
-if [ "${CDROM_BIND_MOUNTED:-0}" = "1" ]; then
-    umount /target/cdrom 2>&1 || true
-    rmdir /target/cdrom 2>&1 || true
-fi
 echo "target run-all.sh exited: $RUNALL_RET"
 
 # r130 fix (MrSBC/COS feedback 2026-06-23): strip ALL CD-ROM apt sources from
@@ -2155,24 +2271,34 @@ grep -rhsE '^[[:space:]]*deb' \
 # left mounted would keep /target busy for d-i's final unmount; deleting the
 # staging root first would empty the target's /cdrom under the hooks.
 ncz_teardown_fetched_repo() {
-    [ "$NCZ_REPO_ROOT" != /cdrom ] || return 0
+    if [ "$NCZ_REPO_ROOT" != /cdrom ] && [ -f /target/ncz-online/ncz-payload/.ncz-fetch-transcript.log ]; then
+        mkdir -p /target/var/log/cix-install &&
+            cp -a /target/ncz-online/ncz-payload/.ncz-fetch-transcript.log /target/var/log/cix-install/ncz-fetch-transcript.log ||
+            echo "WARN: could not preserve fetch transcript" >&2
+    fi
+    [ "$NCZ_REPO_ROOT" != /cdrom ] || [ "${CDROM_BIND_MOUNTED:-0}" = 1 ] || return 0
     if grep -qs ' /target/cdrom ' /proc/mounts; then
-        umount /target/cdrom 2>/dev/null || umount -l /target/cdrom 2>/dev/null || \
-            echo "WARN: could not unmount /target/cdrom (the fetched repository bind)"
+        umount /target/cdrom || return 1
+    else
+        [ "$?" = 1 ] || return 1
     fi
-    grep -qs ' /target/cdrom ' /proc/mounts && echo "WARN: /target/cdrom is still mounted"
     rmdir /target/cdrom 2>/dev/null || true
-    # keep the fetch transcript on the installed system (same as the staging
-    # cleanup above: the gate and the operator read it from /var/log/cix-install)
-    if [ -f /target/ncz-online/ncz-payload/.ncz-fetch-transcript.log ]; then
-        mkdir -p /target/var/log/cix-install
-        cp -a /target/ncz-online/ncz-payload/.ncz-fetch-transcript.log /target/var/log/cix-install/ncz-fetch-transcript.log 2>/dev/null || true
-    fi
-    rm -rf /target/ncz-online
-    [ -e /target/ncz-online ] && echo "WARN: /target/ncz-online could not be removed" \
-        || echo "[late] fetched apt repository unmounted from /target/cdrom and removed"
+    [ "$NCZ_REPO_ROOT" != /cdrom ] || return 0
+    rm -rf /target/ncz-online || return 1
+    echo "[late] fetched apt repository unmounted from /target/cdrom and removed"
 }
-ncz_teardown_fetched_repo || echo "WARN: fetched-repository teardown failed (non-fatal)"
+ncz_teardown_fetched_repo || {
+    echo "[late] repository teardown failed" >&2
+    FINALIZE_OK=0
+}
+if [ "$FINALIZE_OK" != 1 ]; then
+    ncz_preserve_di_logs
+    echo "[late] final verification failed, refusing reboot" >&2
+    case "$RUNALL_RET" in
+        0|''|*[!0-9]*) exit 1 ;;
+        *) exit "$RUNALL_RET" ;;
+    esac
+fi
 
 # r130 fix: the INSTALLED system's apt sources. Previously 20-desktop overwrote
 # sources.list with a network line that survived the cdrom strip; r130 made
@@ -2188,12 +2314,14 @@ if [ "${NCZ_BASE_NAME:-}" != "Debian" ]; then
     exit 1
 else
     echo "--- ${NCZ_BASE_NAME} base: leaving sources.list to the profile deb822 source ---"
-    : > /target/etc/apt/sources.list
-    if [ -s /target/etc/apt/sources.list.d/ncz-base.sources ]; then
+    if [ -s /target/etc/apt/sources.list.d/ncz-base.sources ] &&
+       [ -s /target/usr/share/keyrings/debian-archive-keyring.gpg ]; then
+        : > /target/etc/apt/sources.list || exit 1
         echo "    base repo carried by /etc/apt/sources.list.d/ncz-base.sources:"
         sed 's/^/      /' /target/etc/apt/sources.list.d/ncz-base.sources
     else
-        echo "    WARN: no ncz-base.sources — the installed system has NO base apt repo" >&2
+        echo "FATAL: Debian base source or archive keyring missing" >&2
+        exit 1
     fi
 fi
 # Drop the transient ports fallback list 20-desktop may have added; the
@@ -2225,32 +2353,37 @@ fi
 # on a command line, and is never logged.
 ncz_ensure_user() {   # [target] [stash file]
     _t="${1:-/target}"; _uf="${2:-/tmp/ncz-user}"
-    [ -s "$_uf" ] || return 0
-    _eu=""; _ep=""
-    { read -r _eu; read -r _ep; } < "$_uf"
-    [ -n "$_eu" ] || return 0
-    if awk -F: '$3 >= 1000 && $3 < 65000 && $7 !~ /nologin|false/ { f = 1 } END { exit !f }' "$_t/etc/passwd" 2>/dev/null; then
-        return 0
+    [ -s "$_uf" ] || return 1
+    _ep= _state=
+    { IFS= read -r _eu || return 1
+      IFS= read -r _ep || [ -n "$_ep" ] || return 1
+      IFS= read -r _state || [ -n "$_state" ] || _state=active
+    } < "$_uf" || return 1
+    case "$_eu" in ''|-*|*[!a-z0-9_-]*) return 1 ;; esac
+    [ -n "$_ep" ] || [ "$_state" = locked ] || return 1
+    if ! grep -q "^$_eu:" "$_t/etc/passwd"; then
+        _g=""
+        for _cand in audio cdrom video plugdev netdev sudo dialout; do
+            grep -q "^$_cand:" "$_t/etc/group" && _g="${_g:+$_g,}$_cand"
+        done
+        chroot "$_t" useradd -m -s /bin/bash -g users ${_g:+-G "$_g"} -c "$_eu" "$_eu" || return 1
     fi
-    echo "[late] ERROR: user-setup left no regular account; creating '$_eu' now"
-    _g=""
-    for _cand in audio cdrom video plugdev netdev sudo dialout; do
-        grep -q "^$_cand:" "$_t/etc/group" 2>/dev/null && _g="${_g:+$_g,}$_cand"
-    done
-    if ! chroot "$_t" useradd -m -s /bin/bash -g users ${_g:+-G "$_g"} -c "$_eu" "$_eu"; then
-        echo "[late] FATAL: could not create the operator's account '$_eu'"
-        return 1
+    awk -F: -v u="$_eu" '$1==u && $3>=1000 && $3<65000 && $7 !~ /nologin|false/ {ok=1} END{exit !ok}' "$_t/etc/passwd" || return 1
+    _sudo_member="^sudo:([^:]*:){2}([^:]*,)?$_eu(,|$)"
+    if ! grep -Eq "$_sudo_member" "$_t/etc/group"; then
+        chroot "$_t" usermod -aG sudo "$_eu" || return 1
+        grep -Eq "$_sudo_member" "$_t/etc/group" || return 1
     fi
     if [ -n "$_ep" ]; then
-        printf '%s:%s\n' "$_eu" "$_ep" | chroot "$_t" chpasswd || { echo "[late] FATAL: could not set the password for '$_eu'"; return 1; }
+        printf '%s:%s\n' "$_eu" "$_ep" | chroot "$_t" chpasswd || return 1
+        awk -F: -v u="$_eu" '$1==u && $2~/^\$/ {ok=1} END{exit !ok}' "$_t/etc/shadow"
     else
-        echo "[late] WARNING: no password was chosen for '$_eu'; the account is locked"
+        chroot "$_t" passwd -l "$_eu" || return 1
+        awk -F: -v u="$_eu" '$1==u && $2~/^[!*]/ {ok=1} END{exit !ok}' "$_t/etc/shadow"
     fi
-    echo "[late] account '$_eu' created (password $([ -n "$_ep" ] && echo set || echo UNSET))"
-    return 0
 }
 # NCZ-ENSURE-USER-END
-if [ "$FINALIZE_OK" = "1" ]; then ncz_ensure_user /target /tmp/ncz-user || true; fi
+if [ "$FINALIZE_OK" = "1" ]; then ncz_ensure_user /target /tmp/ncz-user || exit 1; fi
 
 # r56: hydrate /etc/skel content into existing user homes that d-i created before late_command fired.
 # Without this, post-install hooks that populate /etc/skel/Desktop and /etc/skel/.config don't
@@ -2300,6 +2433,7 @@ else
     echo "[late] first-boot GPU notice: none (no DKMS build outstanding)"
 fi
 if [ "$FINALIZE_OK" = "1" ]; then
+    sync || exit 1
     BANNER="\n\n  ============================================================\n  \n    ${NCZ_RELEASE_LABEL} INSTALL COMPLETE\n    \n    >>> REMOVE THE USB STICK NOW <<<\n    \n    Then press Enter on the next dialog to reboot.\n    \n    If you forget, the system will boot back into the\n    installer (USB has higher boot priority than NVMe).\n  \n  ============================================================\n"
     for tty in /dev/tty1 /dev/tty2 /dev/tty3 /dev/tty4 /dev/tty5 /dev/console; do
         if [ -w "$tty" ]; then
@@ -2362,56 +2496,6 @@ if [ "$FINALIZE_OK" = "1" ]; then
         fi
     fi
 fi
-# r155/r174/r181: a bootable install (rEFInd on the ESP) must NEVER throw d-i's
-# critical preseed/command_failed red error. Optional apt/network hook failures
-# and the Sky1 efivars-unavailable bootloader path leave RET!=0 but the system
-# still boots via the /EFI/BOOT fallback. This block is a FALLBACK: on the normal
-# path ncz_force_reboot above already rebooted the box; we only reach here if that
-# reboot(8) has not yet taken effect. Reassert reboot + exit 0 so finish-install
-# does NOT red-error a bootable install. ncz_bootable is efibootmgr/efivars-
-# independent (keys on rEFInd-present, not NVRAM), so metal succeeds here too.
-#
-# 2026-08-26 round-2 (follow-up to 7de5ce6): also require _ncz_root_mode_ok=1.
-# rEFInd-present is NOT sufficient evidence of a bootable system when / is
-# 0700 — the kernel loads but cannot traverse / for non-root UIDs (greetd /
-# NIC / RTC all fail). When the hard-fail gate above fires, it sets
-# _ncz_root_mode_ok=0 AND RET=1; we drop through this r155 block and let the
-# existing case statement at the end of this file translate RET=1 into a
-# non-zero exit (NOT honouring the r155 exit-0 heuristic for this failure
-# class — it's a different failure than efivars-unavailable).
-if ncz_bootable && [ "${_ncz_root_mode_ok:-1}" = "1" ]; then
-    # r174 (#1 finish): reassert the reboot intent ONLY on the bootable path, so
-    # the clean finish does not hinge on the priority=critical boot arg AND we
-    # never tell finish-install to reboot a NON-bootable install. rEFInd is
-    # installed DURING finish-install (this late_command runs as
-    # finish-install.d/07preseed), so by here the bootloader phase is complete.
-    # Best-effort; guarded so it can never fail the finish.
-    if [ -n "$DEBIAN_HAS_FRONTEND" ] && [ -f /usr/share/debconf/confmodule ]; then
-        ( . /usr/share/debconf/confmodule 2>/dev/null || exit 0
-          db_set debian-installer/exit/reboot true 2>/dev/null || true
-          db_fset debian-installer/exit/reboot seen true 2>/dev/null || true
-          db_set debian-installer/exit/poweroff false 2>/dev/null || true
-          db_fset finish-install/reboot_in_progress seen true 2>/dev/null || true
-        ) 2>/dev/null || true
-    fi
-    if [ "$RUNALL_RET" != "0" ]; then
-        echo "[late r155] post-install rc=$RUNALL_RET but rEFInd present on the ESP -> system is bootable; exiting 0 (no red error)"
-        ttymsg "install complete (some optional hooks failed, system is bootable)" 2>/dev/null || true
-    fi
-    exit 0
-fi
-# r174 (#6 review): NOT bootable — do NOT reassert reboot; force a NONZERO exit
-# even when run-all.sh returned 0, so finish-install surfaces the failure and
-# does NOT reboot into an unbootable install.
-echo "[late r174] no rEFInd at $(ncz_boot_binary) (with EFI/BOOT/refind.conf) -> install is NOT bootable; refusing clean reboot"
-# r203: exit non-zero robustly. This must surface a failure to finish-install,
-# but `exit $RET` assumed RET is numeric — if RET is non-numeric (observed once
-# as the string "OK") the sh builtin dies with "exit: Illegal number: OK",
-# which STILL exits non-zero but spams a confusing error over the real cause.
-# Force a clean numeric exit: any non-"0"/non-numeric RET (including empty)
-# reports as 1; a genuine numeric non-zero RET is passed through unchanged.
-case "$RUNALL_RET" in
-    0)          exit 1 ;;                       # bootloader missing despite rc=0
-    ''|*[!0-9]*) exit 1 ;;                      # non-numeric/empty RET
-    *)          exit "$RUNALL_RET" ;;           # genuine numeric failure code
-esac
+# ncz_force_reboot exits even when the reboot request returns immediately.
+echo "[late] bootability check failed before reboot" >&2
+exit 1

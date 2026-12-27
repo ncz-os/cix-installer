@@ -106,19 +106,69 @@ target_kernel() {
 }
 
 # default_kernel: the kernel the configured bootloader boots when nobody picks
-# another entry -- rEFInd (default_selection in refind.conf) then GRUB
-# (GRUB_DEFAULT). Empty when it cannot be determined; callers then fall back to
-# "not the running kernel", never to "assume it is". A menu index or offset
-# ("2", "1", "+1", "-2", "saved", "0") is not a release and yields empty: an
-# offset is rejected where the value is read, so the reason is the code's, not a
-# side effect of the later release-shape test.
+# another entry. First answer wins:
+#   1. The NCZ rEFInd layout written by ncz-boot-refresh: EFI/BOOT/refind.conf only
+#      includes the two slot menus ncz/a/menu.conf and ncz/b/menu.conf. The active slot
+#      (B before A, the order ncz-boot-refresh reads them in) holds default_selection,
+#      which is an entry TITLE ("NCZ-OS 7.4.0-t2-ncz (Default) [A]"), not a release. The
+#      release is taken from that entry's loader, /ncz/<release>-<sha256>-<sha256>/vmlinuz.
+#      Before 2026-12-23 only EFI/refind/refind.conf was read, which NCZ-OS does not
+#      have, so this was always empty there.
+#   2. default_selection in refind.conf itself, when it names a release (plain rEFInd).
+#   3. GRUB (GRUB_DEFAULT).
+#   4. No boot menu at all (the installer's chroot, before the bootloader is written):
+#      the default line of the two-line kernel contract (KERNEL-LINES) for this
+#      flavor, the kernel ncz-boot-refresh will make the default, when it is installed.
+# Empty when it cannot be determined; callers then fall back to "not the running
+# kernel", never to "assume it is". A menu index or offset ("2", "1", "+1", "-2",
+# "saved", "0") is not a release and yields empty: an offset is rejected where the
+# value is read, so the reason is the code's, not a side effect of the later
+# release-shape test.
 default_kernel() {
-    local d="" c e gt=">"
+    local d="" c="" e gt=">" x slot menu sel loader ncz_menu=0 lib flavor arch
     # $NCZ_REFIND_CONF / $NCZ_GRUB_DEFAULT_CONF are the same test hooks as the other
     # state paths (NCZ_MODULES_ROOT et al): they point the readers at a fixture.
-    c=${NCZ_REFIND_CONF:-/boot/efi/EFI/refind/refind.conf}
-    [ -r "$c" ] || [ -n "${NCZ_REFIND_CONF:-}" ] || c=/efi/EFI/refind/refind.conf
-    if [ -r "$c" ]; then
+    if [ -n "${NCZ_REFIND_CONF:-}" ]; then
+        c=$NCZ_REFIND_CONF
+    else
+        for x in /boot/efi/EFI/BOOT/refind.conf /efi/EFI/BOOT/refind.conf \
+                 /boot/efi/EFI/refind/refind.conf /efi/EFI/refind/refind.conf; do
+            if [ -r "$x" ]; then c=$x; break; fi
+        done
+    fi
+    # the slot menus live next to refind.conf
+    case "$c" in
+        */*) x=${c%/*} ;;
+        *) x=. ;;
+    esac
+    if [ -n "$c" ]; then
+        for slot in b a; do
+            menu="$x/ncz/$slot/menu.conf"
+            [ -r "$menu" ] || continue
+            grep -q '^menuentry "' "$menu" || continue    # a vacant slot has no entries
+            # The first slot with entries, B before A, is the active menu: exactly the rule
+            # of ncz-boot-refresh (active_menu), which also leaves a vacant marker in the
+            # other slot. Its answer stands even when it is empty (no default_selection, or
+            # a default entry that names no /ncz/ kernel pair): the search does not go on to
+            # slot A or to the sources below, which describe a menu that is not booted.
+            ncz_menu=1
+            sel=$(sed -n 's/^default_selection[[:space:]]\+"\([^"]*\)".*/\1/p' "$menu" | head -n1)
+            [ -n "$sel" ] || break
+            # ncz-boot-refresh writes every entry as: menuentry "TITLE" { / indented
+            # lines, loader first / } with the opening and closing lines at column 0, and
+            # reads them back by the same rule; no nested blocks. First loader wins.
+            loader=$(NCZ_WANT_TITLE="$sel" awk '
+                /^menuentry "/ {
+                    t = $0; sub(/^menuentry "/, "", t); sub(/"[[:space:]]*[{][[:space:]]*$/, "", t)
+                    inside = (t == ENVIRON["NCZ_WANT_TITLE"]); next
+                }
+                /^[}]/ { inside = 0 }
+                inside && $1 == "loader" { print $2; exit }' "$menu")
+            d=$(printf '%s\n' "$loader" | sed -n 's#^/ncz/\(..*\)-[0-9a-f]\{64\}-[0-9a-f]\{64\}/vmlinuz$#\1#p')
+            break
+        done
+    fi
+    if [ "$ncz_menu" = 0 ] && [ -r "$c" ]; then
         # default_selection takes a name, an "id:", a "+1"/"-2" offset or a menu index, in
         # quotes or bare. Only the name of a release is of interest here, so a quoted value
         # is read first and a bare one (which may not start with "#") second.
@@ -127,7 +177,7 @@ default_kernel() {
         # "+1"/"-2" is a menu offset (see the rEFInd manual), never an entry name
         case "$d" in [+-]*) d="" ;; esac
     fi
-    if [ -z "$d" ] && [ -r "${NCZ_GRUB_DEFAULT_CONF:-/etc/default/grub}" ]; then
+    if [ -z "$d" ] && [ "$ncz_menu" = 0 ] && [ -r "${NCZ_GRUB_DEFAULT_CONF:-/etc/default/grub}" ]; then
         # GRUB_DEFAULT=0|1|"2" is a menu position, "+1"/"-2" an offset, "saved" the last
         # choice and "menu>entry" a submenu entry; only a plain value can name a release.
         # Quotes and surrounding blanks are tolerated (they are not part of the value).
@@ -144,6 +194,34 @@ default_kernel() {
         esac
     fi
     d=$(printf '%s' "$d" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    if [ -z "$d" ] && [ "$ncz_menu" = 0 ]; then
+        # No bootloader configuration answered. KERNEL-LINES is read only through its
+        # accessor library, in a subshell so nothing of it leaks into this tool.
+        # $NCZ_KERNEL_LINES_LIB points at a fixture (or at nothing) in tests.
+        lib=${NCZ_KERNEL_LINES_LIB:-}
+        if [ -z "$lib" ]; then
+            for x in /usr/local/lib/cix-installer/build/lib/kernel-lines.sh \
+                     /usr/local/lib/cix-installer/lib/kernel-lines.sh; do
+                if [ -r "$x" ]; then lib=$x; break; fi
+            done
+        fi
+        if [ -n "$lib" ] && [ -r "$lib" ]; then
+            # same rule as ncz-boot-refresh: the flavor marker, else the image variant, else desktop
+            flavor=desktop
+            if [ -e "${NCZ_FLAVOUR_FILE:-/etc/ncz/flavour}" ]; then
+                x=$(head -n1 "${NCZ_FLAVOUR_FILE:-/etc/ncz/flavour}" 2>/dev/null | tr -d '[:space:]')
+                [ "$x" = server ] && flavor=server
+            else
+                x=$(head -n1 "${NCZ_BUILD_VARIANT_FILE:-/usr/local/lib/cix-installer/BUILD_VARIANT}" 2>/dev/null | tr -d '[:space:]')
+                case "$x" in server|headless) flavor=server ;; esac
+            fi
+            arch=$(dpkg --print-architecture 2>/dev/null)
+            # shellcheck disable=SC1090
+            e=$( (. "$lib" && ncz_kl_default_kver "$flavor" "${arch:-amd64}") 2>/dev/null) || e=""
+            # only a kernel this machine has: without it ncz-boot-refresh boots another one
+            if [ -n "$e" ] && [ -d "$MODULES_ROOT/$e" ]; then d=$e; fi
+        fi
+    fi
     # accept only a release: not a menu index ("2"), an offset ("+1", "-2") or "saved"
     case "$d" in
         "") return 0 ;;                         # nothing usable was configured

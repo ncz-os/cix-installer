@@ -61,19 +61,7 @@ for u in lightdm.service gdm3.service gdm.service sddm.service; do
     fi
 done
 
-# r76 fix #2 — defensive SSH enable for the Server variant (broken-by-
-# definition without sshd). 35-ssh.sh already enables ssh, but on r75 the MS-R1 test board
-# something silently failed and the box came up with port 22 closed. This
-# is a belt-and-suspenders re-enable so any transient failure in 35-ssh.sh
-# doesn't ship a headless box you can't reach. Loud on failure.
-echo "[48] defensive SSH enable for Server variant"
-if systemctl enable ssh 2>&1 | sed 's/^/    /'; then
-    echo "[48] ssh.service enabled (defensive)"
-else
-    echo "[48] ERROR: ssh.service enable failed — Server variant will ship without SSH" >&2
-    # Don't exit; let the install complete so the operator can fix on the
-    # console. But make the failure obvious in the hook log.
-fi
+# The installer applies the saved SSH policy after all variant hooks.
 
 # r76 fix #3 — mask getty@tty1 on the Server variant.
 #

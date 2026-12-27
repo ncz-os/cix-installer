@@ -62,8 +62,8 @@ stage_line() {
     src="${!src_var:-}"
     if [ -z "$src" ]; then
         # Pool directories are published under VERSIONED names
-        # (amd64-stable-<kver>-<stamp>, see build/publish-amd64-kernel.sh; older
-        # kernels live in amd64-t2-*/<run>/). Pick the newest directory whose KVER
+        # (amd64-stable-* and amd64-next-*; older kernels also live in
+        # amd64-t2-*/<run>/). Pick the newest directory whose KVER
         # sidecar equals the pinned KVER and that holds the pinned image deb, for
         # either line. The unversioned $line / amd64-$line names stay accepted.
         if [ -d "$SHARED/$line" ]; then
@@ -77,7 +77,7 @@ stage_line() {
                 [ "$(tr -d '[:space:]' < "$cand/KVER")" = "$kver" ] || continue
                 [ -f "$cand/linux-image-${kver}_${pkgver}_amd64.deb" ] || continue
                 src="${cand%/}"
-            done < <(printf '%s\n' "$SHARED"/amd64-stable-*/ "$SHARED"/amd64-t2-*/*/ | sort -V)
+            done < <(printf '%s\n' "$SHARED"/amd64-stable-*/ "$SHARED"/amd64-next-*/ "$SHARED"/amd64-t2-*/*/ | sort -V)
             # NEXT line only: the projects-root pool (t2-kernel-stage) is the
             # documented location for rc builds not published to kernel-staging.
             # Same KVER + image-deb contract check; the ledger sha256 below still
@@ -91,7 +91,7 @@ stage_line() {
                 done < <(printf '%s\n' "$PROJECTS_ROOT"/t2-kernel-stage/kernel-* | sort -V)
             fi
             if [ -z "$src" ]; then
-                echo "ERROR: missing pinned amd64 $line source directory: set $src_var or stage the pool dir $SHARED/amd64-$line (a versioned amd64-stable-<kver>-<stamp> dir whose KVER is $kver and that holds linux-image-${kver}_${pkgver}_amd64.deb also works; publish with build/publish-amd64-kernel.sh; shared root: $SHARED$([ "$line" = next ] && printf '; or a t2-kernel-stage pool dir under projects-dir (NCZ_PROJECTS_ROOT) with the same KVER sidecar and image deb (projects root: %s)' "$PROJECTS_ROOT"))" >&2
+                echo "ERROR: missing pinned amd64 $line source directory: set $src_var or stage the pool dir $SHARED/amd64-$line (a versioned amd64-stable-* or amd64-next-* dir whose KVER is $kver and that holds linux-image-${kver}_${pkgver}_amd64.deb also works; publish with build/publish-amd64-kernel.sh; shared root: $SHARED$([ "$line" = next ] && printf '; or a t2-kernel-stage pool dir under projects-dir (NCZ_PROJECTS_ROOT) with the same KVER sidecar and image deb (projects root: %s)' "$PROJECTS_ROOT"))" >&2
                 return 1
             fi
         fi

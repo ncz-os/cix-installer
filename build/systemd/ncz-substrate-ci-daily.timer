@@ -1,0 +1,15 @@
+[Unit]
+Description=NCZ automatic substrate CI: daily package-mirror update proposal
+
+[Timer]
+# Once a day, at a randomized time, and catch up after a missed run
+# (Persistent=true). The random delay keeps several build hosts from
+# resolving the same snapshot in lockstep.
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=45min
+Persistent=true
+AccuracySec=1min
+Unit=ncz-substrate-ci-daily.service
+
+[Install]
+WantedBy=timers.target

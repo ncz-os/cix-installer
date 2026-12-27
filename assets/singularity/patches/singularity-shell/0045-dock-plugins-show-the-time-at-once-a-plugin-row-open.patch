@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:02:18 -0500
+Subject: [PATCH] dock, plugins: show the time at once; a plugin row opens its
+ settings
+
+The clock in the fused panel read 00:00 until the next minute. Clicking
+anywhere on a plugin row switched the plugin off.
+---
+ src/components/dock/dock.vala                  |  1 +
+ src/components/sidebar/pages/plugins_page.vala | 14 ++++++++++----
+ 2 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/src/components/dock/dock.vala b/src/components/dock/dock.vala
+index 57520d1..2251880 100644
+--- a/src/components/dock/dock.vala
++++ b/src/components/dock/dock.vala
+@@ -840,6 +840,7 @@ namespace Singularity {
+                 clock_label.add_css_class("dock-clock");
+                 clock_box.append(clock_label);
+                 layout_items["clock"] = clock_box;
++                update_clock();
+ 
+                 var gesture = new GestureClick();
+                 gesture.released.connect(() => {
+diff --git a/src/components/sidebar/pages/plugins_page.vala b/src/components/sidebar/pages/plugins_page.vala
+index 74f3b05..9593cfe 100644
+--- a/src/components/sidebar/pages/plugins_page.vala
++++ b/src/components/sidebar/pages/plugins_page.vala
+@@ -284,7 +284,11 @@ namespace Singularity {
+                     string cat = category_of (info);
+                     string module = info.get_module_name ();
+                     bool enabled = manager.is_plugin_enabled (module);
+-                    var row = new SwitchRow (info.get_name (), info.get_description (), enabled);
++                    // The row opens the plugin's settings; only the switch turns it on or off.
++                    var row = new ActionRow (info.get_name (), info.get_description ());
++                    var toggle = new Switch ();
++                    toggle.valign = Align.CENTER;
++                    toggle.active = enabled;
+                     row.add_prefix (AppPluginRows.row_icon (info.get_icon_name ()));
+                     var btn = new Button.from_icon_name ("emblem-system-symbolic");
+                     btn.add_css_class ("circular-button");
+@@ -292,10 +296,12 @@ namespace Singularity {
+                     btn.valign = Align.CENTER;
+                     Peas.PluginInfo plugin = info;
+                     btn.clicked.connect (() => view.open_plugin_details (plugin));
++                    row.add_suffix (toggle);
+                     row.add_suffix (btn);
+-                    row.switch_btn.notify["active"].connect (() => {
+-                        if (manager.is_plugin_enabled (module) != row.switch_btn.active)
+-                            manager.set_plugin_enabled (module, row.switch_btn.active);
++                    row.activated.connect (() => view.open_plugin_details (plugin));
++                    toggle.notify["active"].connect (() => {
++                        if (manager.is_plugin_enabled (module) != toggle.active)
++                            manager.set_plugin_enabled (module, toggle.active);
+                     });
+                     category_groups[cat].add_row (row);
+                     counts[cat] = (counts.has_key (cat) ? counts[cat] : 0) + 1;

@@ -33,11 +33,8 @@
 # We register our own cdebconf templates and db_input them at CRITICAL
 # priority, which IS shown even under the critical threshold.
 #
-# This is NOT destructive (a username/password mistake is recoverable, unlike
-# the disk wipe), so the failure mode is "fall back to the default username
-# / no password set (unattended-equivalent) and continue the install",
-# never abort. An aborted install over a debconf hiccup here would be a
-# worse trade.
+# Interactive password errors return to the same prompts. A deliberately
+# locked unattended account requires ncz_allow_locked=1.
 #
 # TEST/UNATTENDED override: kernel cmdline `ncz_username=<name>` and
 # `ncz_password=<plain>` skip the prompts entirely. The KVM install gate
@@ -104,7 +101,7 @@ NCZ_PROMPT="${1:-}"
 # silently never created: the first hardware install (2026-11-24, default name "ncz") booted to a greeter with
 # no regular user, because the desktop layer ships a system group named ncz (gid 987). Keep this list a
 # superset of the names in the layers' /etc/passwd and /etc/group (see build/test-reserved-usernames.sh).
-RESERVED_USERNAMES=" ncz nclawzero root daemon bin sys sync games man lp mail news uucp proxy backup list irc nobody \
+RESERVED_USERNAMES=" ncz ncz-t2-fancontrol nclawzero root daemon bin sys sync games man lp mail news uucp proxy backup list irc nobody \
  sshd messagebus tcpdump uuidd iperf3 polkitd rtkit geoclue pipewire avahi colord lightdm greetd adm tty disk kmem \
  dialout fax voice cdrom floppy tape sudo audio dip operator src shadow utmp video sasl plugdev staff users \
  systemd-network systemd-timesync systemd-resolve systemd-coredump fwupd-refresh nogroup input kvm render \
@@ -178,7 +175,7 @@ CHOSEN_USER=""
 CHOSEN_PASS=""
 _reapplied=0
 if [ -e "$DONE" ] && [ -s "$NCZ_TMP/ncz-user" ]; then
-    { read -r CHOSEN_USER; read -r CHOSEN_PASS; } < "$NCZ_TMP/ncz-user"
+    { read -r CHOSEN_USER; IFS= read -r CHOSEN_PASS; } < "$NCZ_TMP/ncz-user"
     is_valid_username "$CHOSEN_USER" && _reapplied=1
     log "already answered this boot: re-applying username=$CHOSEN_USER (no dialog)"
 fi
@@ -273,31 +270,30 @@ Template: ncz/password-confirm
 Type: password
 Description: $(ncz_ui_title 4 "type the same PASSWORD again for ${CHOSEN_USER} (confirm)" "Type the password again")
 TPL
-    if debconf-loadtemplate ncz "$NCZ_TMP/ncz-password.templates" 2>/dev/null; then
-        db_fset    ncz/password seen false 2>/dev/null || true
+    debconf-loadtemplate ncz "$NCZ_TMP/ncz-password.templates" || exit 1
+    while :; do
+        db_fset ncz/password seen false || exit 1
         db_settitle ncz/password 2>/dev/null
-        if db_input critical ncz/password && db_go; then
-            db_get ncz/password && CHOSEN_PASS="$RET"
-        else
-            log "WARNING: password prompt could not be shown/completed -- leaving unset (no password; the diag account is the lockout backstop)"
-        fi
-        if [ -n "$CHOSEN_PASS" ]; then
-            db_fset    ncz/password-confirm seen false 2>/dev/null || true
-            db_settitle ncz/password-confirm 2>/dev/null
-            if db_input critical ncz/password-confirm && db_go; then
-                db_get ncz/password-confirm && _confirm="$RET"
-                if [ "$_confirm" != "$CHOSEN_PASS" ]; then
-                    log "WARNING: password and confirm do not match -- leaving password unset (operator can set one from the live system)"
-                    CHOSEN_PASS=""
-                fi
-            else
-                log "WARNING: password-confirm prompt could not be shown/completed -- leaving unset"
-                CHOSEN_PASS=""
-            fi
-        fi
-    else
-        log "WARNING: could not load password template -- leaving unset"
-    fi
+        db_input critical ncz/password || exit 1
+        db_go || { [ "$?" = 30 ] && continue; exit 1; }
+        db_get ncz/password || exit 1
+        CHOSEN_PASS=$RET
+        db_fset ncz/password-confirm seen false || exit 1
+        db_settitle ncz/password-confirm 2>/dev/null
+        db_input critical ncz/password-confirm || exit 1
+        db_go || { [ "$?" = 30 ] && continue; exit 1; }
+        db_get ncz/password-confirm || exit 1
+        if [ -n "$CHOSEN_PASS" ] && [ "$RET" = "$CHOSEN_PASS" ]; then break; fi
+        CHOSEN_PASS=""
+        log "Password empty or confirmation did not match. Retrying."
+        db_set ncz/password "" || exit 1
+        db_set ncz/password-confirm "" || exit 1
+    done
+fi
+account_state=active
+if [ -z "$CHOSEN_PASS" ]; then
+    [ "$_unattended" = 1 ] || exit 1
+    case " $CMD " in *" ncz_allow_locked=1 "*) account_state=locked ;; *) exit 1 ;; esac
 fi
 
 log "USER = $CHOSEN_USER  PASSWORD = $([ -n "$CHOSEN_PASS" ] && echo set || echo UNSET)"
@@ -332,9 +328,10 @@ db_fset user-setup/encrypt-home seen true         2>/dev/null || true
 ( umask 077; cat > "$NCZ_TMP/ncz-user" <<USER
 ${CHOSEN_USER}
 ${CHOSEN_PASS}
+$account_state
 USER
-)
-chmod 0600 "$NCZ_TMP/ncz-user"
-: > "$DONE"
+) || exit 1
+chmod 0600 "$NCZ_TMP/ncz-user" || exit 1
+: > "$DONE" || exit 1
 log "chooser complete: username=$CHOSEN_USER password=$([ -n "$CHOSEN_PASS" ] && echo set || echo UNSET)"
 exit 0

@@ -1,137 +1,89 @@
 #!/bin/bash
-# test-rescue-kernel-channel.sh -- prove post-install/72-rescue-partition.sh
-# stages the arm64 rescue kernel from the shipping channel, not the retired
-# edge channel.
+# test-rescue-kernel-channel.sh -- which kernel post-install/72-rescue-partition.sh
+# puts on the arm64 rescue partition.
 #
-# The unified 7.3 policy (2026-10-05) retired assets/kernel/edge.
-# build-squashfs-layers.sh deletes that directory from the installed payload
-# and writes KVER_NEXT from assets/kernel/mainline. A rescue hook that still
-# requires Image-cixmini.bin and modules-cixmini.tgz under assets/kernel/edge
-# fails every arm64 install before it can write RESCUE_READY, which then
-# makes 70-bootloader.sh refuse to ship.
+# The contract (assets/kernel/KERNEL-LINES, RECOVERY_LINE) is the RECOVERY
+# kernel exactly as its deb installed it: /boot/vmlinuz-<kver>, the initrd and
+# the module tree. The hook used to read raw Image and module archives from
+# assets/kernel/edge and later assets/kernel/mainline. Those hold another
+# channel or the DEFAULT kernel, so the rescue partition and its boot entry
+# could disagree; neither may satisfy the hook again.
 #
-# This test does not mount a rescue partition. It drives the hook's arm64
-# precondition against a fixture that contains only mainline (the post-policy
-# payload) and asserts the hook looks there, not under edge.
+# The real hook runs in a sandbox with every absolute path redirected, up to the
+# check that follows the kernel check (the rescue rootfs archive, absent here).
+# "rootfs archive missing" therefore means the kernel was accepted.
 #
 # Exit 0 = all PASS, 1 = one or more FAIL, 2 = harness error.
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HOOK="$SCRIPT_DIR/../post-install/72-rescue-partition.sh"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOOK="$ROOT/post-install/72-rescue-partition.sh"
 [ -f "$HOOK" ] || { echo "EXTRACT FAILED: $HOOK missing"; exit 2; }
+export NCZ_KERNEL_LINES_FILE="$ROOT/assets/kernel/KERNEL-LINES"
+# shellcheck source=build/lib/kernel-lines.sh
+. "$ROOT/build/lib/kernel-lines.sh"
+RECOVERY="$(ncz_kl_recovery_kver arm64)" || exit 2
+DEFAULT="$(ncz_kl_default_kver desktop arm64)" || exit 2
+[ "$RECOVERY" != "$DEFAULT" ] || { echo "the recovery and desktop default kernels are the same; the cases below cannot tell them apart"; exit 2; }
 
 PASS=0
 FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "PASS: $1"; }
-bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; [ -z "${2:-}" ] || sed 's/^/      /' <<<"$2"; }
 
-# The arm64 branch must name the shipping channel in executable code, not
-# only in a comment. A comment that says "mainline" while the install still
-# reads edge is exactly the defect this test exists to catch.
-exec_lines() {
-    awk '
-        /^[[:space:]]*#/ { next }
-        { print }
-    ' "$HOOK"
-}
-
-EDGE_READS="$(exec_lines | grep -c 'ASSETS_KERNEL/edge/' || true)"
-MAINLINE_READS="$(exec_lines | grep -c 'ASSETS_KERNEL/mainline/' || true)"
-
-if [ "$EDGE_READS" -eq 0 ]; then
-    ok "arm64 rescue does not read assets/kernel/edge"
-else
-    bad "arm64 rescue still reads assets/kernel/edge ($EDGE_READS executable reference(s))"
-fi
-if [ "$MAINLINE_READS" -ge 2 ]; then
-    ok "arm64 rescue reads Image and modules from assets/kernel/mainline ($MAINLINE_READS)"
-else
-    bad "arm64 rescue does not stage both Image and modules from assets/kernel/mainline (found $MAINLINE_READS)"
-fi
-
-# Fail-before shape: a payload with only mainline (no edge dir) must get
-# past the asset check. We stop the hook at the rescue-rootfs precondition,
-# which is the next check after the kernel-asset check, so a wrong channel
-# exits 1 with the edge error and a correct channel exits 1 with the
-# tarball error. Both exits are 1; the message distinguishes them.
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+META=usr/local/lib/cix-installer
 
-install_meta() {
-    local root="$1" channel="$2"
-    mkdir -p "$root/usr/local/lib/cix-installer/assets/kernel/$channel"
-    printf '7.3.0-rc6-sky1-ncz\n' > "$root/usr/local/lib/cix-installer/KVER_NEXT"
-    printf 'arm64\n' > "$root/usr/local/lib/cix-installer/BUILD_ARCH"
-    : > "$root/usr/local/lib/cix-installer/assets/kernel/$channel/Image-cixmini.bin"
-    : > "$root/usr/local/lib/cix-installer/assets/kernel/$channel/modules-cixmini.tgz"
+install_kernel() {  # install_kernel <root> <kver>
+    mkdir -p "$1/boot" "$1/usr/lib/modules/$2"
+    echo kernel > "$1/boot/vmlinuz-$2"
+    echo initrd > "$1/boot/initrd.img-$2"
+}
+run_hook() {  # run_hook <root>: prints the hook output, returns its status
+    mkdir -p "$1/$META"
+    sed -E "s#(^|[^A-Za-z0-9_./\$-])/(boot|usr/lib|usr/local|mnt)/#\1$1/\2/#g" "$HOOK" > "$1/hook.sh"
+    NCZ_TARGET_ARCH=arm64 NCZ_KERNEL_LINES_LIB="$ROOT/build/lib/kernel-lines.sh" bash "$1/hook.sh" 2>&1
+}
+expect_accepted() {
+    local out; out="$(run_hook "$2")"
+    if grep -q 'rescue-rootfs.tar.zst not present' <<<"$out"; then ok "$1"; else bad "$1" "$out"; fi
+}
+expect_refused() {
+    local out rc=0; out="$(run_hook "$2")" || rc=$?
+    if [ "$rc" != 0 ] && grep -q "recovery kernel payload is incomplete for $RECOVERY" <<<"$out"; then ok "$1"; else bad "$1 (rc=$rc)" "$out"; fi
 }
 
-# Positive: mainline only, no edge directory.
-install_meta "$WORK/mainline-only" mainline
-python3 - "$HOOK" "$WORK/mainline-only/usr/local/lib/cix-installer" <<'PY'
-import pathlib, re, sys
-hook = pathlib.Path(sys.argv[1]).read_text()
-meta = pathlib.Path(sys.argv[2])
-exec_lines = []
-for line in hook.splitlines():
-    if line.lstrip().startswith("#"):
-        continue
-    exec_lines.append(line)
-body = "\n".join(exec_lines)
-# Every executable assets/kernel/<channel>/ read in the arm64 branch.
-reads = re.findall(r'ASSETS_KERNEL/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)', body)
-missing = []
-for channel, name in reads:
-    path = meta / "assets" / "kernel" / channel / name
-    if not path.is_file():
-        missing.append(f"{channel}/{name}")
-if missing:
-    print("FAIL fixture resolution: " + ", ".join(missing))
-    sys.exit(1)
-if not reads:
-    print("FAIL no ASSETS_KERNEL/<channel>/<file> reads in executable code")
-    sys.exit(1)
-channels = sorted({c for c, _ in reads})
-if channels != ["mainline"]:
-    print("FAIL rescue kernel channel is %s, want mainline" % channels)
-    sys.exit(1)
-print("PASS fixture: mainline-only payload satisfies every rescue kernel read")
-PY
-rc=$?
-if [ "$rc" -eq 0 ]; then
-    ok "mainline-only fixture satisfies every executable rescue kernel read"
-else
-    bad "mainline-only fixture does not satisfy the rescue hook"
-fi
+install_kernel "$WORK/both" "$RECOVERY"; install_kernel "$WORK/both" "$DEFAULT"
+expect_accepted "the installed recovery kernel $RECOVERY satisfies the hook" "$WORK/both"
 
-# Negative: edge-only payload must NOT satisfy the hook. If it does, the
-# hook is still on the retired channel.
-install_meta "$WORK/edge-only" edge
-python3 - "$HOOK" "$WORK/edge-only/usr/local/lib/cix-installer" <<'PY'
-import pathlib, re, sys
-hook = pathlib.Path(sys.argv[1]).read_text()
-meta = pathlib.Path(sys.argv[2])
-reads = []
-for line in hook.splitlines():
-    if line.lstrip().startswith("#"):
-        continue
-    reads.extend(re.findall(r'ASSETS_KERNEL/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)', line))
-satisfied = []
-for channel, name in reads:
-    if (meta / "assets" / "kernel" / channel / name).is_file():
-        satisfied.append(f"{channel}/{name}")
-if satisfied:
-    print("FAIL edge-only payload still satisfies: " + ", ".join(satisfied))
-    sys.exit(1)
-print("PASS edge-only payload does not satisfy the rescue kernel reads")
-PY
-rc=$?
-if [ "$rc" -eq 0 ]; then
-    ok "edge-only payload does not satisfy the rescue hook"
-else
-    bad "edge-only payload still satisfies the rescue hook (still on the retired channel)"
-fi
+install_kernel "$WORK/default" "$DEFAULT"
+expect_refused "the default kernel $DEFAULT alone does not" "$WORK/default"
+
+for part in "boot/vmlinuz-$RECOVERY" "boot/initrd.img-$RECOVERY" "usr/lib/modules/$RECOVERY"; do
+    r="$WORK/no-$(basename "$(dirname "$part")")-$(basename "$part")"
+    install_kernel "$r" "$RECOVERY"; rm -r "${r:?}/$part"
+    expect_refused "a recovery kernel without $part is refused" "$r"
+done
+
+# Raw channel assets must not stand in for the installed recovery kernel.
+for channel in edge mainline; do
+    r="$WORK/$channel"; install_kernel "$r" "$DEFAULT"
+    mkdir -p "$r/$META/assets/kernel/$channel"
+    echo "$DEFAULT" > "$r/$META/KVER_NEXT"
+    echo image > "$r/$META/assets/kernel/$channel/Image-cixmini.bin"
+    echo modules > "$r/$META/assets/kernel/$channel/modules-cixmini.tgz"
+    expect_refused "raw assets/kernel/$channel payloads do not satisfy the hook" "$r"
+done
+
+# What is copied is that same installed kernel.
+for src in '/boot/vmlinuz-$KVER_RESCUE' '/boot/initrd.img-$KVER_RESCUE' '/usr/lib/modules/$KVER_RESCUE/.'; do
+    if grep -vE '^[[:space:]]*#' "$HOOK" | grep -E '^[[:space:]]*(install|cp) ' | grep -qF "\"$src\" \"\$MNT/"; then
+        ok "the hook copies $src"
+    else
+        bad "the hook does not copy $src to the rescue partition"
+    fi
+done
 
 echo "---- $PASS passed, $FAIL failed ----"
 [ "$FAIL" -eq 0 ]

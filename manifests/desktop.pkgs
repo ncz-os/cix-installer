@@ -81,6 +81,8 @@ libxcb-errors0
 swaybg
 grim
 slurp
+# hyprpicker: "Pick color from screen" in Settings.
+hyprpicker
 # zenity backs ncz-screenshot-timer's delay-entry/countdown dialog (see
 # post-install/20-desktop.sh) -- a portal-independent screenshot path.
 # xdg-desktop-portal's Screenshot request hangs (GTask never returns) even

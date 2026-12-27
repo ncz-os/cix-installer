@@ -75,6 +75,78 @@ for f in "$CONF" \
 done
 [ -x "$TROOT/usr/lib/systemd/system-sleep/ncz-t2-power-cap" ] && ok "sleep hook is executable" || bad "sleep hook not executable"
 
+# --- system sleep is off on a T2 Mac ---------------------------------------
+SLEEPCONF="$TROOT/etc/systemd/sleep.conf.d/10-ncz-t2-no-sleep.conf"
+LOGINDCONF="$TROOT/etc/systemd/logind.conf.d/10-ncz-t2-no-sleep.conf"
+for k in AllowSuspend AllowHibernation AllowSuspendThenHibernate AllowHybridSleep; do
+    grep -qx "$k=no" "$SLEEPCONF" 2>/dev/null && ok "sleep.conf.d sets $k=no" || bad "sleep.conf.d does not set $k=no"
+done
+[ "$(sed -n '/^\[/p' "$SLEEPCONF" 2>/dev/null)" = "[Sleep]" ] && ok "sleep.conf.d has one [Sleep] section" || bad "sleep.conf.d section header wrong"
+for kv in HandleLidSwitch=lock HandleLidSwitchExternalPower=lock HandleLidSwitchDocked=ignore \
+          HandleSuspendKey=ignore HandleHibernateKey=ignore IdleAction=ignore; do
+    grep -qx "$kv" "$LOGINDCONF" 2>/dev/null && ok "logind.conf.d sets $kv" || bad "logind.conf.d does not set $kv"
+done
+[ "$(sed -n '/^\[/p' "$LOGINDCONF" 2>/dev/null)" = "[Login]" ] && ok "logind.conf.d has one [Login] section" || bad "logind.conf.d section header wrong"
+for u in sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target; do
+    [ "$(readlink "$TROOT/etc/systemd/system/$u" 2>/dev/null)" = /dev/null ] && ok "$u is masked" || bad "$u is not masked"
+done
+grep -q 'system sleep: off' "$T/hook.out" && ok "hook reports system sleep off" || bad "hook does not report the sleep setting"
+# Sleep is turned off before the RAPL plausibility exit, so a T2 Mac without
+# intel_pstate still gets it.
+NOPSTATE="$T/nopstate"; mkdir -p "$NOPSTATE"
+env NCZ_TARGET_ARCH=amd64 NCZ_T2_POWER_CAP_ROOT="$NOPSTATE" NCZ_T2_POWER_CAP_ASSUME_T2=1 bash "$HOOK" >"$T/nopstate.out" 2>&1
+if [ "$(readlink "$NOPSTATE/etc/systemd/system/suspend.target" 2>/dev/null)" = /dev/null ] \
+   && [ ! -e "$NOPSTATE/usr/local/sbin/ncz-t2-power-cap" ]; then
+    ok "sleep is off even where the power cap itself does not apply"
+else bad "sleep not turned off without intel_pstate: $(tail -2 "$T/nopstate.out")"; fi
+# The operator marker keeps sleep available and survives a rerun.
+ALLOW="$T/allow"; mkdir -p "$ALLOW/etc/ncz" "$ALLOW/sys/devices/system/cpu/intel_pstate"; : > "$ALLOW/etc/ncz/t2-allow-sleep"
+env NCZ_TARGET_ARCH=amd64 NCZ_T2_POWER_CAP_ROOT="$ALLOW" NCZ_T2_POWER_CAP_ASSUME_T2=1 bash "$HOOK" >"$T/allow.out" 2>&1
+if [ ! -e "$ALLOW/etc/systemd/sleep.conf.d/10-ncz-t2-no-sleep.conf" ] && [ ! -e "$ALLOW/etc/systemd/logind.conf.d/10-ncz-t2-no-sleep.conf" ] \
+   && [ ! -L "$ALLOW/etc/systemd/system/suspend.target" ] && [ -x "$ALLOW/usr/local/sbin/ncz-t2-power-cap" ]; then
+    ok "/etc/ncz/t2-allow-sleep keeps sleep available; the power cap still installs"
+else bad "t2-allow-sleep marker not honoured: $(tail -2 "$T/allow.out")"; fi
+# --- a suspend is S3 or it fails: never the suspend-to-idle fallback --------
+# systemd's default SuspendState=mem standby freeze retries a failed deep
+# suspend as "freeze" (suspend-to-idle), which does not resume on a T2 Mac.
+deep_only() { # deep_only ROOT : the drop-in is exactly the two settings in one [Sleep] section
+    local f="$1/etc/systemd/sleep.conf.d/20-ncz-t2-deep-only.conf"
+    [ "$(grep -v -e '^#' -e '^$' "$f" 2>/dev/null | tr '\n' ' ')" = "[Sleep] SuspendState=mem MemorySleepMode=deep " ]
+}
+deep_only "$TROOT" && ok "sleep.conf.d/20-ncz-t2-deep-only.conf: SuspendState=mem, MemorySleepMode=deep" \
+    || bad "S3-only suspend drop-in missing or wrong on a T2 Mac"
+grep -v '^#' "$TROOT/etc/systemd/sleep.conf.d/20-ncz-t2-deep-only.conf" 2>/dev/null | grep -Eqw 'freeze|standby|s2idle' \
+    && bad "S3-only drop-in still names a fallback sleep state" || ok "S3-only drop-in names no fallback sleep state"
+deep_only "$NOPSTATE" && ok "S3-only suspend drop-in is written where the power cap does not apply" \
+    || bad "S3-only suspend drop-in missing without intel_pstate"
+deep_only "$ALLOW" && ok "S3-only suspend drop-in is written when /etc/ncz/t2-allow-sleep keeps sleep available" \
+    || bad "S3-only suspend drop-in missing where sleep is allowed (the case it exists for)"
+grep -q 'suspend: S3 only' "$T/hook.out" && ok "hook reports the S3-only suspend setting" || bad "hook does not report the S3-only setting"
+if command -v systemd-analyze >/dev/null 2>&1; then
+    # systemd itself must know both keys (a misspelled key is ignored without failing the suspend)
+    lib=$(ls /usr/lib/*/systemd/libsystemd-shared-*.so /usr/lib/systemd/libsystemd-shared-*.so 2>/dev/null | head -n1)
+    if [ -n "$lib" ] && grep -qa 'MemorySleepMode' "$lib" && grep -qa 'SuspendState' "$lib"; then
+        ok "this host's systemd knows SuspendState= and MemorySleepMode="
+    elif [ -n "$lib" ]; then
+        bad "this host's systemd does not know SuspendState=/MemorySleepMode= (needs systemd 256 or later)"
+    fi
+fi
+# Not a T2 Mac: nothing is written.
+NOTT2="$T/nott2"; mkdir -p "$NOTT2/lib"
+cp "$HOOK" "$NOTT2/64.sh"; printf 'is_t2_hardware() { return 1; }\n' > "$NOTT2/lib/hw-detect.sh"
+env NCZ_TARGET_ARCH=amd64 NCZ_T2_POWER_CAP_ROOT="$NOTT2/root" bash "$NOTT2/64.sh" >"$T/nott2.out" 2>&1
+[ ! -e "$NOTT2/root/etc/systemd/sleep.conf.d" ] && grep -q 'not Apple T2 hardware' "$T/nott2.out" \
+    && ok "no sleep.conf.d change on a machine that is not a T2 Mac" || bad "sleep settings written on a non-T2 machine"
+# The block sits after the platform guard and the T2 gate, and before the
+# first section that can leave the hook early.
+order="$(grep -n -e '^case "\$_ncz_pg_arch" in$' -e '^# --- T2 gate ' -e '^# --- system sleep off ' -e '^# --- lock-screen saver thermal cap ' "$HOOK" | sed 's/:.*# --- /:/; s/:case .*/:guard/; s/ -*$//' | cut -d: -f2 | tr '\n' ' ')"
+[ "$order" = "guard T2 gate (DMI/bridge) system sleep off lock-screen saver thermal cap " ] \
+    && ok "sleep-off runs after the platform guard and the T2 gate" || bad "hook section order changed: $order"
+# Another architecture writes nothing at all.
+OTHER="$T/other"; mkdir -p "$OTHER"
+env NCZ_TARGET_ARCH=arm64 NCZ_T2_POWER_CAP_ROOT="$OTHER" NCZ_T2_POWER_CAP_ASSUME_T2=1 bash "$HOOK" >"$T/other.out" 2>&1
+[ -z "$(find "$OTHER" -mindepth 1 -print -quit)" ] && ok "arm64 run writes nothing" || bad "arm64 run wrote files: $(find "$OTHER" -mindepth 1 | head -3)"
+
 # udev rule covers the boot race (rapl add) and plug/unplug (Mains change)
 if grep -q 'KERNEL=="intel-rapl:0"' "$TROOT/etc/udev/rules.d/72-ncz-t2-power-cap.rules" \
    && grep -q 'SUBSYSTEM=="powercap"' "$TROOT/etc/udev/rules.d/72-ncz-t2-power-cap.rules"; then

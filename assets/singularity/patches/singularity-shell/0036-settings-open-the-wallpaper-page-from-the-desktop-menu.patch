@@ -1,0 +1,47 @@
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 23 Dec 2026 20:05:46 -0500
+Subject: [PATCH 36/39] fix: open the wallpaper settings from the desktop menu
+
+Set Background and Change Background asked for a settings page called
+background, which does not exist, so Settings opened on its first page.
+Open the Wallpapers subpage of Desktop for that name.
+
+---
+ src/components/sidebar/pages/desktop_page.vala  | 4 ++++
+ src/components/sidebar/views/settings_view.vala | 8 ++++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index 2618fe3..bb67428 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -2184,6 +2184,10 @@ namespace Singularity {
+             refresh_after_import();
+         }
+ 
++        public void open_wallpapers() {
++            view.open_subpage(wallpapers_page, "desktop-wallpapers");
++        }
++
+         private void refresh_wallpaper_sources() {
+             wallpaper_collections = WallpaperCollections.parse(wallpaper_collection_roots);
+             var options = new Gee.ArrayList<Singularity.Core.AppSettingOption>();
+diff --git a/src/components/sidebar/views/settings_view.vala b/src/components/sidebar/views/settings_view.vala
+index 077eaaa..4faa043 100644
+--- a/src/components/sidebar/views/settings_view.vala
++++ b/src/components/sidebar/views/settings_view.vala
+@@ -670,6 +670,14 @@ namespace Singularity {
+         }
+ 
+         public void navigate_to(string page_name) {
++            switch (page_name) {
++                case "background":
++                    // The wallpaper settings are a subpage of Desktop.
++                    navigate_to("desktop");
++                    var desktop_page = _page_cache["desktop"] as DesktopPage;
++                    if (desktop_page != null) desktop_page.open_wallpapers();
++                    return;
++            }
+             Widget? page = null;
+ 
+             // Reuse cached pages - they self-update via GSettings listeners.

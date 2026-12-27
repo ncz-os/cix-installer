@@ -25,7 +25,9 @@ what matters, and no pin motion happens either way.
 
 import argparse
 import json
+import shlex
 import os
+from pathlib import Path
 import re
 import sys
 import time
@@ -697,6 +699,306 @@ def render_changelog(old, new, evidence=None, title="Substrate pin update", cap=
     return "\n".join(lines).rstrip() + "\n"
 
 
+# --- phase 1: daily mirror update (docs/automatic-substrate-ci.md section 6) --
+#
+# Phase 1 checks a prepared pin change and its mirror before publishing a
+# proposal to the configured internal remote.
+#
+# Everything that must not be wrong is a pure function here so build/test-substrate-ci.sh
+# can prove the invariants offline:
+#
+#   * re-pin writes ONE commit that also carries the d-i build-marker rows measured
+#     from the new ISOs (a 2026-12-21 re-pin left those out and the build died in
+#     provenance-predict);
+#   * the mirror cache is keyed by snapshot id and retains the last two plus the
+#     pinned one;
+#   * the job refuses to start while a build holds the host, refuses on low disk,
+#     never merges, and pushes to exactly one (internal) remote.
+
+# The scratch root for a run: ~/Projects/<item>, never a tmpfs (the build policy).
+PHASE1_SCRATCH_SUBDIR = "ncz-substrate-ci"
+# Build-image.sh refuses to start below ~20 GiB free; the CI checks the same floor
+# before it spends anything.
+PHASE1_MIN_DISK_MIB = 20 * 1024
+# Snapshots kept in the shared mirror cache besides the one the pin uses.
+PHASE1_KEEP_SNAPSHOTS = 2
+# The mirror cache lives under the shared build store; this placeholder default is
+# documented in docs/BUILD-SITE-CONFIG.md and overridden per host by env/config.
+PHASE1_MIRROR_CACHE_DEFAULT = "<store>/ncz-mirror-cache"
+PHASE1_MIRROR_KINDS = ("forky", "desktop", "vendor")
+# The only remote phase 1 is allowed to push to.  The name is a placeholder for the
+# fleet-internal store; the driver refuses any other remote or URL.
+PHASE1_PUSH_REMOTE_ENV = "NCZ_CI_PUSH_REMOTE"
+PHASE1_PUSH_REMOTE_DEFAULT = "origin"
+
+
+def mirror_cache_dir(store, snapshot, kind):
+    """Snapshot-keyed path of one offline mirror in the shared build store.
+
+    Every mirror kind is a directory under <store>/ncz-mirror-cache/<snapshot>/<kind>,
+    so a candidate is self-describing and a prune can drop a whole snapshot at once.
+    `store` comes from the site config (NCZ_BUILD_INPUTS_DIR handling), never a
+    hard-coded host path.
+    """
+    store = (store or "").rstrip("/")
+    if not store or "<" in store:
+        raise ValueError("mirror store is not configured (set NCZ_BUILD_INPUTS_DIR or "
+                         "the build-inputs-dir site file); got %r" % (store,))
+    return os.path.join(store, "ncz-mirror-cache", str(snapshot), str(kind))
+
+
+def prune_mirror_cache(entries, keep=PHASE1_KEEP_SNAPSHOTS, pinned=None, candidate=None):
+    """Keep the newest `keep` directories plus the current pin and candidate.
+
+    entries = [{"snapshot": "YYYYMMDDTHHMMSSZ", "created": <epoch>}] (one per snapshot
+    directory in the cache).  A snapshot id sorts chronologically as a string, so the
+    ordering is the snapshot itself -- not the mtime, which a copy can reset.  The
+    pinned snapshot is never pruned: the build may be using it right now.
+    Returns {"keep": [snapshot...], "prune": [snapshot...]}.
+    """
+    seen = {}
+    for e in entries or []:
+        s = e.get("snapshot")
+        if not s:
+            continue
+        if e.get("created", 0) > seen.get(s, -1):
+            seen[s] = e.get("created", 0)
+    ordered = sorted(seen, reverse=True)
+    keep_list, prune = [], []
+    for i, snap in enumerate(ordered):
+        if snap in (pinned, candidate) or i < int(keep):
+            keep_list.append(snap)
+        else:
+            prune.append(snap)
+    return {"keep": sorted(keep_list), "prune": sorted(prune)}
+
+
+def di_marker_rows(markers, arch, substrate_sha256, note_date):
+    """The manifests/di-build-markers.tsv rows for one newly pinned ISO.
+
+    markers = [{"name": "debian-installer", "version": "cdrom-gtk-20261221-00:02:13"},
+               ...] measured from that ISO's initrd dpkg status.  The row is
+    (name, version, arch, substrate_sha256, "measured: ...") -- the shape commit
+    134aadcba recorded after the 2026-12-21 re-pin failed provenance-predict because
+    the rows were missing.  Rows are sorted and de-duplicated so the result is stable.
+    """
+    out = []
+    seen = set()
+    sha = (substrate_sha256 or "").strip().lower()
+    if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+        raise ValueError("substrate_sha256 must be 64 hex chars (got %r)" % (substrate_sha256,))
+    for m in markers or []:
+        name = (m.get("name") or "").strip()
+        ver = (m.get("version") or "").strip()
+        if not name or not ver:
+            continue
+        key = (name, ver)
+        if key in seen:
+            continue
+        seen.add(key)
+        note = ("measured: initrd dpkg status of the pinned %s netinst "
+                "(daily substrate-ci %s)" % (arch, note_date))
+        out.append((name, ver, arch, sha, note))
+    return sorted(out)
+
+
+def render_di_marker_rows(rows):
+    """Render the rows as the TAB-separated lines di-build-markers.tsv carries."""
+    return "".join("\t".join(r) + "\n" for r in rows)
+
+
+def merge_di_markers(existing_text, rows):
+    """Append the new d-i marker rows to the ledger, skipping exact duplicates.
+
+    The ledger is append-only (every past substrate keeps its rows), so a re-pin
+    adds rows and removes nothing.  Returns the merged text; an identical row
+    already present is not duplicated.
+    """
+    body = existing_text or ""
+    if body and not body.endswith("\n"):
+        body += "\n"
+    present = set()
+    for line in body.splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        present.add(line.rstrip("\n"))
+    extra = [line for line in render_di_marker_rows(rows).splitlines()
+             if line not in present]
+    if not extra:
+        return body
+    return body + "".join(line + "\n" for line in extra)
+
+
+def build_inputs_rootfs_rows(base_text, snapshot):
+    """Point every rootfs row of manifests/build-inputs.tsv at the new snapshot.
+
+    The rootfs tarballs are rebuilt at the new archive state (repin.sh lists them and
+    refuses a half re-pin), so the ledger's snapshot column -- and the note that names
+    the archive state -- must move with the pin.  Only rows that carry a snapshot
+    column (the rootfs rows) are touched; the note's prose is updated the same way the
+    committed rows spell it.
+    """
+    snap = str(snapshot)
+    if not re.match(r"^\d{8}T\d{6}Z$", snap):
+        raise ValueError("snapshot must be YYYYMMDDTHHMMSSZ (got %r)" % (snapshot,))
+    out = []
+    for line in (base_text or "").splitlines(True):
+        raw = line.rstrip("\n")
+        if raw.startswith("#") or not raw.strip():
+            out.append(line)
+            continue
+        f = raw.split("\t")
+        if len(f) >= 6 and re.match(r"^\d{8}T\d{6}Z$", f[5].strip() or ""):
+            f[4] = re.sub(r"pinned snapshot \d{8}T\d{6}Z", "pinned snapshot " + snap, f[4])
+            f[5] = snap
+            out.append("\t".join(f) + ("\n" if line.endswith("\n") else ""))
+            continue
+        out.append(line)
+    return "".join(out)
+
+
+PHASE1_PIN_PATHS = (
+    "manifests/base.pin", "release.conf", "manifests/forky-snapshot.tsv",
+    "manifests/determinism.pin", "manifests/sid-exceptions.tsv",
+    "manifests/build-inputs.tsv", "manifests/di-build-markers.tsv",
+    "build/testdata/forky-snapshot/InRelease",
+)
+
+
+def assemble_candidate(root, snapshot, marker_rows, base_inputs_text=None):
+    """Collect the candidate commit's pin files: the full set that moves together.
+
+    A re-pin that moves only some of these is the half-pin failure class (F5).  This
+    returns the list of repo-relative paths a candidate commit must carry, plus the
+    assert that the snapshot strictly advances and that d-i marker rows are non-empty.
+    It does not write anything; apply_pin_move does the transactional write.
+    """
+    snap = str(snapshot)
+    if not re.match(r"^\d{8}T\d{6}Z$", snap):
+        raise ValueError("snapshot must be YYYYMMDDTHHMMSSZ (got %r)" % (snapshot,))
+    inv = read_pins(root)
+    cur = (inv["forky"].get("snapshot") or "").strip()
+    if cur and snap <= cur:
+        raise ValueError("candidate snapshot %s does not advance the pin (%s)" % (snap, cur))
+    if not marker_rows:
+        raise ValueError("candidate carries no d-i build-marker rows; a re-pin without "
+                         "rows measured from each new ISO fails provenance-predict")
+    paths = list(PHASE1_PIN_PATHS)
+    missing = [p for p in paths if not os.path.exists(os.path.join(root, p))]
+    if missing:
+        raise ValueError("candidate tree is missing pin files: " + ", ".join(missing))
+    return {"snapshot": snap, "previous_snapshot": cur or None, "paths": paths,
+            "di_marker_rows": len(marker_rows)}
+
+
+def candidate_branch(snapshot):
+    """The branch name a phase-1 candidate is pushed to."""
+    snap = str(snapshot)
+    if not re.match(r"^\d{8}T\d{6}Z$", snap):
+        raise ValueError("snapshot must be YYYYMMDDTHHMMSSZ (got %r)" % (snapshot,))
+    return "substrate-ci/%s" % snap
+
+
+def delta_report(old, new, sid_exceptions=None, di_markers=None, gates=None,
+                 snapshot=None, max_delta=150, allow_removals=False):
+    """The machine-readable delta report for a candidate snapshot.
+
+    Reuses classify_delta for the package counts / removals / major bumps and adds the
+    new sid exceptions, the new d-i marker rows and the gate results -- the three
+    things a reviewer cannot see from the package diff alone.  The verdict field is
+    advisory: phase 1 is read-only, so the decision is always "open-mr" regardless.
+    """
+    delta = classify_delta(old, new, max_delta=max_delta, allow_removals=allow_removals)
+    gates_out = aggregate_gates(gates or [])
+    out = {"snapshot": snapshot, "delta": delta,
+           "sid_exceptions_new": sorted(sid_exceptions or []),
+           "di_markers_new": sorted(di_markers or []),
+           "gates": gates_out}
+    # The phase-1 decision is never auto-merge, whatever the inputs say, because the
+    # switch is hard off; decide() enforces that and this records its answer.
+    verdict = decide(gates_green=gates_out["green"], coverage_ok=True,
+                     digests_equal=True, delta=delta, automerge_enabled=False)
+    out["decision"] = verdict["decision"]
+    out["blockers"] = verdict["blockers"]
+    return out
+
+
+def phase1_preconditions(disk_free_mib, min_disk_mib=PHASE1_MIN_DISK_MIB,
+                         build_running=False, marker_dir_writable=True,
+                         scratch_fstype="ext4"):
+    """Everything that must hold before a daily run spends a byte.
+
+    The order is deliberate: a running build is the loudest refusal, the disk floor is
+    next (the same ~20 GiB build-image.sh refuses under), the scratch must be a real
+    disk, and the busy marker must be writable so Hive workers can see it.
+    Returns {"ok": bool, "reasons": [...], "exit_code": 0|3}.
+    """
+    reasons = []
+    if build_running:
+        reasons.append("build-image.sh is running on this host; refusing to start")
+    if disk_free_mib is not None and int(disk_free_mib) < int(min_disk_mib):
+        reasons.append("only %sMiB free (need %sMiB, the build-image floor)"
+                       % (disk_free_mib, min_disk_mib))
+    if not scratch_fstype or scratch_fstype == "unknown":
+        reasons.append("could not determine scratch filesystem type")
+    elif scratch_fstype in ("tmpfs", "ramfs"):
+        reasons.append("scratch is on %s; put it on a real disk" % scratch_fstype)
+    if not marker_dir_writable:
+        reasons.append("busy marker directory is not writable; Hive workers would not "
+                       "see this run")
+    return {"ok": not reasons, "reasons": reasons, "exit_code": 0 if not reasons else 3}
+
+
+def push_target_ok(remote_name, remote_url, allowed_remote=PHASE1_PUSH_REMOTE_DEFAULT,
+                   allowed_hosts=None):
+    """May phase 1 push this candidate, and is the target internal only?
+
+    The design's hard rule: never push to a public forge.  A remote whose URL names a
+    public forge host (github, gitlab, bitbucket, codeberg, sourcehut) is refused even
+    if someone renamed it; only the configured internal remote name is accepted.
+    """
+    PUBLIC = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org",
+              "git.sr.ht", "sourceforge.net", "gitlab.freedesktop.org")
+    if not remote_name or remote_name != allowed_remote:
+        return {"ok": False, "reason": "remote %r is not the configured internal remote %r"
+                % (remote_name, allowed_remote)}
+    url = (remote_url or "").strip()
+    if not url or len(url.splitlines()) != 1:
+        return {"ok": False, "reason": "expected exactly one push URL for %r" % remote_name}
+    low = url.lower()
+    for host in PUBLIC:
+        if host in low:
+            return {"ok": False,
+                    "reason": "remote %r points at a public forge (%s); phase 1 never "
+                              "pushes there" % (remote_name, host)}
+    if allowed_hosts:
+        okhost = any(h in low for h in allowed_hosts)
+        if not okhost:
+            return {"ok": False, "reason": "remote URL is not on an allowed internal host"}
+    return {"ok": True, "reason": "internal remote %s (%s)" % (remote_name, url)}
+
+
+def phase1_output_plan(candidate_snapshot, remote_name="origin",
+                       remote_url="", allowed_remote=PHASE1_PUSH_REMOTE_DEFAULT,
+                       allowed_hosts=None):
+    """What phase 1 does with the candidate: one branch, one delta file, no merge.
+
+    Returns the exact refspec and the local delta report filename.
+    Refuses a public/unknown remote.
+    """
+    branch = candidate_branch(candidate_snapshot)
+    tgt = push_target_ok(remote_name, remote_url, allowed_remote, allowed_hosts)
+    return {"branch": branch,
+            "refspec": "%s:%s" % (branch, branch),
+            "remote": remote_name,
+            "remote_url": remote_url,
+            "allowed": tgt["ok"],
+            "allowed_reason": tgt["reason"],
+            "delta_report": "substrate-ci-delta-%s.json" % candidate_snapshot,
+            "merge": False,        # phase 1 NEVER merges
+            "automerge": False}    # NCZ_CI_AUTOMERGE=false is hard-coded here
+
+
 # --- CLI --------------------------------------------------------------------
 
 def _cmd_preflight(args):
@@ -793,6 +1095,212 @@ def _cmd_rehearse(args):
 def _cmd_pins(args):
     print(json.dumps(read_pins(args.root), indent=2, sort_keys=True))
     return 0
+
+
+def _cmd_phase1_preconditions(args):
+    out = phase1_preconditions(args.disk_free_mib, args.min_disk_mib,
+                               args.build_running, args.marker_dir_writable,
+                               args.scratch_fstype)
+    print(json.dumps(out, sort_keys=True))
+    return 0 if out["ok"] else 3
+
+
+def _cmd_phase1_mirror_dir(args):
+    print(mirror_cache_dir(args.store, args.snapshot, args.kind))
+    return 0
+
+
+def _mirror_cache_entries(store):
+    cache = Path(store, "ncz-mirror-cache")
+    if not cache.is_dir():
+        return []
+    return [{"snapshot": entry.name} for entry in cache.iterdir()
+            if re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", entry.name)
+            and entry.is_dir() and not entry.is_symlink()]
+
+
+def _cmd_phase1_retain(args):
+    entries = _mirror_cache_entries(args.store)
+    out = prune_mirror_cache(entries, keep=args.keep, pinned=args.pinned or None)
+    print(json.dumps(out, sort_keys=True))
+    return 0
+
+
+def _cmd_phase1_eval(args):
+    """phase 1: run ONE pure helper with JSON-passed arguments (no shell interpolation).
+
+    The driver calls this as `phase1-eval <fn> <argv-json>` so a value read from a file
+    (a snapshot id, a store path, a kind) is always an argv element -- it can never
+    become Python source.  Only the whitelisted helpers below are callable.
+    """
+    try:
+        argv = json.loads(args.argv)
+    except ValueError:
+        print("phase1-eval: argv must be a JSON array", file=sys.stderr)
+        return 2
+    if not isinstance(argv, list):
+        print("phase1-eval: argv must be a JSON array", file=sys.stderr)
+        return 2
+    fn = args.fn
+    required = {"candidate_branch": 1, "mirror_cache_dir": 3,
+                "prune_mirror_cache": 1, "push_target_ok": 2}.get(fn)
+    if required is None:
+        print("phase1-eval: no such helper: %s" % fn, file=sys.stderr)
+        return 2
+    if len(argv) < required:
+        print("phase1-eval: %s requires at least %d argument(s)" % (fn, required),
+              file=sys.stderr)
+        return 2
+    if fn == "candidate_branch":
+        out = candidate_branch(argv[0])
+    elif fn == "mirror_cache_dir":
+        out = mirror_cache_dir(argv[0], argv[1], argv[2])
+    elif fn == "prune_mirror_cache":
+        try:
+            keep = int(argv[2]) if len(argv) > 2 else PHASE1_KEEP_SNAPSHOTS
+        except (ValueError, TypeError, OverflowError):
+            print("phase1-eval: invalid mirror cache keep count", file=sys.stderr)
+            return 2
+        out = prune_mirror_cache(_mirror_cache_entries(argv[0]), keep=keep,
+                                 pinned=argv[1] if len(argv) > 1 else None,
+                                 candidate=argv[3] if len(argv) > 3 else None)
+    else:
+        out = push_target_ok(argv[0], argv[1],
+                             argv[2] if len(argv) > 2 else PHASE1_PUSH_REMOTE_DEFAULT)
+    print(json.dumps(out) if isinstance(out, (dict, list)) else out)
+    return 0
+
+
+def _cmd_phase1_stage(args):
+    """Copy the prepared pin set into a disposable checkout."""
+    ledger = "manifests/di-build-markers.tsv"
+    try:
+        changes = {}
+        for path in PHASE1_PIN_PATHS:
+            with Path(args.prepared, path).open(encoding="utf-8", newline="") as source:
+                changes[path] = source.read()
+        old_rows = {line for line in Path(args.root, ledger).read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.startswith("#")}
+        prepared_rows = {line for line in changes[ledger].splitlines()
+                         if line.strip() and not line.startswith("#")}
+        if not old_rows.issubset(prepared_rows):
+            raise ValueError("candidate drops existing d-i marker rows")
+        new_rows = [line.split("\t") for line in sorted(prepared_rows - old_rows)]
+        plan = assemble_candidate(args.root, args.snapshot, new_rows)
+        if plan["previous_snapshot"] != args.pinned:
+            raise ValueError("the committed pin differs from the checkout pin")
+        applied = apply_pin_move(args.root, changes)
+        if not applied["ok"]:
+            raise OSError(applied["error"])
+        arches = read_pins(args.root)["forky"]["arches"]
+        for arch in ("amd64", "arm64"):
+            pin = arches.get(arch, {})
+            if not any(len(row) == 5 and row[0] == "debian-installer"
+                       and row[2] == arch and row[3] == pin.get("substrate")
+                       for row in new_rows):
+                raise ValueError(f"candidate has no new d-i marker row for the {arch} ISO")
+    except (OSError, ValueError) as exc:
+        print(f"phase1-stage: {exc}", file=sys.stderr)
+        return 1
+    print("\n".join(plan["paths"]))
+    return 0
+
+
+def _cmd_phase1_gates(args):
+    """phase 1: run the provenance/pin gates on a candidate and write a delta report.
+
+    Each gate is an argv list (passed as a JSON array by the driver).  The gates are
+    run with shell=False -- a gate command can never reach a shell, so a
+    metacharacter in a path or argument is inert.  A gate that is not supplied is
+    recorded "skip", which aggregate_gates() counts as a failure.
+    """
+    import subprocess as _sp
+    results = []
+
+    def argv_of(value):
+        """Accept a JSON argv array (preferred) or a plain command line."""
+        if not value:
+            return None
+        if value.lstrip().startswith("["):
+            argv = json.loads(value)
+            if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+                raise ValueError("gate argv must be a JSON array of strings")
+            return argv
+        return shlex.split(value)
+
+    output_limit = 8192
+    for name, value in (("provenance-predict", args.provenance_predict),
+                        ("provenance-inputs", args.provenance_inputs),
+                        ("check-pin-coherence", args.check_pin_coherence),
+                        ("check-substrate-pin", args.check_substrate_pin)):
+        if not value:
+            results.append({"name": name, "status": "skip"})
+            continue
+        tail = b""
+        truncated = False
+        try:
+            argv = argv_of(value)
+            if not argv:
+                raise ValueError("gate argv is empty")
+            with _sp.Popen(argv, stdout=_sp.PIPE, stderr=_sp.STDOUT) as proc:
+                for chunk in iter(lambda: proc.stdout.read(output_limit), b""):
+                    truncated |= len(tail) + len(chunk) > output_limit
+                    tail = (tail + chunk)[-output_limit:]
+                rc = proc.wait()
+        except (OSError, ValueError) as exc:
+            print(f"{name}: could not run gate: {exc}", file=sys.stderr)
+            results.append({"name": name, "status": "error"})
+            continue
+        if rc != 0:
+            note = f" (showing last {output_limit} bytes)" if truncated else ""
+            print(f"{name}: exit {rc}{note}", file=sys.stderr)
+            if tail:
+                print(tail.decode("utf-8", errors="replace").rstrip(), file=sys.stderr)
+        results.append({"name": name, "status": "pass" if rc == 0 else "fail"})
+    gates = aggregate_gates(results)
+    rep = delta_report({}, {}, gates=results, snapshot=args.snapshot or None)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(rep, f, indent=2, sort_keys=True)
+    print(json.dumps(rep, indent=2, sort_keys=True))
+    return 0 if gates["green"] else 1
+
+
+def _cmd_phase1_plan(args):
+    with open(args.spec, "r", encoding="utf-8") as f:
+        spec = json.load(f)
+    pre = phase1_preconditions(spec.get("disk_free_mib"),
+                               spec.get("min_disk_mib", PHASE1_MIN_DISK_MIB),
+                               spec.get("build_running", False),
+                               spec.get("marker_dir_writable", True),
+                               spec.get("scratch_fstype", "ext4"))
+    out = {"preconditions": pre}
+    if pre["ok"]:
+        snap = spec.get("snapshot", "")
+        try:
+            out["output_plan"] = phase1_output_plan(
+                snap, spec.get("remote_name", "origin"),
+                spec.get("remote_url", ""),
+                spec.get("allowed_remote", PHASE1_PUSH_REMOTE_DEFAULT),
+                spec.get("allowed_hosts"))
+            out["candidate"] = assemble_candidate(spec.get("root", "."), snap,
+                                                  spec.get("marker_rows", []))
+            prev = spec.get("previous_snapshot", "")
+            if prev:
+                cache = mirror_cache_dir(spec.get("mirror_store", ""), snap, "forky")
+                out["mirror_cache"] = {"forky": cache,
+                                       "desktop": mirror_cache_dir(spec.get("mirror_store", ""), snap, "desktop"),
+                                       "vendor": mirror_cache_dir(spec.get("mirror_store", ""), snap, "vendor")}
+            if spec.get("old") is not None:
+                out["delta_report"] = delta_report(
+                    spec.get("old", {}), spec.get("new", {}),
+                    sid_exceptions=spec.get("sid_exceptions"),
+                    di_markers=spec.get("di_markers"),
+                    gates=spec.get("gates"), snapshot=snap)
+        except ValueError as exc:
+            out["error"] = str(exc)
+    print(json.dumps(out, indent=2, sort_keys=True))
+    return 0 if pre["ok"] and not out.get("error") else 2
 
 
 def _cmd_propose(args):
@@ -905,6 +1413,52 @@ def main(argv=None):
     r = sub.add_parser("retention", help="stage 8: what to keep and what to prune")
     r.add_argument("spec", help="JSON: {\"items\": [...], \"validated\": name, \"keep_candidates\": 1}")
     r.set_defaults(func=_cmd_retention)
+
+    ph = sub.add_parser("phase1-plan", help="phase 1: preconditions + output plan for a candidate")
+    ph.add_argument("spec", help="JSON: snapshot, marker_rows, disk_free_mib, build_running, remote_name, remote_url, ...")
+    ph.set_defaults(func=_cmd_phase1_plan)
+
+    pp = sub.add_parser("phase1-preconditions", help="phase 1: refuse on build/low disk/tmpfs")
+    pp.add_argument("--disk-free-mib", type=int, default=None)
+    pp.add_argument("--min-disk-mib", type=int, default=PHASE1_MIN_DISK_MIB)
+    pp.add_argument("--build-running", action="store_true")
+    pp.add_argument("--marker-dir-not-writable", dest="marker_dir_writable",
+                    action="store_false")
+    pp.add_argument("--scratch-fstype", default="ext4")
+    pp.set_defaults(func=_cmd_phase1_preconditions)
+
+    pm = sub.add_parser("phase1-mirror-dir", help="phase 1: snapshot-keyed mirror cache path")
+    pm.add_argument("--store", required=True)
+    pm.add_argument("--snapshot", required=True)
+    pm.add_argument("--kind", default="forky", choices=list(PHASE1_MIRROR_KINDS))
+    pm.set_defaults(func=_cmd_phase1_mirror_dir)
+
+    prt = sub.add_parser("phase1-retain", help="phase 1: which snapshots to keep/prune")
+    prt.add_argument("--store", required=True)
+    prt.add_argument("--pinned", default="")
+    prt.add_argument("--keep", type=int, default=PHASE1_KEEP_SNAPSHOTS)
+    prt.set_defaults(func=_cmd_phase1_retain)
+
+    pe = sub.add_parser("phase1-eval", help="phase 1: call one pure helper with JSON argv")
+    pe.add_argument("fn", help="candidate_branch | mirror_cache_dir | prune_mirror_cache | push_target_ok")
+    pe.add_argument("argv", help="JSON array of string arguments")
+    pe.set_defaults(func=_cmd_phase1_eval)
+
+    ps = sub.add_parser("phase1-stage", help="stage a prepared pin set in a temporary checkout")
+    ps.add_argument("--root", required=True)
+    ps.add_argument("--prepared", required=True)
+    ps.add_argument("--snapshot", required=True)
+    ps.add_argument("--pinned", required=True)
+    ps.set_defaults(func=_cmd_phase1_stage)
+
+    pg = sub.add_parser("phase1-gates", help="phase 1: run the gates, write the delta report")
+    pg.add_argument("--snapshot", default="")
+    pg.add_argument("--provenance-predict", default="", help="argv JSON array or command line")
+    pg.add_argument("--provenance-inputs", default="", help="argv JSON array or command line")
+    pg.add_argument("--check-pin-coherence", default="", help="argv JSON array or command line")
+    pg.add_argument("--check-substrate-pin", default="", help="argv JSON array or command line")
+    pg.add_argument("--out", default="")
+    pg.set_defaults(func=_cmd_phase1_gates)
 
     args = ap.parse_args(argv)
     if args.cmd == "preflight" and not args.base:

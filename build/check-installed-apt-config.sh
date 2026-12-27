@@ -9,6 +9,7 @@
 #     2. the Debian kernel-purity pin (00-ncz-kernel-purity.pref) is missing
 #     3. more than ONE NCZ repo is enabled (Buildkite + R2 both active)
 #     4. t2.list is present but the pin file lacks the T2 host stanza
+#     5. a nonempty preference is unexpected or overrides the origin policy
 #
 # Usage: build/check-installed-apt-config.sh [ROOT]     (default ROOT=/)
 set -uo pipefail
@@ -42,16 +43,62 @@ else
     ok "kernel-purity pin present and current"
 fi
 
+. "$HERE/../release.conf"
+base="$APT/sources.list.d/ncz-base.sources"
+key=/usr/share/keyrings/debian-archive-keyring.gpg
+[ -s "$ROOT$key" ] || fail "missing Debian archive keyring"
+if ! diff -q "$base" - >/dev/null 2>&1 <<EOF
+Types: deb
+URIs: $NCZ_RUNTIME_MIRROR
+Suites: $NCZ_BASE_CODENAME
+Components: $NCZ_BASE_COMPONENTS
+Signed-By: $key
+EOF
+then fail "missing or unexpected Debian runtime source"; fi
+for pref in "$APT/preferences" "$APT/preferences.d/"*; do
+    [ -s "$pref" ] || continue
+    case "$pref" in
+        "$PIN"|"$KP") continue ;;
+        */99-ncz-initramfs-tool) cmp -s "$pref" "$HERE/../assets/dracut/99-ncz-initramfs-tool" && continue ;;
+        */99-sky1-mesa26.pref|*/ncz-nvidia-cuda.pref)
+            # These hooks emit package-specific version pins only. APT
+            # rejects incomplete records even when no Package field exists.
+            if awk '
+                /^[[:space:]]*(#|$)/ {next}
+                !state && $1=="Package:" && NF>1 {
+                    for (i=2; i<=NF; i++) if ($i=="*") exit 1
+                    state=1; next
+                }
+                state==1 && $1=="Pin:" && $2=="version" && NF==3 {state=2; next}
+                state==2 && $1=="Pin-Priority:" && $2=="1001" && NF==2 {state=0; count++; next}
+                {exit 1}
+                END {if (state || !count) exit 1}
+            ' "$pref"; then continue; fi ;;
+    esac
+    fail "unexpected apt preference $pref"
+done
+
 # Enabled NCZ repos: any non-comment 'deb' line (classic) or URIs: line (deb822)
 # in an active *.list / *.sources file that names an NCZ host.
 enabled=()
 shopt -s nullglob
 for f in "$APT"/sources.list "$APT"/sources.list.d/*.list "$APT"/sources.list.d/*.sources; do
-    for h in $NCZ_APT_NCZ_HOSTS; do
-        if grep -Eq "^[[:space:]]*(deb[[:space:]].*|URIs:[[:space:]]*.*)$h" "$f" 2>/dev/null; then
-            enabled+=("$(basename "$f") -> $h")
-        fi
-    done
+    [ -f "$f" ] || continue
+    sources=$(awk 'BEGIN {RS="";FS="\n"} {
+        if (FILENAME ~ /\.sources$/ && tolower($0) ~ /(^|\n)enabled:[ \t]*no[ \t]*(\n|$)/) next
+        for(i=1;i<=NF;i++) if (tolower($i)~/^[ \t]*(deb[ \t]|uris:)/) print $i
+    }' "$f") || { fail "cannot read $f"; continue; }
+    if [ "$f" != "$base" ] && grep -Eiq '(debian\.org|/debian([/ ]|$))' <<< "$sources"; then
+        fail "competing Debian source $f"
+    fi
+    hosts=$(awk '{
+        for(i=1;i<=NF;i++) if(sub(/^https?:\/\//,"",$i)) {sub(/\/.*/,"",$i);print $i}
+    }' <<< "$sources") || { fail "cannot parse $f"; continue; }
+    while read -r host; do
+        for h in $NCZ_APT_NCZ_HOSTS; do
+            if [ "$host" = "$h" ]; then enabled+=("$(basename "$f") -> $h"); fi
+        done
+    done <<< "$hosts"
 done
 n=${#enabled[@]}
 if [ "$n" -gt 1 ]; then

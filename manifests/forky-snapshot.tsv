@@ -12,16 +12,16 @@
 # snapshot, the same keyring, one Debian origin (NOT a fourth origin), and never sid's
 # runtime (binary-*) packages.  di_inrelease_* is the digest of dists/sid/InRelease at
 # the pinned timestamp; build/refresh-substrate.sh records/verifies it.
-snapshot	20261214T024603Z
+snapshot	20261226T023110Z
 codename	forky
 components	main contrib non-free non-free-firmware
 architectures	amd64 arm64 all
 inrelease_path	dists/forky/InRelease
-inrelease_sha256	f178e26bfc482c5b4f75f8ba15a33e9549861c29eff91126ec82b7a925f1aa1a
+inrelease_sha256	53980dc741bedd08d59a3691586dbdfdb96915c05e7c1187bf976c89456e3861
 inrelease_size	150773
 di_suite	sid
 di_inrelease_path	dists/sid/InRelease
-di_inrelease_sha256	15391175abf44e55a2ee5633a06b95602909223eeff9fc64259cc0a0220433dc
+di_inrelease_sha256	bc35ed811be15399d623cd96441d2086c0adfcea0aa96db18f7eefd5fd92f268
 di_inrelease_size	192842
 keyring	manifests/keys/debian-archive-keyring.gpg
 keyring_sha256	506b815cbb32d9b6066b4a2aa524071e071761e7e7f68c3ac74f3061ba852017

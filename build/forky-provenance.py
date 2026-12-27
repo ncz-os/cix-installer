@@ -898,14 +898,17 @@ class Ref:
         self.ncz = {}
         for n, r in load_tsv(os.path.join(self.root, "manifests/ncz-packages.tsv"), 7,
                              "manifests/ncz-packages.tsv"):
-            if not SHA256_RE.match(r[3]):
-                die(f"ncz-packages.tsv:{n} sha256 is not 64 hex")
             # Columns: name, version, arch, sha256, recipe, source_revision, note.
             # The build recipe (col 5) and the canonical source revision (col 6)
             # must be non-empty; note (col 7) is optional.
             if not r[4].strip() or not r[5].strip():
                 die(f"ncz-packages.tsv:{n} needs a non-empty recipe (col 5) and "
                     f"source revision (col 6)")
+            if r[3] == "NULL":
+                # A pinned build awaiting reviewed bytes grants no authorization.
+                continue
+            if not SHA256_RE.match(r[3]):
+                die(f"ncz-packages.tsv:{n} sha256 is not 64 hex or NULL")
             self.ncz.setdefault((r[0], r[1], r[2]), set()).add(r[3])
 
         # Reviewed NCZ packages whose VERSION embeds a build timestamp and so
@@ -1893,7 +1896,7 @@ def _pair_required_arches():
     return {a.strip() for a in (raw if raw is not None else "arm64").split(",") if a.strip()}
 
 
-def audit_kernel_purity(ref, src, require_pair=False):
+def audit_kernel_purity(ref, src, require_pair=False, expected_arch=None):
     """Two-line kernel policy: every kernel artifact the gate saw in the image
     must be a reviewed NCZ kernel, and the NCZ kernel version strings must be the
     contract's package versions for that arch (assets/kernel/KERNEL-LINES: the stable
@@ -1912,6 +1915,15 @@ def audit_kernel_purity(ref, src, require_pair=False):
                  "non-NCZ kernel artifact present (one-kernel policy: ship only OUR kernel)")
         elif not KERNEL_VERSION_EXEMPT_RE.match(name):
             seen.setdefault(arch, set()).add(ver)
+    if require_pair:
+        arches = {expected_arch} if expected_arch else set(seen)
+        if len(arches) != 1 or not arches <= pairs.keys():
+            fail(src, "kernel inventory", "missing or ambiguous image architecture")
+        for arch in arches:
+            images = {v for n, v, a in ref.seen_kernel
+                      if a == arch and n.startswith("linux-image-") and (n, v, a) in ref.ncz}
+            if not images or images != pairs.get(arch):
+                fail(src, "kernel inventory", f"expected both NCZ linux-image versions for {arch}, got {sorted(images)}")
     if seen and not pairs:
         fail(src, "kernel versions",
              "cannot read the two kernel lines from assets/kernel/KERNEL-LINES "
@@ -2606,7 +2618,12 @@ def scan_image(ref, img, work, variant="desktop", payload_dir=None,
             total += scan_debs(ref, adir, "image:" + os.path.relpath(adir, pl))
 
         total += _scan_esp(ref, img, parts, sector, owned)
-        total += audit_kernel_purity(ref, img, require_pair=True)
+        arch = (rec or {}).get("arch")
+        if arch not in ("amd64", "arm64"):
+            fail("image", img, "missing image architecture in receipt")
+        total += audit_kernel_purity(ref, img, require_pair=True, expected_arch=arch)
+        if not FAILS:
+            print(f"NCZ kernel inventory PASS {arch}")
 
         if not found_any:
             fail("image", img, "no inspectable package tree found in the image")

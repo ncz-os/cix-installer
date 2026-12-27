@@ -431,6 +431,8 @@ sed -e "s#/etc/ncz#$CS/etc/ncz#g" -e "s#/var/lib/ncz#$CS/var/lib/ncz#g" -e "s#/v
     -e "s#/run/ncz-cuda-setup.lock#$CS/lock#g" -e "s#/etc/profile.d#$CS/etc/profile.d#g" \
     -e "s#/etc/apt/preferences.d#$CS/etc/apt/preferences.d#g" -e "s#/var/cache/apt/archives#$CS/archives#g" \
     -e "s#/etc/motd.d#$CS/etc/motd.d#g" -e "s#^TOOLKIT_ROOT=/usr/local\$#TOOLKIT_ROOT=$CS#" \
+    -e "s#/usr/local/lib/cix-installer#$CS/cix-installer#g" \
+    -e "s#/boot/efi/EFI#$CS/host-esp/EFI#g" -e "s# /efi/EFI# $CS/host-esp2/EFI#g" \
     "$ROOT/assets/nvidia/ncz-cuda-setup" > "$CS/ncz-cuda-setup"
 chmod +x "$CS/ncz-cuda-setup"
 leak=$(grep -v '^[[:space:]]*#' "$CS/ncz-cuda-setup" | sed "s#$CS/[^ \"']*##g" | grep -oE '(/etc/ncz|/var/lib/ncz|/var/log/ncz|/run/ncz|/etc/profile.d|/etc/apt/preferences.d|/var/cache/apt|/etc/motd.d|TOOLKIT_ROOT=/usr/local)[^ ]*' | head -n3)
@@ -890,7 +892,8 @@ eq "other-kernel: ... and the older version was installed" "$(cat "$CS/var/lib/n
 # (default_kernel has no direct CLI, so the copy's function is evaluated directly against fixtures)
 : > "$CS/grub.none"   # an existing but GRUB_DEFAULT-less file: never fall back to the host's /etc/default/grub
 dkval() { # dkval [REFIND] [GRUB] : the copy's default_kernel, evaluated against the given fixtures
-    PATH="$CS/bin:$PATH" NCZ_REFIND_CONF="${1:-$CS/refind.absent}" NCZ_GRUB_DEFAULT_CONF="${2:-$CS/grub.none}" bash -c '
+    PATH="$CS/bin:$PATH" NCZ_REFIND_CONF="${1:-$CS/refind.absent}" NCZ_GRUB_DEFAULT_CONF="${2:-$CS/grub.none}" \
+    NCZ_KERNEL_LINES_LIB="${NCZ_KERNEL_LINES_LIB:-$CS/kl.absent}" bash -c '
         eval "$(sed -n "/^default_kernel()/,/^}/p" "$0/ncz-cuda-setup")"
         MODULES_ROOT=$1 default_kernel' "$CS" "$CS/modules"
 }
@@ -953,6 +956,78 @@ done
 defconf "id:7.3.4-t2-ncz"
 eq "refind: an 'id:' prefix is still stripped from a release" "$(dkval "$CS/refind.conf")" "7.3.4-t2-ncz"
 rm -f "$CS/refind.conf" "$CS/grub.conf"
+
+# --------------- default_kernel: the NCZ rEFInd layout (slot menus) and the install-time contract
+# NCZ-OS has no EFI/refind/refind.conf: EFI/BOOT/refind.conf only includes ncz/a/menu.conf and
+# ncz/b/menu.conf, and default_selection in the active slot is an entry TITLE. The old reader
+# looked at the wrong file for a release string and returned nothing on every NCZ-OS machine,
+# so a driver build failure for the default boot kernel was filed under "another kernel".
+SHA_A=$(printf 'a%.0s' $(seq 64)); SHA_B=$(printf 'b%.0s' $(seq 64))
+ESP="$CS/esp/EFI/BOOT"
+nczmenu() { # nczmenu SLOT DEFAULT_KVER EXTRA_KVER EXTRA_LABEL : a slot menu as ncz-boot-refresh writes it
+    local up; up=$(printf '%s' "$1" | tr ab AB)
+    mkdir -p "$ESP/ncz/$1"
+    {
+        printf 'timeout 10\nuse_nvram false\nscanfor manual\nshowtools reboot,shutdown,firmware\n'
+        printf 'default_selection "NCZ-OS %s (Default) [%s]"\n\n' "$2" "$up"
+        printf 'menuentry "NCZ-OS %s (%s) [%s]" {\n    loader /ncz/%s-%s-%s/vmlinuz\n    initrd /ncz/%s-%s-%s/initrd\n    options "root=UUID=x ro"\n}\n' \
+            "$3" "$4" "$up" "$3" "$SHA_B" "$SHA_A" "$3" "$SHA_B" "$SHA_A"
+        printf 'menuentry "NCZ-OS %s (Default) [%s]" {\n    loader /ncz/%s-%s-%s/vmlinuz\n    initrd /ncz/%s-%s-%s/initrd\n    icon /EFI/BOOT/themes/cygnus/os_ncz.png\n    options "root=UUID=x ro quiet"\n}\n' \
+            "$2" "$up" "$2" "$SHA_A" "$SHA_B" "$2" "$SHA_A" "$SHA_B"
+        printf 'menuentry "NCZ-OS Rescue [%s]" {\n    loader /ncz/%s-%s-%s/vmlinuz\n    initrd /ncz/%s-%s-%s/initrd\n    options "root=UUID=x ro single"\n}\n' \
+            "$up" "$3" "$SHA_B" "$SHA_A" "$3" "$SHA_B" "$SHA_A"
+    } > "$ESP/ncz/$1/menu.conf"
+}
+vacant() { mkdir -p "$ESP/ncz/$1"; printf '# Vacant NCZ menu slot.\n' > "$ESP/ncz/$1/menu.conf"; }
+mkdir -p "$ESP"; printf 'include ncz/a/menu.conf\ninclude ncz/b/menu.conf\ninclude themes/cygnus/theme.conf\n' > "$ESP/refind.conf"
+nczmenu a 7.4.0-t2-ncz 7.3.10-t2-ncz Stable; vacant b
+eq "ncz menu: the default entry of the active slot resolves to its kernel release" "$(dkval "$ESP/refind.conf")" "7.4.0-t2-ncz"
+vacant a; nczmenu b 7.3.10-t2-ncz 7.4.0-t2-ncz Edge
+eq "ncz menu: slot B is read when A is vacant (server default = stable line)" "$(dkval "$ESP/refind.conf")" "7.3.10-t2-ncz"
+nczmenu a 7.4.0-t2-ncz 7.3.10-t2-ncz Stable
+eq "ncz menu: with entries in both slots B is the active one, as in ncz-boot-refresh" "$(dkval "$ESP/refind.conf")" "7.3.10-t2-ncz"
+# the default path of the installed system (no override): EFI/BOOT below the mounted ESP
+mkdir -p "$CS/host-esp/EFI/BOOT"; cp -R "$ESP/." "$CS/host-esp/EFI/BOOT/"
+got=$(PATH="$CS/bin:$PATH" NCZ_GRUB_DEFAULT_CONF="$CS/grub.none" NCZ_KERNEL_LINES_LIB="$CS/kl.absent" bash -c '
+    eval "$(sed -n "/^default_kernel()/,/^}/p" "$0/ncz-cuda-setup")"
+    MODULES_ROOT=$1 default_kernel' "$CS" "$CS/modules")
+eq "ncz menu: found at EFI/BOOT of the mounted ESP without any override" "$got" "7.3.10-t2-ncz"
+rm -rf "$CS/host-esp"
+# is_boot_kernel is what the driver ladder asks: the menu default counts, the extra entry does not
+ibk() { # ibk KERNEL -> yes|no, with the running kernel fixed to $KV_A
+    PATH="$CS/bin:$PATH" NCZ_REFIND_CONF="$ESP/refind.conf" NCZ_GRUB_DEFAULT_CONF="$CS/grub.none" NCZ_KERNEL_LINES_LIB="$CS/kl.absent" bash -c '
+        eval "$(sed -n "/^default_kernel()/,/^}/p; /^is_boot_kernel()/,/^}/p" "$0/ncz-cuda-setup")"
+        MODULES_ROOT=$1; is_boot_kernel "$2" && echo yes || echo no' "$CS" "$CS/modules" "$1"
+}
+vacant b
+eq "ncz menu: a build failure for the menu's default kernel is a boot-kernel failure" "$(ibk 7.4.0-t2-ncz)" yes
+eq "ncz menu: ... and one for the extra (Stable) entry is not" "$(ibk 7.3.10-t2-ncz)" no
+# a default entry that does not load an /ncz/<release>-<sha>-<sha>/vmlinuz pair names no release,
+# and neither the other slot nor the contract file may answer for the menu that is booted
+sed -i "s#loader /ncz/7.4.0-t2-ncz-$SHA_A-$SHA_B/vmlinuz#loader /EFI/other/vmlinuz.efi#" "$ESP/ncz/a/menu.conf"
+KLF="$CS/KERNEL-LINES.fixture"
+printf '%s\n' LINES_SCHEMA=1 KVER_stable_amd64=7.3.10-t2-ncz KVER_next_amd64=7.4.0-t2-ncz \
+    KVER_stable_arm64=7.3.10-t2-ncz KVER_next_arm64=7.4.0-t2-ncz \
+    DEFAULT_LINE_desktop=next DEFAULT_LINE_server=stable > "$KLF"
+mkdir -p "$CS/modules/7.4.0-t2-ncz" "$CS/modules/7.3.10-t2-ncz"
+kl() { NCZ_KERNEL_LINES_LIB="$ROOT/build/lib/kernel-lines.sh" NCZ_KERNEL_LINES_FILE="$KLF" dkval "$@"; }
+eq "ncz menu: a default entry with a foreign loader names no kernel (nothing is guessed)" "$(kl "$ESP/refind.conf")" ""
+rm -rf "$CS/esp"
+# install time: the bootloader hook has not written a menu yet, so the two-line contract decides
+rm -f "$CS/etc/ncz/flavour" "$CS/cix-installer/BUILD_VARIANT"
+eq "contract: no boot menu yet -> the desktop default line (next) when that kernel is installed" "$(kl)" "7.4.0-t2-ncz"
+mkdir -p "$CS/cix-installer"; echo server > "$CS/cix-installer/BUILD_VARIANT"
+eq "contract: a server image variant selects the stable line" "$(kl)" "7.3.10-t2-ncz"
+mkdir -p "$CS/etc/ncz"; echo desktop > "$CS/etc/ncz/flavour"
+eq "contract: the flavor marker wins over the image variant" "$(kl)" "7.4.0-t2-ncz"
+rmdir "$CS/modules/7.4.0-t2-ncz"
+eq "contract: a default-line kernel that is not installed is not reported" "$(kl)" ""
+mkdir -p "$CS/modules/7.4.0-t2-ncz"
+eq "contract: without the accessor library nothing is guessed" "$(NCZ_KERNEL_LINES_LIB="$CS/kl.absent" dkval)" ""
+grubconf 'GRUB_DEFAULT="7.3.4-t2-ncz"'
+eq "contract: a configured GRUB default still wins over the contract" "$(kl "" "$CS/grub.conf")" "7.3.4-t2-ncz"
+rm -f "$CS/grub.conf" "$CS/etc/ncz/flavour" "$CS/cix-installer/BUILD_VARIANT" "$KLF"
+rmdir "$CS/modules/7.4.0-t2-ncz" "$CS/modules/7.3.10-t2-ncz" 2>/dev/null
 # the ASUS test laptop blast radius: the driver HAS a working module for an installed kernel, so even when
 # every offered version fails to build for the running kernel nothing may be removed or downgraded
 csconf turing-plus; STUB_NVVERS='615.71.10-1' cs run >/dev/null

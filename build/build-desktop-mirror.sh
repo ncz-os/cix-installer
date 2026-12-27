@@ -185,6 +185,17 @@ if grep -Eq '^[[:space:]]*google-chrome-stable([[:space:]]|$)' "$SEEDFILE"; then
     echo "  source: Google Chrome (pinned $(basename "$_chrome_pinned"), staged build input)"
 fi
 
+# Exact-pinned sid security updates (manifests/vendor-debs.tsv), served like Chrome.
+# shellcheck source=lib/sid-pin.sh
+. "$REPO/build/lib/sid-pin.sh"
+_sid_pins="$(ncz_sid_pins "$REPO" "$ARCH")" || exit 1
+if [ -n "$_sid_pins" ]; then
+    ncz_sid_fetch "$REPO" "$ARCH" "${NCZ_BASE_MIRROR_SNAPSHOT:-}" "$T/sid-local" || exit 1
+    ( cd "$T/sid-local" && apt-ftparchive packages . > Packages )
+    printf 'deb [arch=%s trusted=yes] file:%s ./\n' "$ARCH" "$T/sid-local" >> "$T/etc/apt/sources.list"
+    echo "  source: Debian sid, exact pins only ($(printf '%s\n' "$_sid_pins" | cut -f1,2 | tr '\t\n' '  '))"
+fi
+
 [ -f "$BUILDKITE_NCZ_KEY" ] || { echo "ERROR: $BUILDKITE_NCZ_KEY missing"; exit 1; }
 cp "$BUILDKITE_NCZ_KEY" "$T/etc/apt/keyrings/buildkite-ncz-apt-keyring.asc"
 chmod 0644 "$T/etc/apt/keyrings/buildkite-ncz-apt-keyring.asc"
@@ -233,6 +244,16 @@ if grep -Eq '^[[:space:]]*google-chrome-stable([[:space:]]|$)' "$SEEDFILE"; then
     echo "  google-chrome-stable candidate: $_chrome_ver (pinned, sha256-verified against manifests/vendor-debs.tsv)"
 fi
 
+# Each sid pin must be the candidate.  If forky has caught up, drop the row.
+while IFS=$'\t' read -r _n _v _rest; do
+    [ -n "$_n" ] || continue
+    _cand="$(apt-cache "${APTOPTS[@]}" policy "$_n" | awk '/Candidate:/ {print $2}')"
+    if [ "$_cand" != "$_v" ]; then
+        echo "ERROR: $_n candidate is '$_cand', the sid pin is $_v (drop the row if forky now provides it)" >&2
+        exit 1
+    fi
+done <<< "$_sid_pins"
+
 # all package names apt can see
 ALL_NAMES="$T/all-names"
 apt-cache "${APTOPTS[@]}" pkgnames 2>/dev/null | sort -u > "$ALL_NAMES"
@@ -278,6 +299,15 @@ else
     sort -u "$CLOSURE.acc" > "$CLOSURE"
     echo "  closure (union): $(wc -l < "$CLOSURE") packages; $bad seed(s) dropped as uninstallable"
 fi
+
+# The per-seed fallback above drops a seed it cannot install; a sid pin must
+# never leave the image that way.
+while IFS=$'\t' read -r _n _rest; do
+    [ -z "$_n" ] || grep -qxF "$_n" "$CLOSURE" || {
+        echo "ERROR: sid pin $_n is not in the resolved closure (unsatisfied dependency?)" >&2
+        exit 1
+    }
+done <<< "$_sid_pins"
 
 # Build a clean snapshot.  Keeping an incremental pool is unsafe across a
 # distribution pivot: packages downloaded from the former Ubuntu source had
@@ -359,6 +389,8 @@ ncz-singularity-desktop|$REPO/assets/cix-debs/ncz-singularity-desktop_*_${ARCH}.
 ncz-screensavers|$REPO/build/ncz-screensavers-out/ncz-screensavers_*_${ARCH}.deb|required
 ncz-boot-refresh|$REPO/build/ncz-boot-refresh-debs/ncz-boot-refresh_*_${ARCH}.deb|required
 ncz-boot-install|$REPO/build/ncz-boot-refresh-debs/ncz-boot-install_*_all.deb|required
+ncz-kernel-stable|$REPO/build/ncz-kernel-meta-debs/ncz-kernel-stable_*_${ARCH}.deb|required
+ncz-kernel-next|$REPO/build/ncz-kernel-meta-debs/ncz-kernel-next_*_${ARCH}.deb|required
 ncz-apt-policy|$REPO/build/ncz-apt-policy-deb/ncz-apt-policy_*_all.deb|required
 ncz-fixes|$REPO/build/ncz-fixes-deb/ncz-fixes_*_all.deb|required
 ncz-boot-fixes|$REPO/build/ncz-fixes-deb/ncz-boot-fixes_*_all.deb|required
@@ -403,6 +435,7 @@ printf '%s\n' "$NCZ_LOCAL_DEBS" | while IFS='|' read -r pkg glob req; do
                 echo "  ERROR: required local package missing; build the artifact first." >&2
                 echo "  ERROR: for patched libdrm, run: build/build-libdrm-debs.sh" >&2
                 echo "  ERROR: for ncz-apt-policy (manifests/install-extra.pkgs seed; arch-independent), run: build/build-ncz-apt-policy-deb.sh (make apt-policy-deb)" >&2
+                echo "  ERROR: for ncz-kernel-stable and ncz-kernel-next, run: build/build-ncz-kernel-meta-debs.sh ${ARCH} (make kernel-meta-debs)" >&2
             fi
             exit 1
         fi

@@ -1,8 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 ROOT=$(CDPATH='' cd -P -- "$(dirname "$0")/.." && pwd)
-W=${NCZ_TEST_WORK:-$ROOT/.advanced-partitioning-test}
-rm -rf "$W"
+W=$(mktemp -d "${NCZ_TEST_WORK:-${TMPDIR:-/tmp}}/advanced-partitioning.XXXXXXXX")
 mkdir -p "$W/bin" "$W/target/boot/efi" "$W/sys/block/vda/vda1" "$W/sys/block/vda/vda2" "$W/sys/block/vda/vda3" "$W/sys/block/vda/vda4"
 trap 'rm -rf "$W"' EXIT HUP INT TERM
 # If an external cleanup removes $W between checks, recreate the skeleton so
@@ -20,19 +19,23 @@ mkdir -p "$W/sys/block/vdb/vdb1"
 ln -s "$W/sys/block/vdb" "$W/sys/class-block/vdb"
 ln -s "$W/sys/block/vdb/vdb1" "$W/sys/class-block/vdb1"
 touch "$W/sys/block/vdb/vdb1/partition"
-# RESCUE_LIST lets a case present several labelled partitions; by default the
-# rescue partition is the fixture's vda3.
-cat > "$W/bin/blkid" <<'EOF'
+echo /dev/vda3 > "$W/ncz-rescue-device"
+cat > "$W/bin/udevadm" <<'EOF'
 #!/bin/sh
-case "$*" in
-  '-L NCZRESCUE')
-    [ "${RESCUE:-yes}" = yes ] || exit 0
-    if [ -n "${RESCUE_LIST:-}" ]; then
-      for _l in $RESCUE_LIST; do printf '%s\n' "$_l"; done
-    else echo /dev/vda3; fi ;;
-  '-s TYPE -o value /dev/vda3') echo "${RESCUE_TYPE:-ext4}" ;;
-  '-s TYPE -o value /dev/vda4') echo "${RESCUE_TYPE4:-ext4}" ;;
+case "$1" in
+    trigger) [ "$*" = "trigger --action=change --settle --sysname-match=vda3" ] || exit 1
+        [ "${STALE:-no}" = no ] || exit 1
+        touch "$NCZ_TMP/refreshed"; exit ;;
+    info) [ -f "$NCZ_TMP/refreshed" ] || exit 1
+        rm "$NCZ_TMP/refreshed" ;;
 esac
+[ "${RESCUE:-yes}" = yes ] || exit 1
+case "$*" in
+    *"/dev/vda3") echo "ID_FS_TYPE=${RESCUE_TYPE:-ext4}" ;;
+    *"/dev/vda4") echo "ID_FS_TYPE=xfs" ;;
+    *) exit 1 ;;
+esac
+echo "ID_FS_LABEL=${RESCUE_LABEL:-NCZRESCUE}"
 EOF
 cat > "$W/bin/blockdev" <<'EOF'
 #!/bin/sh
@@ -58,7 +61,7 @@ case "$2" in
     echo '/dev/vdb1 : start=2048, size=4096, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B' ;;
 esac
 EOF
-chmod +x "$W/bin/blkid" "$W/bin/blockdev" "$W/bin/sfdisk"
+chmod +x "$W/bin/udevadm" "$W/bin/blockdev" "$W/bin/sfdisk"
 cat > "$W/mounts" <<EOF
 /dev/vda2 $W/target ext4 rw 0 0
 /dev/vda1 $W/target/boot/efi vfat rw 0 0
@@ -94,14 +97,17 @@ sed -i "1s|/dev/vda2 $W/other ext4|/dev/vda2 $W/target ext4|" "$W/mounts"
 sed -i "2d" "$W/mounts"
 check 'missing ESP fails' 1
 echo "/dev/vda1 $W/target/boot/efi vfat rw 0 0" >> "$W/mounts"
+check 'failed rescue refresh fails' 1 STALE=yes
 check 'missing rescue fails' 1 RESCUE=no
 check 'size just under 4096 MB fails' 1 RESCUE_SIZE=4095999999
 check 'rescue of the wrong type fails' 1 RESCUE_TYPE=xfs
 check 'rescue of exactly 4096 MB passes' 0 RESCUE_SIZE=4096000000
-# A valid rescue partition is found even when another labelled partition is
-# listed first and does not qualify.
-check 'valid rescue found after an invalid one' 0 RESCUE_LIST="/dev/vda4 /dev/vda3" RESCUE_TYPE4=xfs
-check 'no qualifying rescue fails' 1 RESCUE_LIST="/dev/vda4" RESCUE_TYPE4=xfs
+check 'wrong rescue label fails' 1 RESCUE_LABEL=other
+echo /dev/vda4 > "$W/ncz-rescue-device"
+check 'wrong planned device fails even with a second suitable partition' 1
+: > "$W/ncz-rescue-device"
+check 'missing plan cannot use a matching filesystem label' 1
+echo /dev/vda3 > "$W/ncz-rescue-device"
 echo /dev/vda > "$W/ncz-media-disk"
 check 'installer medium disk selected fails' 1
 # A recorded medium disk whose /dev node is not present in sysfs proves the

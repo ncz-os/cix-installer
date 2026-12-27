@@ -128,7 +128,7 @@ ncz_apt_debian_overrides() {
     #    upstream source build). Publication is amd64 ONLY.
     #    NO 'libopenvino-*' wildcard: the artifact list is the actual
     #    selected CPackConfig names. The artifact is not ready yet; the
-    #    publisher and version gate decide when the deb ships. Skipping the
+    #    publisher and version gate decide when the deb ships. Bypassing the
     #    version gate to push a not-yet-built artifact is forbidden.
     for n in libopenvino-2026.4.1 libopenvino-intel-cpu-plugin-2026.4.1 \
              libopenvino-intel-gpu-plugin-2026.4.1 libopenvino-intel-npu-plugin-2026.4.1; do
@@ -161,7 +161,7 @@ ncz_apt_vendor_staged() { printf '%s\n' google-chrome-stable vivaldi-stable; }
 # the third-party t2-ubuntu-repo (Ubuntu-built). The 2026-10-15 policy pins the
 # whole $NCZ_APT_T2_HOST origin at -1 -- nothing from that host may win a
 # contest -- so this list is NO LONGER consulted by the pin text. It is
-# preserved as a reminder of the names that were once allowlisted, for any
+# preserved as a reminder of the names that used to be allowlisted, for any
 # downstream consumer that wants to know which names used to be T2-only.
 # Apple's applesmc-t2 / apple-bce etc. are the DKMS and daemon packages the
 # t2linux project ships; post-install/55-t2-firmware.sh still installs

@@ -198,6 +198,9 @@ cp "$REPO/build/build-kernel-debs.sh" "$KD/build/"; cp "$REPO/manifests/base.pin
 # the sandbox needs the lib and the contract too.
 cp "$REPO/build/lib/kernel-lines.sh" "$KD/build/lib/"
 cp "$REPO/assets/kernel/KERNEL-LINES" "$KD/assets/kernel/"
+# The sandbox stages r292, so its next line needs a revision at or above that.
+# The real next-line revision restarts at r1 with each new kernel series.
+sed -i 's/^\(PKG_next_arm64=.*+r\)[0-9]*$/\1304/' "$KD/assets/kernel/KERNEL-LINES"
 echo "r292-7.3.0-sky1-ncz-20261023" > "$KD/assets/kernel/mainline.release"
 kd_rev() { env -u BUILD_REV "$@" bash "$KD/build/build-kernel-debs.sh" --print-build-rev; }
 expect_rc "no deb-revision: BUILD_REV is the staged r292" 0 kd_rev
@@ -236,6 +239,9 @@ echo "=== 3c. the pinned revision's deb epoch does not follow base.pin ==="
 # kernel-pin FAIL).  The pinned r293 debs carry the 20261018T082309Z snapshot
 # epoch.  A revision whose debs are pinned must have a frozen epoch.
 mkdir -p "$KD/build/lib"; cp "$REPO/build/lib/reproducible.py" "$KD/build/lib/"
+# The frozen-epoch cases are about the real pinned revision, so restore the real
+# line contract and staged release name.
+cp "$REPO/assets/kernel/KERNEL-LINES" "$REPO/assets/kernel/mainline.release" "$KD/assets/kernel/"
 # The pinned arm64 image revision: one-kernel manifests pin linux-image-cixmini,
 # two-line manifests pin the versioned linux-image-<KVER> pair (KERNEL-LINES).
 # Accept either; the epoch-freeze rule is about the pinned packaging revision.
@@ -243,11 +249,14 @@ pinned_rev="$(python3 -I -c '
 import json, re, sys
 for d in json.load(open(sys.argv[1], encoding="utf-8"))["kernel_debs"]:
     f = d["file"].rsplit("/", 1)[-1]
-    m = re.match(r"^linux-image-[^_]+_([^_]+)_arm64\.deb$", f)
+    # one-kernel manifests pin linux-image-cixmini; two-line manifests pin both
+    # lines, and mainline.deb-revision is the next line
+    m = re.match(r"^linux-image-(?:cixmini|" + re.escape(sys.argv[2]) + r")_([^_]+)_arm64\.deb$", f)
     if m:
         r = re.search(r"\+(r[0-9]+)$", m.group(1))
         if r: print(r.group(1)); break
-' "$REPO/assets/kernel-manifest.json")"
+' "$REPO/assets/kernel-manifest.json" \
+    "$(sed -n 's/^KVER_next_arm64=//p' "$REPO/assets/kernel/KERNEL-LINES")")"
 [ -n "$pinned_rev" ] && ok "kernel-manifest.json pins an arm64 linux-image at $pinned_rev" \
     || bad "kernel-manifest.json pins no arm64 linux-image revision"
 printf '%s\n' "$pinned_rev" > "$KD/assets/kernel/mainline.deb-revision"

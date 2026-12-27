@@ -61,9 +61,11 @@ _seed_manifest_for() {
         sed 's/#.*//' "$manifest" | awk 'NF {print $1}'
     done
     # Optional: see build-forky-mirror.sh (EXTRA_SEED).
-    if [ -s "$ROOT/manifests/install-extra.pkgs" ]; then
-        sed 's/#.*//' "$ROOT/manifests/install-extra.pkgs" | awk 'NF {print $1}'
-    fi
+    for manifest in "$ROOT/manifests/install-extra.pkgs" "$ROOT/manifests/install-extra-$ARCH.pkgs"; do
+        if [ -s "$manifest" ]; then
+            sed 's/#.*//' "$manifest" | awk 'NF {print $1}'
+        fi
+    done
 } | LC_ALL=C sort -u > "$TMP/seed"
 
 # LC_ALL=C is load-bearing on all three. `sort` in a UTF-8 locale collates
@@ -83,6 +85,13 @@ LC_ALL=C comm -23 "$TMP/seed" "$TMP/have" > "$TMP/missing"
 if [ -s "$TMP/missing" ]; then
     echo "ERROR: $LABEL is missing explicit manifest package(s):" >&2
     sed 's/^/  /' "$TMP/missing" >&2
+    exit 1
+fi
+
+if [ "$ARCH" = amd64 ]; then
+    bash "$ROOT/build/verify-ncz-t2-fancontrol-deb.sh" "$MIRROR/pool/main" "$PKG_INDEX" >/dev/null
+elif grep -qxF ncz-t2-fancontrol "$TMP/have"; then
+    echo "ERROR: $LABEL contains ncz-t2-fancontrol on $ARCH" >&2
     exit 1
 fi
 

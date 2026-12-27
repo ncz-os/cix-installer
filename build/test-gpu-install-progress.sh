@@ -44,6 +44,16 @@ bad() { echo "FAIL  $1"; FAILS=$((FAILS + 1)); }
 check() { local name="$1"; shift; if "$@"; then ok "$name"; else bad "$name"; fi; }
 
 [ -f "$LIB" ] || { echo "FAIL  $LIB is missing"; exit 1; }
+# An NCZ-OS build host has its own component records in the paths the library
+# and run-all.sh read. Point both at an empty fixture, else the host's choice
+# (for example a server without the NVIDIA component) decides these cases.
+for _src in LIB RUNALL; do
+    _dst="$W/$(basename "${!_src}")"
+    sed -e "s#/usr/local/lib/cix-installer#$W/target/meta#g" -e "s#/etc/cix-installer#$W/target/etc#g" \
+        -e "s#/var/lib/cix-components#$W/target/var#g" "${!_src}" > "$_dst"
+    printf -v "$_src" '%s' "$_dst"
+done
+mkdir -p "$W/target/meta"
 
 # ------------------------------------------------------------ fixtures
 mk_pci() {  # mk_pci <dir> <vendor-hex>... (display-class devices)
@@ -300,7 +310,7 @@ check "late.sh bar uses hb_units_for with the run-all plan" \
 
 # ------------------------------------------------------------ 5. run-all end to end
 R="$W/runall"; mkdir -p "$R/hooks/lib" "$R/log" "$R/dkms" "$R/proc" "$R/meta"
-cp "$LIB" "$R/hooks/lib/"
+cp "$LIB" "$R/hooks/lib/gpu-progress.sh"
 cp "$SHIM" "$R/hooks/apt-progress-shim"
 cat > "$R/hooks/20-desktop.sh" <<'EOF'
 #!/bin/bash

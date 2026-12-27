@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    if ! getent group ncz-t2-fancontrol >/dev/null; then
+        addgroup --system ncz-t2-fancontrol
+    fi
+    # The installer enables the unit separately. Reload and restart an existing
+    # live service on upgrade so it immediately uses the restricted socket.
+    if [ -d /run/systemd/system ] && [ -n "${2:-}" ]; then
+        systemctl daemon-reload
+        if systemctl --quiet is-active t2-fancontrol.service; then
+            deb-systemd-invoke restart t2-fancontrol.service
+        fi
+    fi
+fi

@@ -135,6 +135,13 @@ pexpect "probe: summary counts failures" '^# module-abi-probe=modules:2 failed:2
 stubs "$T/s2" 0 'exit 0'
 out=$(probe "$T/s2" "$T/rt")
 pexpect "probe: clean loads pass" '^# module-abi-probe=modules:2 failed:0 skipped:0' "$out"
+tree "$T/rt-t2"
+mkdir -p "$T/rt-t2/kernel/drivers/staging/t2-apple"
+touch "$T/rt-t2/kernel/drivers/staging/t2-apple/t2gmux.ko.xz"
+out=$(probe "$T/s2" "$T/rt-t2")
+pexpect "probe: in-tree T2 module is loaded" '^# module-abi: t2gmux OK' "$out"
+pexpect "probe: runtime summary includes in-tree T2" '^# module-abi-probe=modules:3 failed:0 skipped:0' "$out"
+pexpect "probe: static gate gets only the out-of-tree count" '^# module-abi-probe-out-of-tree=2$' "$out"
 stubs "$T/s3" 0 '[ "$1" = panthor ] && { echo "modprobe: ERROR: could not insert '"'"'panthor'"'"': Operation not permitted" >&2; exit 1; }; exit 0'
 out=$(probe "$T/s3" "$T/rt")
 pexpect "probe: module_blacklist= is a skip, not a failure" '^# module-abi: panthor SKIP blacklisted.*' "$out"

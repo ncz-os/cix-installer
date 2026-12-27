@@ -91,6 +91,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/build/lib/reproducible.sh"
 # shellcheck source=/dev/null
 . "$ROOT/build/lib/priv.sh"
+# shellcheck source=/dev/null
+. "$ROOT/build/lib/ncz-container.sh"
 . "$ROOT/build/lib/ncz-site.sh"
 . "$ROOT/build/lib/pin-coherence-gate.sh"
 . "$ROOT/build/lib/kernel-lines.sh"
@@ -556,19 +558,26 @@ run_arch_remote() {
         esac
         printf -v remote_env 'NCZ_VARIANT=converged NCZ_DESKTOP_PAYLOAD_BASE_URL=%q ' "$NCZ_DESKTOP_PAYLOAD_BASE_URL"
     fi
+    local var
+    for var in NCZ_VARIANT NCZ_DESKTOP_PAYLOAD NCZ_DESKTOP_PAYLOAD_BASE_URL NCZ_SERVER_PAYLOAD NCZ_PAYLOAD_BASE_URL NCZ_EXPECT_RELEASE; do
+        [ -n "${!var:-}" ] || continue
+        export "$var"
+        printf -v remote_env '%s%s=%q ' "$remote_env" "$var" "${!var}"
+    done
+    : >"$log" || return 1
     if [ -n "${NCZ_ORCH_CMD:-}" ]; then
         local cmd="$NCZ_ORCH_CMD"
         cmd="${cmd//\{arch\}/$arch}"; cmd="${cmd//\{host\}/$host}"
         cmd="${cmd//\{run_dir\}/$run_dir}"; cmd="${cmd//\{log\}/$log}"
         cmd="${cmd//\{args\}/$*}"
-        ( eval "$cmd" ) >>"$log" 2>&1
-        return $?
+        ( eval "$cmd" ) >>"$log" 2>&1 || return $?
+    else
+        local remote_root="${NCZ_REMOTE_ROOT:-$ROOT}"
+        local child="--arch $arch --run-dir '$run_dir' $*"
+        ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" \
+            "cd '$remote_root' && ${remote_env}bash build/build-image.sh $child" >>"$log" 2>&1 || return $?
     fi
-    local remote_root="${NCZ_REMOTE_ROOT:-$ROOT}"
-    local child="--arch $arch --run-dir '$run_dir' $*"
-    ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" \
-        "cd '$remote_root' && ${remote_env}bash build/build-image.sh $child" >>"$log" 2>&1
-    return $?
+    grep -Fxq "NCZ verified $arch $NCZ_VARIANT $NCZ_EXPECT_RELEASE" "$log"
 }
 
 run_both() {
@@ -586,7 +595,11 @@ run_both() {
     fi
     mkdir -p "$base_run"
     ncz_info "both-arch build: amd64@$h64  arm64@$hA  run=$base_run"
-    local p64 pA rc64 rcA
+    local p64 pA rc64 rcA commit pin
+    ncz_repro_init "$ROOT" || return 4
+    commit=$(git -C "$ROOT" rev-parse HEAD) || return 4
+    pin=$(ncz_pin_digest) || return 4
+    export NCZ_EXPECT_RELEASE="$commit/$pin"
     run_arch_remote amd64 "$h64" "$base_run" "$base_run/amd64.log" "$@" & p64=$!
     run_arch_remote arm64 "$hA" "$base_run" "$base_run/arm64.log" "$@" & pA=$!
     wait "$p64"; rc64=$?
@@ -596,7 +609,7 @@ run_both() {
         echo "  amd64@$h64 : rc=$rc64  log=$base_run/amd64.log"
         echo "  arm64@$hA : rc=$rcA  log=$base_run/arm64.log"
         if [ "$rc64" = 0 ] && [ "$rcA" = 0 ]; then echo "  RESULT: BOTH PASS"; else echo "  RESULT: FAIL (amd64=$rc64 arm64=$rcA)"; fi
-    } | tee "$base_run/SUMMARY.txt"
+    } | tee "$base_run/SUMMARY.txt" || return 1
     [ "$rc64" = 0 ] && [ "$rcA" = 0 ] && return 0
     return 1
 }
@@ -669,6 +682,10 @@ if [ -z "$GIT_SHA" ]; then
     exit 4
 fi
 PIN_DIGEST="$(ncz_pin_digest)" || exit 4
+if [ -n "${NCZ_EXPECT_RELEASE:-}" ] && [ "$GIT_FULL/$PIN_DIGEST" != "$NCZ_EXPECT_RELEASE" ]; then
+    ncz_err "checkout or base pin differs from the two-host release"
+    exit 4
+fi
 SUBSTRATE_SHA="$(make -C "$ROOT" --no-print-directory -s print-substrate-sha ARCH="$ARCH" | tr -d '[:space:]')"
 if [ -z "$SUBSTRATE_SHA" ]; then
     echo "build-image.sh: no substrate pin for $ARCH (make print-substrate-sha empty)" >&2
@@ -708,6 +725,11 @@ export TMPDIR="$RUN_DIR/tmp"
 NCZ_BUILD_LOCK="${NCZ_BUILD_LOCK:-$(dirname "$RUN_DIR")/.ncz-build.lock}"
 export NCZ_BUILD_LOCK NCZ_BUILD_LOCK_OWNER="$$"
 if [ "$DRY_RUN" != 1 ]; then
+    # The checkout contains shared staging paths even with separate run roots.
+    # NFS exclusive locks need a writable descriptor. Leave this inode in
+    # place across builds so every contender locks the same file.
+    exec {checkout_lock}<>"$ROOT/.ncz-checkout.lock" || exit 3
+    flock -n "$checkout_lock" || { ncz_err "checkout is busy"; exit 3; }
     # Atomic acquisition via noclobber (O_EXCL): the redirect fails if the file
     # already exists, so two concurrent builds cannot both win (code review
     # 2026-10-10: the previous check-then-write was racy).
@@ -726,7 +748,23 @@ if [ "$DRY_RUN" != 1 ]; then
             exit 3
         fi
     fi
-    trap 'rm -f "$NCZ_BUILD_LOCK" 2>/dev/null || true' EXIT
+    # Remove only the host PID file. Unlock the checkout even if a helper outlives us.
+    trap 'rm -f "$NCZ_BUILD_LOCK" 2>/dev/null || true; flock -u "$checkout_lock"' EXIT
+fi
+
+# Build-container lifecycle (2026-12-21 orphan incident: a dead build left a
+# random-named imagebuild container burning a core for days). NCZ_BUILD_PID is
+# the owner recorded on every container label (subshell stage bodies inherit
+# it); the state file lets the MAIN shell stop the live container when the
+# signal hits it instead of the stage subshell. The reaper runs after the
+# lock is held (a concurrent build under a DIFFERENT lock file is still
+# protected by the reaper's live-owner check: it only stops containers whose
+# owner pid is gone or whose run dir is gone).
+if [ "$DRY_RUN" != 1 ]; then
+    export NCZ_BUILD_PID="$$"
+    export NCZ_CONTAINER_STATE_FILE="$RUN_DIR/.ncz-active-container"
+    ncz_container_arm_main_cleanup
+    ncz_container_reap_stale ncz_sudo podman
 fi
 
 RUN_PIN="$RUN_DIR/run.pin"
@@ -754,7 +792,20 @@ done
 export NCZ_KVER_STABLE NCZ_KVER_NEXT NCZ_KVER_DEFAULT NCZ_KVER_INSTALLER NCZ_KVER_RECOVERY
 KVER="$NCZ_KVER_DEFAULT"
 echo "build-image.sh: kernels stable=$NCZ_KVER_STABLE next=$NCZ_KVER_NEXT default=$NCZ_KVER_DEFAULT installer=$NCZ_KVER_INSTALLER recovery=$NCZ_KVER_RECOVERY"
-ncz_pin_arch_file "$RUN_PIN" "$ARCH" "$SUBSTRATE_SHA" "" "$KVER" "" || exit 4
+ncz_pin_arch_file "$RUN_PIN.new" "$ARCH" "$SUBSTRATE_SHA" "" "$KVER" "" || exit 4
+if [ -e "$RUN_PIN" ]; then
+    if ! cmp -s "$RUN_PIN" "$RUN_PIN.new"; then
+        rm -f "$RUN_PIN.new"
+        ncz_err "run pin mismatch in $RUN_PIN, select a fresh --run-dir"
+        exit 4
+    fi
+    rm -f "$RUN_PIN.new"
+else
+    mv "$RUN_PIN.new" "$RUN_PIN" || exit 4
+fi
+run_evidence() {
+    python3 -I "$ROOT/build/run-evidence.py" "$1" "$RUN_DIR" "${@:2}"
+}
 # arm64 only: generate the build-local assets/kernel/mainline link before
 # anything reads it (the amd64 two-line contract lives in KERNEL-LINES and is
 # staged by build/stage-amd64-kernel.sh; arm64 keeps its single-kernel Sky1
@@ -844,6 +895,10 @@ ncz_container_run() {
     # the command; run_stage is the single writer of the stage log.
     local line="$1"
     if [ "$USE_CONTAINER" != "1" ]; then
+        # No container on this path; drop any stale tracking (e.g. a stage
+        # that failed before untracking -- the build aborts anyway, but a
+        # stale state file must never name a container for the main shell).
+        ncz_container_untrack
         ( cd "$ROOT" && for kv in "${NCZ_CRUN_HOSTENV[@]}"; do export "${kv?}"; done
           bash -lc "$line" ) 2>&1
         return "${PIPESTATUS[0]}"
@@ -863,6 +918,24 @@ ncz_container_run() {
     # variable this line sets, so the two cannot disagree.
     export NCZ_CHOWN_BACK="${NCZ_CHOWN_BACK:-$invoker}"
     ncz_trap_chown_back "$ROOT" "$RUN_DIR"
+    # Deterministic name + ownership labels + parent-side trap (2026-12-21:
+    # random-named containers outlived their builds for days). Tracked AFTER
+    # the chown-back install so the EXIT chain order is fixed: container
+    # cleanup first, then the chown. NCZ_CRUN_STAGE names the stage (callers
+    # set it); an empty name gets the generic ceiling, same as the /dev gate.
+    local stage="${NCZ_CRUN_STAGE:-run}"
+    local cname; cname="$(ncz_container_name "$ARCH" "$stage")"
+    local -a clabels=()
+    ncz_container_label_args clabels "$ARCH" "$stage" "$RUN_DIR"
+    ncz_container_preclean ncz_sudo podman -- "$cname" || {
+        local preclean_rc=$?
+        ncz_container_untrack
+        return "$preclean_rc"
+    }
+    # Publish the name before running Podman so parent cleanup covers startup.
+    ncz_container_track ncz_sudo podman -- "$cname"
+    local -a tprefix=()
+    ncz_container_timeout_prefix tprefix "$(ncz_container_stage_timeout "$stage")"
     local ks; ks="$(ncz_kernel_staging_dir || true)"
     # NG-NC-03: the bind set comes from the single builder above.  The stage
     # name arrives in NCZ_CRUN_STAGE (callers set it); an empty name gets the
@@ -918,11 +991,20 @@ ncz_container_run() {
     local kv
     while IFS= read -r kv; do renv+=(-e "$kv"); done < <(ncz_repro_env_assignments "$ARCH")
     [ "${#NCZ_CRUN_ENV[@]}" -gt 0 ] && renv+=("${NCZ_CRUN_ENV[@]}")
-    ncz_sudo podman run --rm --privileged --net=host "${mounts[@]}" \
+    # The privilege wrapper runs timeout and its Podman child as the same user.
+    # Stop the container after the CLI returns, including on a timeout.
+    local rc=0
+    ncz_sudo "${tprefix[@]}" podman run --rm --name "$cname" "${clabels[@]}" \
+        --privileged --net=host "${mounts[@]}" \
         -w /work/cix-installer "${renv[@]}" \
         "$NCZ_IMAGEBUILD_TAG" \
-        bash -lc "git config --global --add safe.directory '*'; $line" 2>&1
-    return "${PIPESTATUS[0]}"
+        bash -lc "git config --global --add safe.directory '*'; $line" 2>&1 || rc=$?
+    ncz_container_stop_tracked
+    if [ "$rc" = 124 ] && [ "${#tprefix[@]}" -gt 0 ]; then
+        printf '[%s] ERROR: container run exited 124 with a %ss ceiling (NCZ_CRUN_TIMEOUT)\n' \
+            "$stage" "${tprefix[-1]}" >&2
+    fi
+    return "$rc"
 }
 
 # ---------------------------------------------------------------------------
@@ -972,13 +1054,16 @@ run_stage() {
         rerun)
             ncz_log "RERUN [$name] (mandatory suite re-run before --resume-from ${RESUME_FROM})" ;;
     esac
-    if [ "$NCZ_VARIANT" = converged ]; then
-        # Do not leave a previous PASS consumable if a retry fails or stops.
-        case "$name" in
-            provenance-gate) rm -f "$RUN_DIR/provenance.result" || return 1 ;;
-            secret-scan|sbom-gate|kvm-gate) rm -f "$RUN_DIR/$name.result" || return 1 ;;
-        esac
-    fi
+    local evidence=""
+    case "$name" in
+        image)
+            rm -f "$RUN_DIR"/{provenance,secret-scan,sbom-gate,kvm-gate}.result || return 1
+            evidence=seal ;;
+        provenance-gate|secret-scan|sbom-gate|kvm-gate)
+            evidence=${name%provenance-gate}
+            [ -n "$evidence" ] || evidence=provenance
+            rm -f "$RUN_DIR/$evidence.result" || return 1 ;;
+    esac
     local t0; t0="$(date -u +%s)"
     # A stage log is a RESULT, not a history.  The stage body is piped through
     # `tee -a`, so a re-run in the same --run-dir used to append to the previous
@@ -987,15 +1072,15 @@ run_stage() {
     # stage start so the file always describes THIS attempt; the run-level log the
     # caller redirects keeps the narration, and stages.tsv keeps every attempt's
     # verdict.
-    : > "$log"
+    : > "$log" || return 1
     ncz_log "BEGIN [$name] log=$log"
-    local rc=0
+    local rc=0 log_rc=0
     if [ -n "${NCZ_TEST_STAGE_CMD:-}" ]; then
         # Test-only hook (build/test-build-image.sh): run a fake stage command so
         # the stage ORDER and the abort-on-failure behaviour can be asserted
         # without a real build.  ${stage} expands to the stage name.
         local line="${NCZ_TEST_STAGE_CMD//\{stage\}/$name}"
-        ( set -o pipefail; eval "$line" ) 2>&1 | tee -a "$log"; rc="${PIPESTATUS[0]}"
+        ( set -o pipefail; eval "$line" ) 2>&1 | tee -a "$log"; rc="${PIPESTATUS[0]}" log_rc="${PIPESTATUS[1]}"
     else
         # Test-only hook (build/test-build-image.sh): record a named stage
         # without executing its body -- used by the passing-suites run in
@@ -1011,12 +1096,16 @@ run_stage() {
             case "$name" in
                 layers|image|secret-scan|provenance-gate|sbom-gate|kvm-gate|receipt|archive)
                     echo "[$name] test skip (NCZ_TEST_STAGE_SKIP) -- body not executed" | tee -a "$log"
-                    rc=0 ;;
-                *) ( set -o pipefail; "$fn" "$log" ) 2>&1 | tee -a "$log"; rc="${PIPESTATUS[0]}" ;;
+                    rc=$? ;;
+                *) ( set -o pipefail; "$fn" "$log" ) 2>&1 | tee -a "$log"; rc="${PIPESTATUS[0]}" log_rc="${PIPESTATUS[1]}" ;;
             esac
         else
-            ( set -o pipefail; "$fn" "$log" ) 2>&1 | tee -a "$log"; rc="${PIPESTATUS[0]}"
+            ( set -o pipefail; "$fn" "$log" ) 2>&1 | tee -a "$log"; rc="${PIPESTATUS[0]}" log_rc="${PIPESTATUS[1]}"
         fi
+    fi
+    if [ "$rc" = 0 ]; then rc=$log_rc; fi
+    if [ "$rc" = 0 ] && [ -n "$evidence" ] && [ -z "${NCZ_TEST_STAGE_CMD:-}${NCZ_TEST_STAGE_SKIP:-}" ]; then
+        run_evidence "$evidence" || rc=1
     fi
     # M10: every stage that RAN -- container or not -- is audited for uid-0
     # files, before its verdict is recorded.  This runs whatever the stage's own
@@ -1235,7 +1324,11 @@ stage_preflight() {
     if [ -e /dev/kvm ]; then
         if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then say "/dev/kvm readable"; else say "WARN: /dev/kvm not directly rw; the KVM gate will run as root"; fi
     else
-        say "WARN: /dev/kvm absent; the KVM gate will fall back to TCG (slow)"
+        if [ -n "$(ncz_site_value NCZ_GATE_QEMU_ACCEL gate-qemu-accel)" ]; then
+            say "/dev/kvm absent; the KVM gate uses the declared QEMU launcher ($(ncz_site_value NCZ_GATE_QEMU_ACCEL gate-qemu-accel))"
+        else
+            say "WARN: /dev/kvm absent; the KVM gate will fall back to TCG (slow)"
+        fi
     fi
 
     if [ "$fail" != 0 ]; then
@@ -1890,7 +1983,16 @@ stage_layers() {
     # requires TMPDIR to be BENEATH the repo root (build-base-rootfs.sh) so the
     # scratch dir can be bind-mounted into the container.  The run-dir TMPDIR
     # (outside the tree) is fine for every other stage; override it here.
-    local ltmp="$ROOT/build/.ncz-tmp"
+    # A recreated run directory must not inherit its predecessor's layers.
+    # Keep the run ID on resume, but require a fresh comparison this invocation.
+    local run_key ltmp attempt
+    attempt=$(cat /proc/sys/kernel/random/uuid) || return 1
+    if [ ! -e "$RUN_DIR/layer-run.id" ]; then
+        printf '%s\n' "$attempt" > "$RUN_DIR/layer-run.id" || return 1
+    fi
+    read -r run_key < "$RUN_DIR/layer-run.id" || return 1
+    [[ $run_key =~ ^[0-9a-f-]{36}$ ]] || return 1
+    ltmp="$ROOT/build/.ncz-tmp/$ARCH-$run_key"
     mkdir -p "$ltmp"
     # Pick up the refresh-sources outputs.  On a normal run they are already in
     # the environment; on a --resume-from layers run the exporting stage was
@@ -1948,7 +2050,7 @@ stage_layers() {
     # not rootless). It must run on the host, never nested in the container
     # (arm64 report #4). The layer plan (NCZ_LAYER_PLAN) decides reuse/rebuild.
     local layers_rc=0
-    ncz_sudo_bash "cd '$ROOT' && TMPDIR='$ltmp' NCZ_TARGET_ARCH='$ARCH' NCZ_LAYER_PLAN='$NCZ_LAYER_PLAN'$postcheck_env$envs bash build/build-squashfs-layers.sh all"
+    ncz_sudo_bash "cd '$ROOT' && TMPDIR='$ltmp' WORK='$ltmp/work' OUT='$LAYERS_DIR' NCZ_LAYER_RUN='$run_key' NCZ_LAYER_ATTEMPT='$attempt' NCZ_TARGET_ARCH='$ARCH' NCZ_LAYER_PLAN='$NCZ_LAYER_PLAN'$postcheck_env$envs bash build/build-squashfs-layers.sh all"
     layers_rc="${PIPESTATUS[0]}"
     if [ "$layers_rc" != 0 ]; then
         return "$layers_rc"
@@ -1984,7 +2086,10 @@ stage_layers() {
                 ;;
         esac
         [ -n "${NCZ_SINGULARITY_PREBUILT_DEB:-}" ] && ca+=(--payload-deb "$NCZ_SINGULARITY_PREBUILT_DEB")
-        [ -n "$prev" ] && ca+=(--prev "$prev")
+        prev="$LAYERS_DIR/.previous/$l.squashfs"
+        if [ -s "$prev" ] && grep -Fxq "$ARCH $run_key $attempt" "$prev.owner" 2>/dev/null; then
+            ca+=(--prev "$prev")
+        fi
         # overlay deltas: the layers under them (nearest first)
         case "$l" in
             desktop)        ca+=(--lower "$LAYERS_DIR/base.squashfs") ;;
@@ -1997,7 +2102,6 @@ stage_layers() {
             ncz_err "[layers]   findings: $RUN_DIR/layer-checks.tsv (layer=$l)"
             return "$crc"
         fi
-        prev="$sq"
     done
     { printf 'stage=layers-postcheck\nresult=PASS\narch=%s\nat=%s\nlayers=%s\n' \
         "$ARCH" "$(date -u +%s)" "$(tr '\n' ',' < "$chain")"; } > "$RUN_DIR/layers-postcheck.result"
@@ -2234,6 +2338,13 @@ ncz_record_converged_payload() {
 }
 
 stage_image() {
+    local layer
+    for layer in base desktop hotfix; do
+        if [ "$layer" = hotfix ] && [ ! -e "$LAYERS_DIR/desktop-hotfix.squashfs" ]; then continue; fi
+        if [ "$NCZ_VARIANT" = server ] && [ "$layer" != base ]; then continue; fi
+        python3 -I "$LAYERPLAN_PY" check --layer "$layer" --arch "$ARCH" --root "$ROOT" \
+            --pin "$NCZ_PIN_FILE" --layers-dir "$LAYERS_DIR" || { echo "invalid layer stamp for $layer" >&2; return 1; }
+    done
     local log="$1"
     if [ "$NCZ_VARIANT" = converged ]; then
         ncz_reset_converged_results || return 1
@@ -2562,6 +2673,7 @@ stage_sbom_gate() {
 ncz_require_payload_published() {
     local result="$RUN_DIR/payload.result" base
     [ "${NCZ_VARIANT:-}" = server ] && [ "${NCZ_SERVER_PAYLOAD:-online}" = medium ] && return 0
+    [ "${NCZ_VARIANT:-}" = desktop ] && [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = medium ] && return 0
     base="$(sed -n 's/^base_url=//p' "$result" 2>/dev/null | head -1)"
     if [ -z "$base" ]; then
         echo "[kvm-gate] FAIL: no base_url in $result; cannot prove the payload is published" >&2
@@ -2622,7 +2734,9 @@ stage_kvm_gate() {
         ncz_sudo_bash "ARCH=$ARCH TMPDIR='$RUN_DIR/tmp' HOME='$HOME' NCZ_CHOWN_BACK='$invoker' NCZ_PYTE_PYTHON='${NCZ_PYTE_PYTHON:-$pyvenv/bin/python}' NCZ_GATE_SERVER_ONLINE='${NCZ_GATE_SERVER_ONLINE:-}' NCZ_UI_CHECK_SECS='${NCZ_UI_CHECK_SECS:-}' NCZ_GATE_PROFILE='${NCZ_GATE_PROFILE:-}' NCZ_UI_CHECK_PROFILE='${NCZ_UI_CHECK_PROFILE:-}' bash build/kvm-install-gate-gpt.sh '$img' '$work'" 2>&1 )"
     local rc=$?
     printf '%s\n' "$gate_out"
-    [ "$rc" = 0 ] && grep -q 'GATE PASS' <<<"$gate_out" || return "$rc"
+    [ "$rc" = 0 ] || return "$rc"
+    grep -q '^GATE PASS (phase 1+2):' <<<"$gate_out" &&
+        grep -q '^[[:space:]]*UI CHECK PASS ' <<<"$gate_out" || return 1
     # Default-kernel gate (operator 2026-11-12 01:35Z item 3): FAIL unless the
     # boot evidence in this run proves the image default kernel is the 7.3.4
     # kernel named in assets/kernel/default-kernel.json (one source of truth).
@@ -2650,19 +2764,21 @@ stage_kvm_gate() {
         echo "[kvm-gate] FAIL: an install-option set failed (see $work-options/matrix.tsv)" >&2
         return 1
     fi
+    local digest
+    digest=$(sha256sum "$img") || return 1
     { printf 'gate=kvm\nresult=PASS\nui=PASS\noptions=%s\nimage=%s\nsha256=%s\nat=%s\n' \
-        "$(echo "$sets" | tr ' ' ',')" "$img" "$(sha256sum "$img" | awk '{print $1}')" "$(date -u +%s)"; } > "$RUN_DIR/kvm-gate.result"
-    return 0
+        "$(echo "$sets" | tr ' ' ',')" "$img" "${digest%% *}" "$(date -u +%s)"; } > "$RUN_DIR/kvm-gate.result"
 }
 
 # Each profile gets the standard gate evidence layout under its own run
 # directory. Both boots start with the same image and payload bytes.
 # shellcheck disable=SC2329 # called from the dynamically dispatched KVM stage
 stage_kvm_gate_converged() {
-    local img="$1" work="$2" invoker="$3" python="$4" profile run log digest components
+    local img="$1" work="$2" invoker="$3" python="$4" profile run log digest components fs
     printf 'gate=kvm\nvariant=converged\nresult=FAIL\n' > "$RUN_DIR/kvm-gate.result"
-    for profile in desktop server; do
-        run="$work/$profile"
+    for fs in ext4 btrfs; do
+      for profile in desktop server; do
+        run="$work/$fs/$profile"
         mkdir -p "$run/logs" || return 1
         log="$run/logs/kvm-install.log"
         components=rescue-partition
@@ -2670,7 +2786,7 @@ stage_kvm_gate_converged() {
         ncz_sudo_bash 'exec "$@"' gate env "ARCH=$ARCH" "TMPDIR=$RUN_DIR/tmp" "HOME=$HOME" \
             "NCZ_CHOWN_BACK=$invoker" "NCZ_PYTE_PYTHON=$python" "NCZ_GATE_PROFILE=$profile" \
             "NCZ_UI_CHECK_PROFILE=$profile" "NCZ_GATE_PROFILE_PAYLOAD=$MAGNETAR_DIR" \
-            "NCZ_GATE_COMPONENTS=$components" NCZ_GATE_FS=ext4 NCZ_GATE_UI_CHECK=1 NCZ_SKIP_UI_CHECK=0 \
+            "DISK_GB=${DISK_GB:-64}" "NCZ_GATE_COMPONENTS=$components" "NCZ_GATE_FS=$fs" NCZ_GATE_UI_CHECK=1 NCZ_SKIP_UI_CHECK=0 \
             "NCZ_UI_CHECK_SECS=${NCZ_UI_CHECK_SECS:-}" \
             bash "$ROOT/build/kvm-install-gate-gpt.sh" "$img" "$run/kvm-gate" > "$log" 2>&1 || {
             cat "$log"; return 1
@@ -2679,9 +2795,25 @@ stage_kvm_gate_converged() {
         grep -q '^GATE PASS ' "$log" && grep -q 'UI CHECK PASS' "$log" || return 1
         bash "$ROOT/build/check-default-kernel.sh" --arch "$ARCH" --flavour "$profile" --run-dir "$run" || return 1
         bash "$ROOT/build/check-t2-dkms-modules.sh" --arch "$ARCH" --run-dir "$run" || return 1
+      done
     done
+    # Reinstall over the ext4 desktop system installed above, on NVMe. An empty
+    # target disk cannot show an erase that fails on a used one.
+    run="$work/reinstall/desktop"
+    mkdir -p "$run/logs" || return 1
+    log="$run/logs/kvm-install.log"
+    ncz_sudo_bash 'exec "$@"' gate env "ARCH=$ARCH" "TMPDIR=$RUN_DIR/tmp" "HOME=$HOME" \
+        "NCZ_CHOWN_BACK=$invoker" "NCZ_PYTE_PYTHON=$python" NCZ_GATE_PROFILE=desktop \
+        NCZ_UI_CHECK_PROFILE=desktop "NCZ_GATE_PROFILE_PAYLOAD=$MAGNETAR_DIR" \
+        NCZ_GATE_COMPONENTS=desktop,mgmt-container,rescue-partition NCZ_GATE_FS=btrfs \
+        "NCZ_GATE_REINSTALL_FROM=$work/ext4/desktop/kvm-gate/target.qcow2" NCZ_GATE_UI_CHECK=0 \
+        bash "$ROOT/build/kvm-install-gate-gpt.sh" "$img" "$run/kvm-gate" > "$log" 2>&1 || {
+        cat "$log"; return 1
+    }
+    cat "$log"
+    grep -q '^GATE PASS ' "$log" && grep -q '^  reinstall: old ESP, rescue and root cleared' "$log" || return 1
     digest="$(sha256sum "$img")" || return 1
-    printf 'gate=kvm\nresult=PASS\nvariant=converged\nprofiles=desktop,server\ndesktop=PASS\nserver=PASS\nui=PASS\nimage=%s\nsha256=%s\nat=%s\n' \
+    printf 'gate=kvm\nresult=PASS\nreinstall=PASS\nvariant=converged\nprofiles=desktop,server\nfilesystems=ext4,btrfs\ndesktop=PASS\nserver=PASS\nui=PASS\nimage=%s\nsha256=%s\nat=%s\n' \
         "$img" "${digest%% *}" "$(date -u +%s)" > "$RUN_DIR/kvm-gate.result"
 }
 
@@ -2711,6 +2843,12 @@ stage_kvm_gate_server() {
         fi
     else
         sets="${NCZ_KVM_GATE_SERVER_SETS:-server server-offline-negative}"
+        for required in server server-offline-negative; do
+            printf '%s\n' "$sets" | tr '[:space:]' '\n' | grep -Fx "$required" >/dev/null || {
+                echo "[kvm-gate] FAIL: missing required server set $required" >&2
+                return 1
+            }
+        done
         assets="$MAGNETAR_DIR/ncz-assets-$ARCH.tar.gz"; pool="$MAGNETAR_DIR/ncz-pool-$ARCH.tar.gz"
         if [ ! -f "$MAGNETAR_DIR/base.squashfs" ] || [ ! -f "$assets" ] || [ ! -f "$pool" ]; then
             echo "[kvm-gate] FAIL: Magnetar payload missing in $MAGNETAR_DIR (run the image stage)" >&2
@@ -2726,9 +2864,10 @@ stage_kvm_gate_server() {
         echo "[kvm-gate] FAIL: a Magnetar server set failed (see $work-options/matrix.tsv)" >&2
         return 1
     fi
-    { printf 'gate=kvm\nresult=PASS\nvariant=server\nui=server\noptions=%s\nimage=%s\nsha256=%s\nat=%s\n' \
-        "$(echo "$sets" | tr ' ' ',')" "$img" "$(sha256sum "$img" | awk '{print $1}')" "$(date -u +%s)"; } > "$RUN_DIR/kvm-gate.result"
-    return 0
+    local digest
+    digest=$(sha256sum "$img") || return 1
+    { printf 'gate=kvm\nresult=PASS\nvariant=server\nui=PASS\noptions=%s\nimage=%s\nsha256=%s\nat=%s\n' \
+        "$(echo "$sets" | tr ' ' ',')" "$img" "${digest%% *}" "$(date -u +%s)"; } > "$RUN_DIR/kvm-gate.result"
 }
 
 # ---------------------------------------------------------------------------
@@ -2767,15 +2906,23 @@ stage_provenance_gate() {
                 srvargs="--variant server --server-payload '$MAGNETAR_DIR'"
             ;;
     esac
+    local rc log_rc
     ncz_sudo_bash "cd '$ROOT' && NCZ_CHOWN_BACK='$invoker' bash build/check-forky-provenance.sh --image '$img' \
-        --work '$work' --index-dir '$idx' --fetch-index $srvargs"
-    local rc="${PIPESTATUS[0]}"
+        --work '$work' --index-dir '$idx' --fetch-index $srvargs" | tee "$work/inventory.log"
+    rc="${PIPESTATUS[0]}" log_rc="${PIPESTATUS[1]}"
+    if [ "$rc" = 0 ]; then rc=$log_rc; fi
     if [ "$rc" = 0 ]; then
-        { printf 'gate=provenance\nresult=PASS\none_kernel=PASS\nimage=%s\nat=%s\n' "$img" "$(date -u +%s)"
-          [ "$NCZ_VARIANT" = server ] && printf 'variant=server\npayload_dir=%s\n' "$MAGNETAR_DIR"
-          [ "$NCZ_VARIANT" = converged ] && printf 'variant=converged\npayload_mode=online\npayload_dir=%s\n' "$MAGNETAR_DIR"
-          [ "$NCZ_VARIANT" = desktop ] && [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ] && \
-              printf 'variant=desktop\npayload_mode=online\npayload_dir=%s\n' "$MAGNETAR_DIR"; } > "$RUN_DIR/provenance.result"
+        grep -Fxq "NCZ kernel inventory PASS $ARCH" "$work/inventory.log" || return 1
+        {
+            printf 'gate=provenance\nresult=PASS\none_kernel=PASS\nimage=%s\nat=%s\n' "$img" "$(date -u +%s)" || return 1
+            case "$NCZ_VARIANT" in
+                server) printf 'variant=server\npayload_dir=%s\n' "$MAGNETAR_DIR" ;;
+                converged) printf 'variant=converged\npayload_mode=online\npayload_dir=%s\n' "$MAGNETAR_DIR" ;;
+                desktop) if [ "${NCZ_DESKTOP_PAYLOAD:-medium}" = online ]; then
+                    printf 'variant=desktop\npayload_mode=online\npayload_dir=%s\n' "$MAGNETAR_DIR"
+                fi ;;
+            esac
+        } > "$RUN_DIR/provenance.result" || return 1
     fi
     return "$rc"
 }
@@ -2871,7 +3018,7 @@ PYEOF
     # summary used to omit them, so an archived image could not evidence them.
     if [ -n "$img" ] && [ -f "$ROOT/build/receipt-gates.py" ]; then
         python3 "$ROOT/build/receipt-gates.py" "$RUN_DIR" --variant "$NCZ_VARIANT" \
-            > "$img.gates.json" || { [ "$NCZ_VARIANT" != converged ] || return 1; }
+            > "$img.gates.json" || return 1
     fi
     return "$rc"
 }
@@ -2901,6 +3048,8 @@ stage_archive() {
         echo "[archive] FAIL: refusing to copy — the SPDX review gate did not PASS in this run" >&2
         return 1
     fi
+    run_evidence check || return 1
+    python3 -I "$ROOT/build/receipt-gates.py" "$RUN_DIR" --variant "$NCZ_VARIANT" --require-bound || return 1
     ( cd "$ROOT" && bash build/stage-to-argonas.sh "$ARCH" "$(cat "$RUN_DIR/image.path")" "$RUN_DIR" )
     return "${PIPESTATUS[0]}"
 }
@@ -3016,6 +3165,19 @@ if [ "$DRY_RUN" = 1 ]; then
     exit 0
 fi
 
+if [ "$PREFLIGHT_ONLY" != 1 ] && [ -z "${NCZ_TEST_STAGE_CMD:-}${NCZ_TEST_STAGE_SKIP:-}" ]; then
+    _mode=${NCZ_DESKTOP_PAYLOAD:-medium}
+    _url=${NCZ_DESKTOP_PAYLOAD_BASE_URL:-}
+    if [ "$NCZ_VARIANT" = server ]; then
+        _mode=${NCZ_SERVER_PAYLOAD:-online}
+        _url=${NCZ_PAYLOAD_BASE_URL:-}
+    fi
+    run_evidence init "$ROOT" "$ARCH" "$NCZ_VARIANT" "$_mode" "$_url" || exit 4
+    if [ "$RUN_FROM" -gt "$(stage_index image)" ]; then
+        run_evidence check "${IMAGE_ARG:-}" || exit 4
+    fi
+fi
+
 if [ "$NCZ_VARIANT" = converged ] && [ "$PREFLIGHT_ONLY" != 1 ] && [ "$RUN_FROM" -gt "$(stage_index image)" ]; then
     resume_img="${IMAGE_ARG:-$(cat "$RUN_DIR/image.path" 2>/dev/null)}"
     [ -n "$resume_img" ] || resume_img="$(ncz_find_image "$BUILD" "$ARCH" "$GIT_SHA" converged)"
@@ -3125,6 +3287,22 @@ elif [ "$CLEAN" = 1 ] || [ "$rc" = 0 ]; then
 fi
 
 if [ "$rc" = 0 ]; then
+    if [ -n "${NCZ_EXPECT_RELEASE:-}" ]; then
+        actual_commit=$(git -C "$ROOT" rev-parse HEAD) || { ncz_err "cannot identify release commit"; exit 4; }
+        actual_pin=$(ncz_pin_digest) || { ncz_err "cannot identify release pin"; exit 4; }
+        if [ "$actual_commit/$actual_pin" != "$NCZ_EXPECT_RELEASE" ]; then
+            ncz_err "expected release $NCZ_EXPECT_RELEASE, found $actual_commit/$actual_pin"
+            exit 4
+        fi
+        if [ "$PREFLIGHT_ONLY" != 1 ]; then
+            run_evidence check || { ncz_err "artifact check failed in $RUN_DIR"; exit 4; }
+            python3 -I "$ROOT/build/receipt-gates.py" "$RUN_DIR" --variant "$NCZ_VARIANT" --require-bound || {
+                ncz_err "missing or failed bound gates in $RUN_DIR"
+                exit 4
+            }
+        fi
+        echo "NCZ verified $ARCH $NCZ_VARIANT $NCZ_EXPECT_RELEASE"
+    fi
     ncz_info "build-image $ARCH COMPLETE (mode=$SCOPE, all requested gates PASS)"
     ncz_info "run metadata: $RUN_DIR/run-metadata.json"
     ncz_info "stage times:  $STAGE_TIMES"

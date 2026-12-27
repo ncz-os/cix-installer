@@ -102,6 +102,8 @@ libxcb-errors0
 swaybg
 grim
 slurp
+# hyprpicker: "Pick color from screen" in Settings.
+hyprpicker
 zenity
 fuzzel
 xwayland

@@ -1,4 +1,6 @@
-# manifests/vendor-debs.tsv -- the ONLY third-party (non-Debian, non-NCZ) debs allowed in an image.
+# manifests/vendor-debs.tsv -- the ONLY third-party (non-Debian, non-NCZ) debs allowed in an image,
+# plus exact-pinned security updates from the pinned snapshot's sid (vendor column "Debian sid",
+# build/lib/sid-pin.sh).  A sid row is dropped once forky provides the same or a newer version.
 # Reviewed list; build/check-forky-provenance.sh matches exact name+version+arch and, when the deb
 # is available, sha256. Package-name prefixes and '+ncz' versions are NOT proof of anything.
 # CIX rows are the original vendor-proprietary binaries: identity/size/sha pinned in
@@ -43,3 +45,5 @@ cix-libva-glx2	2.22.1-1	arm64	CIX Technology	vendor-proprietary;sbom/expected-as
 cix-libva-wayland2	2.22.1-1	arm64	CIX Technology	vendor-proprietary;sbom/expected-assets.txt	ce89626695a3ea036a3f71cc2f680cdcbde6080fa9d3f6d01d5e8f6b3b36f59d	CIX proprietary VA-API vendor deb (docs/SOURCE-RELEASES.md); r203
 cix-libva-x11-2	2.22.1-1	arm64	CIX Technology	vendor-proprietary;sbom/expected-assets.txt	e8fb66f4847d44bc95f92197abe32b8836c7cdfa7a181ea79ab7307a955e21c8	CIX proprietary VA-API vendor deb (docs/SOURCE-RELEASES.md); r203
 cix-vaapi	1.0.0	arm64	CIX Technology	vendor-proprietary;sbom/expected-assets.txt	0cef08eb9c450ac92848752a1c3b28f2091b90d7499e42d600cd8df315e974f0	CIX proprietary VA-API vendor deb (docs/SOURCE-RELEASES.md); r203
+podman	5.8.10+ds1-2	amd64	Debian sid	https://snapshot.debian.org/archive/debian/20261226T023110Z/pool/main/p/podman/podman_5.8.10%2Bds1-2_amd64.deb	f72311e7d723539a7d16c2097064200b01bb38f5c73ec3c8bd3fe1860ee193a0	security update from sid (Go toolchain rebuild)
+podman	5.8.10+ds1-2	arm64	Debian sid	https://snapshot.debian.org/archive/debian/20261226T023110Z/pool/main/p/podman/podman_5.8.10%2Bds1-2_arm64.deb	e24766aca3f5bb6175e4ea71503da8df40d854d34922cc46196613846818be88	security update from sid (Go toolchain rebuild)

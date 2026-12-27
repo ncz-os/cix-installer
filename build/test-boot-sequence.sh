@@ -112,7 +112,7 @@ if [ -f "$PRE/clock-sync.sh" ]; then
     chmod +x "$W/cbin/"*
     clk() { local tag=$1; shift
         env NCZ_CLOCK_LOG="$W/clog.$tag" NCZ_CLOCK_TTY=/dev/null NCZ_CLOCK_TICK=0 NCZ_IP="$W/cbin/ip" \
-            NCZ_WGET="$W/cbin/wget" NCZ_DATE="$W/cbin/date-set" "$@" timeout 60 $SHX "$PRE/clock-sync.sh"; }
+            NCZ_WGET="$W/cbin/wget" NCZ_DATE="$W/cbin/date-set" NCZ_CLOCK_RETRY_GAP=0 "$@" timeout 60 $SHX "$PRE/clock-sync.sh"; }
 
     : > "$W/route"
     t0=$(date +%s); clk b1 NCZ_CLOCK_ROUTE_WAIT=3 NCZ_RDATE="$W/cbin/rdate-ok"; rc=$?; t1=$(date +%s)
@@ -121,25 +121,48 @@ if [ -f "$PRE/clock-sync.sh" ]; then
     grep -q 'no default route' "$W/clog.b1" && ok "no route: logged as offline" || bad "no route: not logged"
 
     echo "default via 192.0.2.1 dev enp1s0" > "$W/route"
-    t0=$(date +%s); clk b2 NCZ_CLOCK_BOUND=2 NCZ_RDATE="$W/cbin/rdate-hang" NCZ_CLOCK_YEAR=2026; rc=$?; t1=$(date +%s)
+    rm -f "$W/date-set"
+    t0=$(date +%s); clk b2 NCZ_CLOCK_BOUND=2 NCZ_RDATE="$W/cbin/rdate-hang"; rc=$?; t1=$(date +%s)
     check "silent NTP server: exits 0" "$rc" 0
-    # 2 s bound + 1 s TERM grace = 3-4 s by the second clock; a helper that ignored the bound would take the stub's 30 s.
+    # 2 s bound + 1 s TERM grace = 3-4 s by the second clock, and no second try after a silent one;
+    # a helper that ignored the bound would take the stub's 30 s.
 [ $((t1 - t0)) -le 5 ] && ok "silent NTP server: stopped by the bound ($((t1 - t0)) s for a 2 s bound)" || bad "silent NTP server took $((t1 - t0)) s (want <= 5)"
     grep -q 'no answer within 2s' "$W/clog.b2" && ok "silent NTP server: logged" || bad "silent NTP server: not logged"
+    check "silent NTP server: not tried again" "$(grep -c 'no answer within' "$W/clog.b2")" 1
+    check "silent NTP server: set from the mirror Date header" "$(cat "$W/date-set" 2>/dev/null)" "-u -s 2026-10-06 16:32:01"
     p=$(cat "$W/rdate.pid" 2>/dev/null); if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then bad "silent NTP server: rdate $p still running"; kill -9 "$p" 2>/dev/null; else ok "silent NTP server: rdate was killed"; fi
 
-    clk b3 NCZ_RDATE="$W/cbin/rdate-ok" NCZ_CLOCK_YEAR=2026
+    rm -f "$W/date-set"
+    clk b3 NCZ_RDATE="$W/cbin/rdate-ok"
     grep -q 'set the clock' "$W/clog.b3" && ok "answering NTP server: clock set" || bad "answering NTP server: not logged as set"
+    [ ! -e "$W/date-set" ] && ok "answering NTP server: HTTP Date not used" || bad "answering NTP server: clock was stepped again from HTTP Date"
     printf '#!/bin/sh\necho "rdate: Unable to get a reasonable time estimate" >&2\nexit 1\n' > "$W/cbin/rdate-fail"; chmod +x "$W/cbin/rdate-fail"
-    clk b3f NCZ_RDATE="$W/cbin/rdate-fail" NCZ_CLOCK_YEAR=2026
+    rm -f "$W/date-set"
+    clk b3f NCZ_CLOCK_TOTAL=3 NCZ_CLOCK_RETRY_GAP=1 NCZ_RDATE="$W/cbin/rdate-fail"
     grep -q 'failed (rc=1)' "$W/clog.b3f" && ok "refusing NTP server: logged as failed, not as a timeout" || bad "refusing NTP server: not logged as failed (rc=1)"
+    # Each try costs the 1 s gap plus up to 1 s of waiting for rdate to exit, so a 3 s total allows 2 or 3 tries.
+    nf=$(grep -c 'failed (rc=1)' "$W/clog.b3f")
+    [ "$nf" -ge 2 ] && [ "$nf" -le 3 ] && ok "refusing NTP server: tried again, then stopped at the time bound ($nf tries in 3 s)" || bad "refusing NTP server: $nf tries (want 2 or 3)"
+    grep -q 'did not set the clock' "$W/clog.b3f" && ok "refusing NTP server: giving up is logged" || bad "refusing NTP server: giving up not logged"
+    check "refusing NTP server + plausible clock: set from the mirror Date header" "$(cat "$W/date-set" 2>/dev/null)" "-u -s 2026-10-06 16:32:01"
+
+    # The network is not usable for the first moments after the default route appears: the first two
+    # tries fail, the third answers. The clock must come from SNTP and the retries must stop there.
+    printf '#!/bin/sh\nc=$(cat "%s/rdate.n" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" > "%s/rdate.n"\n[ "$c" -ge 3 ] && exit 0\necho "rdate: Unable to send NTP packet to server: Network is unreachable" >&2\nexit 1\n' "$W" "$W" > "$W/cbin/rdate-late"; chmod +x "$W/cbin/rdate-late"
+    rm -f "$W/date-set" "$W/rdate.n"
+    clk b3l NCZ_RDATE="$W/cbin/rdate-late"
+    check "NTP unreachable at first: answered on the third try" "$(cat "$W/rdate.n" 2>/dev/null)" 3
+    grep -q 'set the clock' "$W/clog.b3l" && ok "NTP unreachable at first: clock set by SNTP" || bad "NTP unreachable at first: clock not set"
+    [ ! -e "$W/date-set" ] && ok "NTP unreachable at first: HTTP Date not used" || bad "NTP unreachable at first: HTTP Date used although SNTP answered"
 
     rm -f "$W/date-set"
-    clk b4 NCZ_CLOCK_RDATE_WAIT=2 NCZ_RDATE="$W/cbin/no-such-rdate" NCZ_CLOCK_YEAR=1970
-    check "no rdate + 1970 clock: refined from the mirror Date header" "$(cat "$W/date-set" 2>/dev/null)" "-u -s 2026-10-06 16:32:01"
+    clk b4 NCZ_CLOCK_RDATE_WAIT=2 NCZ_RDATE="$W/cbin/no-such-rdate"
+    check "no rdate: set from the mirror Date header" "$(cat "$W/date-set" 2>/dev/null)" "-u -s 2026-10-06 16:32:01"
+    printf '#!/bin/sh\nexit 4\n' > "$W/cbin/wget-fail"; chmod +x "$W/cbin/wget-fail"
     rm -f "$W/date-set"
-    clk b5 NCZ_CLOCK_RDATE_WAIT=2 NCZ_RDATE="$W/cbin/no-such-rdate" NCZ_CLOCK_YEAR=2026
-    [ ! -e "$W/date-set" ] && ok "no rdate + plausible clock: HTTP Date not used (old year<2020 rule kept)" || bad "plausible clock was stepped from HTTP Date"
+    clk b5 NCZ_CLOCK_RDATE_WAIT=2 NCZ_RDATE="$W/cbin/no-such-rdate" NCZ_WGET="$W/cbin/wget-fail"; rc=$?
+    check "no rdate + unreachable mirror: exits 0" "$rc" 0
+    [ ! -e "$W/date-set" ] && ok "no rdate + unreachable mirror: clock left as seeded" || bad "clock was stepped with no time source"
 else
     bad "preseed/clock-sync.sh does not exist"
 fi

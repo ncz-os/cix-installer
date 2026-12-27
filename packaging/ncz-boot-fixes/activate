@@ -8,8 +8,27 @@ defaults=/usr/share/ncz-boot-fixes/defaults
 install -d -m 0755 "$root/etc/ncz"
 touch "$root/etc/ncz/enable-fixes"
 "$root/usr/lib/ncz-boot-fixes/adopt" "$root/usr/share/ncz-boot-fixes/legacy.sha256" ncz-boot-fixes-drift
+# Disabling the cpu cgroup controller is a Sky1 audio workaround: elsewhere it
+# only breaks CPUQuota= and CPUWeight=. sky1-arm64 is the only arm64 platform,
+# detected in the same order as the platform-guarded post-install hooks.
+slice_quirk=systemd/system/-.slice.d/10-ncz-rt-sched.conf
+arch=${NCZ_TARGET_ARCH:-}
+[ -n "$arch" ] || arch=$(cat "$root/usr/local/lib/cix-installer/BUILD_ARCH" 2>/dev/null | tr -d '[:space:]')
+[ -n "$arch" ] || arch=$(dpkg --print-architecture 2>/dev/null || true)
+case "$arch" in
+    arm64|aarch64|"") sky1=1 ;;
+    *) sky1=0 ;;
+esac
+# Earlier versions linked it everywhere. Remove only our own link; the file the
+# old installer hook wrote was already removed by adopt, and edited files stay.
+quirk_link="$root/etc/$slice_quirk"
+if [ "$sky1" = 0 ] && [ -L "$quirk_link" ] &&
+   [ "$(readlink "$quirk_link")" = "$defaults/$slice_quirk" ]; then
+    rm -f -- "$quirk_link"
+fi
 find "$root$defaults" -type f | sort | while IFS= read -r file; do
     relative=${file#"$root$defaults/"}
+    [ "$sky1" = 1 ] || [ "$relative" != "$slice_quirk" ] || continue
     dest="$root/etc/$relative"
     mkdir -p "${dest%/*}"
     if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then

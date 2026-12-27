@@ -78,6 +78,11 @@ esac
 EOF
 
 package ncz-boot-install all "ncz-boot-refresh (= $version)" 'Initialize the NCZ rEFInd ESP'
+# Installed systems have this package but no kernel metapackage. A newly added
+# Recommends is followed by full-upgrade, which brings in both kernel lines
+# (docs/KERNEL-UPGRADE-PATH.md). It is not a Depends: removing a kernel line must
+# never remove the boot setup package.
+sed -i '/^Depends:/a Recommends: ncz-kernel-stable, ncz-kernel-next' "$work/ncz-boot-install/DEBIAN/control"
 cat > "$work/ncz-boot-install/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e

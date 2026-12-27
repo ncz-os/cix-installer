@@ -8,6 +8,7 @@ the same final output and require the kernel file.
 """
 
 import gzip
+import json
 import importlib.util
 import io
 import os
@@ -271,7 +272,10 @@ class CachedNodeTest(unittest.TestCase):
         )
         (node / "initrd.gz").write_bytes(_gz(stream))
         (node / "linux").write_bytes(b"kernel-image")
-        (node / "receipt.json").write_text("{}")
+        (node / "receipt.json").write_text(json.dumps({
+            "node_key": key, "outputs": {
+                "linux_sha256": MODULE.sha256_file(node / "linux"),
+                "initrd_gz_sha256": MODULE.sha256_file(node / "initrd.gz")}}))
         return node
 
     def _call(self, cache_root):

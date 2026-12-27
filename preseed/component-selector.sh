@@ -30,6 +30,11 @@
 #                         /tmp/ncz-components and reuses its fail-closed
 #                         pattern (verify pin before wipe, exact recipe match).
 #
+# REMOTE ACCESS: the same dialog carries three more boxes, ssh, telnet and
+# failsafe. They are not components: the answer goes to the REMOTE_ACCESS record
+# (read by late.sh), never into the component list, and an unattended
+# ncz_components= list does not touch it. See "remote access boxes" below.
+#
 # Internal compatibility tokens:
 #   browsers and wallpaper-rotator are not shown to the operator. They are
 #   automatically enabled when desktop is enabled, and disabled when desktop is
@@ -88,6 +93,7 @@ for _ncz_u in "${NCZ_UI_SH:-}" /ncz/ncz-ui.sh /cdrom/ncz-payload/ncz-ui.sh "$(di
     [ -n "$_ncz_u" ] && [ -r "$_ncz_u" ] && . "$_ncz_u" && break
 done
 command -v ncz_ui_brand >/dev/null 2>&1 || { ncz_ui_brand() { echo "NCZ-OS"; }; ncz_ui_id() { echo ""; }; ncz_ui_step() { echo "[${1}/8] "; }; }
+command -v ncz_ui_title >/dev/null 2>&1 || ncz_ui_title() { if [ -n "$1" ]; then echo "$(ncz_ui_step "$1")$(ncz_ui_brand) - $2"; else echo "$(ncz_ui_brand) - $2"; fi; }
 
 # MAGNETAR SERVER: a server medium (its ncz-payload/ carries ncz-fetch-payload.manifest;
 # post-install/lib/ncz-brand.sh) has no desktop layer and no optional-component dialog.
@@ -238,6 +244,57 @@ if [ "$_NCZ_PROFILE" = server ]; then
     }')
 fi
 
+# --- remote access boxes ------------------------------------------------------
+# ssh / telnet / failsafe on the INSTALLED system. A box is offered only when its
+# tick decides something: a key given on the kernel cmdline (ncz_ssh=,
+# ncz_telnet=, ncz_failsafe=) wins in late.sh, and the installer remote-access
+# toggle set to off keeps ssh off there, so those boxes are left out.
+# Ticked by default unless a d-i preseed value says off (on is what preseed.cfg
+# always carries, so it does not count as a choice). On a server the failsafe
+# console starts unticked: it has never been installed there by default, because
+# it came with the management container, which a server leaves out.
+NCZ_RA_REC="$NCZ_COMP_STATE/REMOTE_ACCESS"
+_ra_server=0
+[ "$_NCZ_PROFILE" = server ] || [ "$NCZ_COMP_VARIANT" = server ] && _ra_server=1
+_ra_toggle=""
+_ra_fixed=""
+for _tok in $CMD; do
+    case "$_tok" in
+        ncz_ssh=on|ncz_ssh=off|ncz_telnet=on|ncz_telnet=off|ncz_failsafe=on|ncz_failsafe=off)
+            _k=${_tok%%=*}; _ra_fixed="$_ra_fixed ${_k#ncz_}" ;;
+        ncz_remote_access=0|ncz_remote_access=off|ncz_remote_access=no|ncz_remote_access=false|ncz_remote_access=disable|ncz_remote_access=disabled) _ra_toggle=off ;;
+        ncz_remote_access=1|ncz_remote_access=on|ncz_remote_access=yes|ncz_remote_access=true|ncz_remote_access=enable|ncz_remote_access=enabled) _ra_toggle=on ;;
+    esac
+done
+# Same order as ncz_remote_access_state() (diag-console.sh, late.sh): cmdline, saved record, preseed;
+# only on/off count in the last two.
+for _rec in "$NCZ_COMP_STATE/INSTALLER_REMOTE_ACCESS" "$NCZ_TMP/ncz-installer-remote-access"; do
+    [ -z "$_ra_toggle" ] && [ -r "$_rec" ] || continue
+    _ra_toggle=$(tr -d ' \t\r\n' < "$_rec" 2>/dev/null)
+    case "$_ra_toggle" in on|off) ;; *) _ra_toggle="" ;; esac
+done
+[ -n "$_ra_toggle" ] || _ra_toggle=$(debconf-get ncz_remote_access 2>/dev/null | tr -d ' \t\r')
+[ "$_ra_toggle" = off ] && _ra_fixed="$_ra_fixed ssh"
+_ra_offered=""
+if [ "$NCZ_COMP_VARIANT" = server ]; then
+    # A server medium has no optional components; only the remote access boxes are asked.
+    _OFFERED=""; _CHOICES_C=""; _DEFAULT=""
+fi
+for _k in ssh telnet failsafe; do
+    case " $_ra_fixed " in *" $_k "*) continue ;; esac
+    case "$_k" in
+        ssh)      _desc="SSH - port 22 (encrypted)" ;;
+        telnet)   _desc="Telnet - port 23 (plain text)" ;;
+        failsafe) _desc="Failsafe root console - port 2323 (plain text)" ;;
+    esac
+    _ra_offered="${_ra_offered:+$_ra_offered }$_k"
+    _OFFERED="${_OFFERED:+$_OFFERED, }$_k"
+    _CHOICES_C="${_CHOICES_C:+$_CHOICES_C, }$_desc"
+    [ "$_k" = failsafe ] && [ "$_ra_server" = 1 ] && continue
+    [ "$(debconf-get "ncz_$_k" 2>/dev/null | tr -d ' \t\r')" = off ] && continue
+    _DEFAULT="${_DEFAULT:+$_DEFAULT, }$_k"
+done
+
 # Validate the cmdline override tokens (drop unknown ones, with a warning).
 # Operator expectation: an unattended override list is a STRICT SUBSET of
 # the known internal set; misspelled tokens are NOT silently dropped-but-applied.
@@ -276,6 +333,7 @@ if [ -n "$OVR" ]; then
 fi
 
 CHOSEN=""
+_ra_answer=""
 _SAVED=""
 [ -e "$DONE" ] && _SAVED=$(tr -d ' \t\r\n' < "$NCZ_COMP_STATE/COMPONENTS" 2>/dev/null)
 [ -e "$DONE" ] && [ -z "$_SAVED" ] && _SAVED=$(tr -d ' \t\r\n' < "$NCZ_TMP/ncz-components" 2>/dev/null)
@@ -285,25 +343,35 @@ if [ -n "$_OVR_FILTERED" ]; then
 elif [ -n "$_SAVED" ]; then
     CHOSEN="$_SAVED"
     log "already answered this boot: keeping components = $CHOSEN (no dialog)"
-elif [ "$NCZ_COMP_VARIANT" = server ]; then
+elif [ "$NCZ_COMP_VARIANT" = server ] && { [ "${1:-}" != "--prompt" ] || [ -z "$_ra_offered" ] || [ -n "$OVR" ]; }; then
     CHOSEN="$NCZ_SERVER_COMPONENTS"
-    log "Magnetar Server medium: no component dialog; components = $CHOSEN"
+    log "Magnetar Server medium: components = $CHOSEN"
 else
     if [ -n "$OVR" ]; then
         # override was present but resolved to empty (all tokens unknown) —
         # fall back to the prompt so the operator can recover
         log "cmdline ncz_components= had no valid tokens — falling back to prompt"
     fi
+    if [ "$NCZ_COMP_VARIANT" = server ]; then
+        _title=$(ncz_ui_title "" "remote access" "remote access")
+    else
+        _title="$(ncz_ui_step 5)$(ncz_ui_brand) - optional components"
+    fi
+    # Keep this text short: the text, the boxes and the buttons must fit one 80x24 console screen. With more than
+    # 8 lines (counting the wrapped identity line and the title) newt hides boxes or shows the text on a page of its own.
+    _ra_help=""
+    [ -z "$_ra_offered" ] || _ra_help=" Telnet and failsafe send passwords as plain text: untick them on a
+ shared network. Change these later with: sudo ncz-remote-access
+"
     cat > "$NCZ_TMP/ncz-components.templates" <<TPL
 Template: ncz/components
 Type: multiselect
 Choices-C: ${_OFFERED}
 Choices: ${_CHOICES_C}
 Default: ${_DEFAULT}
-Description: $(ncz_ui_step 5)$(ncz_ui_brand) - optional components
- Untick to skip an optional component. Enter accepts the defaults, which
- install everything. Untick all of them for a minimal console system.
- .
+Description: ${_title}
+ Untick anything you do not want. Enter accepts the boxes as shown.
+${_ra_help} .
  $(ncz_ui_id)
 TPL
     # ------------------------------------------------------------------
@@ -392,6 +460,21 @@ TPL
         log "FATAL: the component dialog was not answered after $_try attempts; stopping before partitioning instead of installing every component"
         exit 2
     fi
+    # The remote access boxes are not components: take them out of the answer.
+    _ra_t=",$(printf '%s' "$CHOSEN" | tr -d ' \t\r\n'),"
+    for _k in $_ra_offered; do
+        case "$_ra_t" in *,"$_k",*) _v=on ;; *) _v=off ;; esac
+        _ra_answer="${_ra_answer:+$_ra_answer
+}$_k=$_v"
+    done
+    _oldifs=$IFS; IFS=','; _rest=""
+    for _tok in $_ra_t; do
+        case "$_tok" in ""|ssh|telnet|failsafe) continue ;; esac
+        _rest="${_rest:+$_rest, }$_tok"
+    done
+    IFS=$_oldifs
+    CHOSEN=$_rest
+    [ "$NCZ_COMP_VARIANT" = server ] && CHOSEN="$NCZ_SERVER_COMPONENTS"
     # Every box unticked is a real answer: no optional component.
     [ -n "$(printf '%s' "$CHOSEN" | tr -d ' \t\r\n,')" ] || CHOSEN=none
     log "component prompt answered: [$CHOSEN] (debconf value: [$_raw])"
@@ -423,7 +506,18 @@ CHOSEN=$( _normalise "$CHOSEN" )
 
 # On converged media the profile owns the desktop compatibility bits used
 # by late.sh and the installed hooks. Preserve every independent option.
+# The legacy desktop dialog offers only optional extras. An explicit
+# component override or a saved choice still controls console-only installs.
 if command -v ncz_ui_converged >/dev/null 2>&1 && ncz_ui_converged; then
+    _profile_owns_desktop=1
+elif [ "$NCZ_COMP_VARIANT" = desktop ] && [ -z "$_OVR_FILTERED$_SAVED" ] &&
+    [ -n "${NCZ_MEDIA_DIR:-}" ] && grep -qx desktop "$NCZ_MEDIA_DIR/MEDIUM_VARIANT" 2>/dev/null; then
+    _NCZ_PROFILE=desktop
+    _profile_owns_desktop=1
+else
+    _profile_owns_desktop=0
+fi
+if [ "$_profile_owns_desktop" = 1 ]; then
     _options=""
     _oldifs=$IFS; IFS=','
     for _tok in $CHOSEN; do
@@ -523,6 +617,16 @@ if [ "$_wrote" != 1 ]; then
     log "FATAL: could not record components=$CHOSEN in $NCZ_COMP_STATE/COMPONENTS and $NCZ_TMP/ncz-components"
     exit 4
 fi
+# The remote access answer, only when the dialog was answered. A lost answer would
+# turn back on what the operator unticked, so a failed write stops the install.
+if [ -n "$_ra_answer" ]; then
+    if _ncz_write "$NCZ_RA_REC" "$_ra_answer" && _ncz_write "$NCZ_TMP/ncz-remote-access" "$_ra_answer"; then
+        log "remote access answered: $(printf '%s' "$_ra_answer" | tr '\n' ' ')"
+    else
+        log "FATAL: could not record the remote access answer in $NCZ_RA_REC and $NCZ_TMP/ncz-remote-access"
+        exit 4
+    fi
+fi
 [ "${1:-}" = "--prompt" ] && : > "$DONE"
 
 # --- installer remote-access toggle -------------------------------------------
@@ -530,18 +634,15 @@ fi
 # installer and the diagnostic telnet (preseed/diag-console.sh reads the record
 # written here on every respawn tick). An explicit off also forces SSH off on
 # the installed system (preseed/late.sh). Default on = today's behaviour.
-# Precedence: kernel cmdline ncz_remote_access=, then the interactive answer,
-# then a d-i preseed value (d-i ncz_remote_access), then on. A preseed value
-# pre-answers the question, so no dialog is shown for it. The record is only
-# written for an EXPLICIT answer; with no answer anywhere, no record exists and
+# The installer does not ask about this. Precedence: kernel cmdline
+# ncz_remote_access=, then a d-i preseed value (d-i ncz_remote_access), then on.
+# The record is only written for an EXPLICIT setting; with none, no record exists and
 # every consumer applies its default (on), exactly as before.
 NCZ_IRA_REC="$NCZ_COMP_STATE/INSTALLER_REMOTE_ACCESS"
 NCZ_IRA_TMP="$NCZ_TMP/ncz-installer-remote-access"
 _ira_cmd=""
-_ira_unattended=0
 for _tok in $CMD; do
     case "$_tok" in ncz_remote_access=*) _ira_cmd=${_tok#ncz_remote_access=} ;; esac
-    case "$_tok" in ncz_remote_access=*|ncz_ssh=*|ncz_telnet=*|ncz_failsafe=*|ncz_components=*) _ira_unattended=1 ;; esac
 done
 case "$_ira_cmd" in
     0|off|no|false|disable|disabled) _ira_cmd=off ;;
@@ -554,40 +655,6 @@ _ira_val=""
 if [ -n "$_ira_cmd" ]; then
     _ira_val=$_ira_cmd
     log "installer remote access: $_ira_val (kernel cmdline)"
-elif [ "${1:-}" = "--prompt" ] && [ "$_ira_unattended" = 0 ] && [ ! -s "$NCZ_IRA_REC" ]; then
-    _ira_def=true
-    [ "$_ira_pre" = off ] && _ira_def=false
-    cat > "$NCZ_TMP/ncz-installer-remote-access.templates" <<TPL
-Template: ncz/installer-remote-access
-Type: boolean
-Default: ${_ira_def}
-Description: $(ncz_ui_step 5)$(ncz_ui_brand) - installer remote access
- Allow remote access to the installer while it runs: SSH login and the
- diagnostic telnet console, on the local network only. Turning this off
- also turns SSH off on the installed system. The local console and the
- installer's local diagnostics keep working either way.
- .
- $(ncz_ui_id)
-TPL
-    _ira_ok=0
-    if debconf-loadtemplate ncz "$NCZ_TMP/ncz-installer-remote-access.templates" 2>/dev/null; then
-        _try=0
-        while [ "$_try" -lt 3 ] && [ "$_ira_ok" = 0 ]; do
-            _try=$((_try + 1))
-            db_set      ncz/installer-remote-access "$_ira_def" 2>/dev/null || true
-            db_fset     ncz/installer-remote-access seen false 2>/dev/null || true
-            db_settitle ncz/installer-remote-access 2>/dev/null || true
-            if db_input critical ncz/installer-remote-access && db_go && db_get ncz/installer-remote-access; then
-                case "$RET" in
-                    true)  _ira_val=on;  _ira_ok=1 ;;
-                    false) _ira_val=off; _ira_ok=1 ;;
-                esac
-            fi
-        done
-    fi
-    if [ "$_ira_ok" != 1 ]; then
-        log "WARNING: installer remote-access dialog was not answered; default (on) applies"
-    fi
 elif [ -n "$_ira_pre" ]; then
     _ira_val=$_ira_pre
     log "installer remote access: $_ira_val (preseed)"
@@ -596,96 +663,10 @@ if [ -n "$_ira_val" ]; then
     if _ncz_write "$NCZ_IRA_REC" "$_ira_val"; then
         _ncz_write "$NCZ_IRA_TMP" "$_ira_val" || true
     else
-        log "WARNING: could not record the installer remote-access answer; default (on) applies"
+        log "ERROR: could not record the explicit installer remote-access setting"
+        exit 1
     fi
 fi
-# Effective toggle for the per-service screen below: this run's answer, or the
-# record a previous run wrote (partman restart re-runs this script).
-_ira_effective=$_ira_val
-if [ -z "$_ira_effective" ] && [ -r "$NCZ_IRA_REC" ]; then
-    _ira_effective=$(tr -d ' \t\r\n' < "$NCZ_IRA_REC" 2>/dev/null)
-fi
-
-# --- remote access selection ------------------------------------------------
-# A second, independent multiselect (ssh / telnet / failsafe), kept apart from
-# ncz_components so an unattended `ncz_components=` list never changes remote
-# access: the record is only written here, and only on an interactive --prompt
-# run. Default = all three ticked = today's behaviour. Precedence in late.sh:
-# kernel cmdline ncz_ssh= / ncz_telnet= / ncz_failsafe=, then this record, then
-# the d-i preseed value, then on. The rescue partition keeps its own telnet.
-NCZ_RA_REC="$NCZ_COMP_STATE/REMOTE_ACCESS"
-_ra_unattended=0
-for _tok in $CMD; do
-    case "$_tok" in ncz_ssh=*|ncz_telnet=*|ncz_failsafe=*|ncz_components=*) _ra_unattended=1 ;; esac
-done
-if [ "${1:-}" = "--prompt" ] && [ "$_ra_unattended" = 0 ] && [ ! -s "$NCZ_RA_REC" ]; then
-    _ra_def=""
-    for _k in ssh telnet failsafe; do
-        _v=$(debconf-get "ncz_$_k" 2>/dev/null | tr -d ' \t\r')
-        case "$_v" in off) ;; *) _ra_def="${_ra_def:+$_ra_def, }$_k" ;; esac
-    done
-    # The installer remote-access toggle governs SSH end to end: when it is off,
-    # SSH starts unticked here, and late.sh keeps it off on the installed system
-    # even if it is ticked again (an explicit ncz_ssh= cmdline value still wins).
-    if [ "$_ira_effective" = off ]; then
-        _ra_new=""
-        _ira_oldifs=$IFS; IFS=','
-        for _k in $_ra_def; do
-            _k=$(printf '%s' "$_k" | tr -d ' \t')
-            [ "$_k" = ssh ] && continue
-            [ -n "$_k" ] && _ra_new="${_ra_new:+$_ra_new, }$_k"
-        done
-        IFS=$_ira_oldifs
-        _ra_def=$_ra_new
-    fi
-    cat > "$NCZ_TMP/ncz-remote-access.templates" <<TPL
-Template: ncz/remote-access
-Type: multiselect
-Choices-C: ssh, telnet, failsafe
-Choices: SSH on port 22 (encrypted login), Telnet on port 23 (PLAINTEXT - untick on shared networks), Failsafe console on port 2323 (plaintext break-glass)
-Default: ${_ra_def}
-Description: $(ncz_ui_step 5)$(ncz_ui_brand) - remote access
- Tick the ways this system can be reached over the network. Enter keeps
- all three on. Telnet and the failsafe console send passwords in plain
- text: turn them off on shared or untrusted networks. You can change this
- later with: sudo ncz-remote-access. The rescue partition keeps its own
- telnet console, as a recovery tool. SSH also follows the installer
- remote-access toggle: when that is off, SSH stays off here too.
- .
- $(ncz_ui_id)
-TPL
-    _ra_ok=0
-    if debconf-loadtemplate ncz "$NCZ_TMP/ncz-remote-access.templates" 2>/dev/null; then
-        _try=0
-        while [ "$_try" -lt 3 ] && [ "$_ra_ok" = 0 ]; do
-            _try=$((_try + 1))
-            db_set      ncz/remote-access "$_ra_def" 2>/dev/null || true
-            db_fset     ncz/remote-access seen false 2>/dev/null || true
-            db_settitle ncz/remote-access 2>/dev/null || true
-            if db_input critical ncz/remote-access && db_go && db_get ncz/remote-access; then
-                _ra_raw="$RET"; _ra_ok=1
-            fi
-        done
-    fi
-    if [ "$_ra_ok" = 1 ]; then
-        _ra_t=$(printf '%s' "$_ra_raw" | tr -d ' \t')
-        _ra_out=""
-        for _k in ssh telnet failsafe; do
-            case ",$_ra_t," in *,"$_k",*) _v=on ;; *) _v=off ;; esac
-            _ra_out="${_ra_out}${_k}=${_v}
-"
-        done
-        if _ncz_write "$NCZ_RA_REC" "$(printf '%s' "$_ra_out")"; then
-            _ncz_write "$NCZ_TMP/ncz-remote-access" "$(printf '%s' "$_ra_out")" || true
-            log "remote access answered: $(printf '%s' "$_ra_out" | tr '\n' ' ')"
-        else
-            log "WARNING: could not record the remote access answer; defaults (all on) apply"
-        fi
-    else
-        log "WARNING: remote access dialog was not answered; defaults (all on) apply"
-    fi
-fi
-
 # 2. in-chroot (consumed by post-install/70-bootloader.sh and
 #    post-install/run-all.sh, both run inside the target). Both paths
 #    survive late.sh's `rm -rf /target/usr/local/lib/cix-installer` + `cp -a`

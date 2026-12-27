@@ -2,87 +2,87 @@
   "arch": "arm64",
   "kernel_lines": {
     "stable": {
-      "kver": "7.3.9-sky1-ncz",
-      "image_package": "linux-image-7.3.9-sky1-ncz",
-      "headers_package": "linux-headers-7.3.9-sky1-ncz",
-      "package_version": "7.3.9-sky1-ncz+r320",
-      "image_sha256": "7a71625a2cadb9fabe9b2934206966ee6879661e71c93ce2c92fc8c627c3418d",
-      "headers_sha256": "9e3171e0e0915450183ad303dc907e4defd492f5310487a47d06115ca879debb",
-      "source": "linux-cix sky1-739-r320-20261215 c31cce1f3da3",
-      "staging": "kernel-staging/r320-7.3.9-sky1-ncz-20261215/debs",
+      "kver": "7.3.10-sky1-ncz",
+      "image_package": "linux-image-7.3.10-sky1-ncz",
+      "headers_package": "linux-headers-7.3.10-sky1-ncz",
+      "package_version": "7.3.10-sky1-ncz+r322",
+      "image_sha256": "a0cc0722f66a52b1378ace131ee5ab9f3d57add21ed629dbc837d5b8c27c8b26",
+      "headers_sha256": "98b77e3b6bc8acc974215976fe3cc20ebdb64705404f18927b245f6fda141b57",
+      "source": "linux-cix hv/lane-a-sky1-7310-port-20261219 d20b6c3e2a74",
+      "staging": "kernel-staging/r322-7.3.10-sky1-ncz-20261219/debs",
       "kvm_kernel_gate": "PASS",
       "gpu": "Mali only; no panthor"
     },
     "next": {
-      "kver": "7.4.0-rc7-sky1-ncz",
-      "image_package": "linux-image-7.4.0-rc7-sky1-ncz",
-      "headers_package": "linux-headers-7.4.0-rc7-sky1-ncz",
-      "package_version": "7.4.0-rc7-sky1-ncz+r321",
-      "image_sha256": "ed62471990c978fd45cc13021d78e6307c6cbbc39ab7206c7c8a2bb5c4d95037",
-      "headers_sha256": "a73ec1e49f8f902a3b216c330edc08b8a8c9f176ff889a16cf0299bcc63fcfe4",
-      "source": "linux-cix sky1-rc7-r321-20261215 67cf2b1b1f71",
-      "staging": "kernel-staging/r321-7.4.0-rc7-sky1-ncz-20261215/debs",
+      "kver": "7.4.0-sky1-ncz",
+      "image_package": "linux-image-7.4.0-sky1-ncz",
+      "headers_package": "linux-headers-7.4.0-sky1-ncz",
+      "package_version": "7.4.0-sky1-ncz+r1",
+      "image_sha256": "3982e2bd666d101612496bf9378daf39e09792d2be3f78e41921f50d86d30430",
+      "headers_sha256": "63670d1f1e5643dd70077d064db4254712a5e8042e9fc99ddf3c87a336c9018d",
+      "source": "linux-cix hv/lane-a-sky1-7.4-port-20261220 85bf35bb3d49",
+      "staging": "kernel-staging/r1-7.4.0-sky1-ncz-20261220/debs",
       "kvm_kernel_gate": "PASS",
       "gpu": "Mali only; no panthor"
     }
   },
-  "build_rev": "r320 stable / r321 next",
+  "build_rev": "r322 stable / r1 next",
   "channel": "stable + next (boot-menu labels only; no apt Edge channel)",
   "debs": {
-    "linux-image-7.3.9-sky1-ncz": {
-      "sha256": "7a71625a2cadb9fabe9b2934206966ee6879661e71c93ce2c92fc8c627c3418d",
-      "version": "7.3.9-sky1-ncz+r320"
+    "linux-image-7.3.10-sky1-ncz": {
+      "sha256": "a0cc0722f66a52b1378ace131ee5ab9f3d57add21ed629dbc837d5b8c27c8b26",
+      "version": "7.3.10-sky1-ncz+r322"
     },
-    "linux-headers-7.3.9-sky1-ncz": {
-      "sha256": "9e3171e0e0915450183ad303dc907e4defd492f5310487a47d06115ca879debb",
-      "version": "7.3.9-sky1-ncz+r320"
+    "linux-headers-7.3.10-sky1-ncz": {
+      "sha256": "98b77e3b6bc8acc974215976fe3cc20ebdb64705404f18927b245f6fda141b57",
+      "version": "7.3.10-sky1-ncz+r322"
     },
-    "linux-image-7.4.0-rc7-sky1-ncz": {
-      "sha256": "ed62471990c978fd45cc13021d78e6307c6cbbc39ab7206c7c8a2bb5c4d95037",
-      "version": "7.4.0-rc7-sky1-ncz+r321"
+    "linux-image-7.4.0-sky1-ncz": {
+      "sha256": "3982e2bd666d101612496bf9378daf39e09792d2be3f78e41921f50d86d30430",
+      "version": "7.4.0-sky1-ncz+r1"
     },
-    "linux-headers-7.4.0-rc7-sky1-ncz": {
-      "sha256": "a73ec1e49f8f902a3b216c330edc08b8a8c9f176ff889a16cf0299bcc63fcfe4",
-      "version": "7.4.0-rc7-sky1-ncz+r321"
+    "linux-headers-7.4.0-sky1-ncz": {
+      "sha256": "63670d1f1e5643dd70077d064db4254712a5e8042e9fc99ddf3c87a336c9018d",
+      "version": "7.4.0-sky1-ncz+r1"
     }
   },
   "identity": {
-    "kernel_release": "7.4.0-rc7-sky1-ncz",
-    "vmlinuz_sha256": "3e7ab8e9dd1db2198afd72f7aed6121541cbe05ead50bfc8031996e272f0f413",
+    "kernel_release": "7.4.0-sky1-ncz",
+    "vmlinuz_sha256": "cdde4bea326444c952e82da2c40edabd413694b5292f3b43ea20eaba39a15919",
     "package_identity": "Two versioned, co-installable image/header pairs; hashes and source revisions are in kernel_lines and debs.",
-    "installer_kernel": "7.3.9-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
-    "recovery_kernel": "7.3.9-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
-    "desktop_default": "7.4.0-rc7-sky1-ncz; Stable entry is 7.3.9-sky1-ncz",
-    "server_default": "7.3.9-sky1-ncz; Edge entry is 7.4.0-rc7-sky1-ncz",
+    "installer_kernel": "7.3.10-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
+    "recovery_kernel": "7.3.10-sky1-ncz (resolved from assets/kernel/KERNEL-LINES)",
+    "desktop_default": "7.4.0-sky1-ncz; Stable entry is 7.3.10-sky1-ncz",
+    "server_default": "7.3.10-sky1-ncz; Edge entry is 7.4.0-sky1-ncz",
     "gpu": "Mali only; panthor is not shipped"
   },
-  "kver": "7.3.9-sky1-ncz + 7.4.0-rc7-sky1-ncz",
-  "note": "Sky1 arm64 ships both kernel lines as versioned, co-installable image and headers packages. The top-level kver is the joined two-line summary '7.3.9-sky1-ncz + 7.4.0-rc7-sky1-ncz'; kernel_lines records both lines independently. The next line 7.4.0-rc7-sky1-ncz is the desktop default, and the stable line 7.3.9-sky1-ncz is the server default and the installer/recovery kernel. Stable and next package versions and each package checksum are pinned independently. identity.vmlinuz_sha256 is the staged next-line Image hash; the stable-line Image hash is not recorded here (only a partial value is known -- never invented). Both kernels are Mali-only; per-KVER overlays are required.",
+  "kver": "7.3.10-sky1-ncz + 7.4.0-sky1-ncz",
+  "note": "Sky1 arm64 ships both kernel lines as versioned, co-installable image and headers packages. The top-level kver is the joined two-line summary '7.3.10-sky1-ncz + 7.4.0-sky1-ncz'; kernel_lines records both lines independently. The next line 7.4.0-sky1-ncz is the desktop default, and the stable line 7.3.10-sky1-ncz is the server default and the installer/recovery kernel. Stable and next package versions and each package checksum are pinned independently. identity.vmlinuz_sha256 is the staged next-line Image hash; the stable-line Image hash is not recorded here (the staged deb sha256 is recorded in kernel_lines and debs). Both kernels are Mali-only; per-KVER overlays are required.",
   "policy": "assets/kernel/KERNEL-LINES is the sole version/default/label policy. Stable and next are package line identifiers. Edge is only a server boot-menu label; it is not an apt channel. Sky1 GPU uses Mali only, no panthor.",
   "schema": 2,
   "source": {
     "stable": {
       "recipe": "build/build-kernel-debs.sh",
-      "staging": "sky1-kernel-stage/kernel-735-20261123/debs-versioned",
-      "linux_cix_branch": "sky1-735-20261123",
-      "revision": "607e308f03d7",
+      "staging": "kernel-staging/r322-7.3.10-sky1-ncz-20261219/debs",
+      "linux_cix_branch": "hv/lane-a-sky1-7310-port-20261219",
+      "revision": "d20b6c3e2a74",
       "kvm_kernel_gate": "PASS",
-      "payload": "identical to r304 cixmini build",
+      "payload": "v7.3.10 Image on the r320 config, staged in kernel-staging/r322-7.3.10-sky1-ncz-20261219",
       "gpu": "Mali only",
       "accelerator_overlay_input": "per-KVER Mali, NPU, and VPU modules must be staged at assets/kernel/<driver>/<kver>; release packaging refuses an absent overlay."
     },
     "next": {
       "recipe": "build/build-kernel-debs.sh",
-      "staging": "sky1-kernel-stage/kernel-74-rc4-20261123/debs-versioned",
-      "linux_cix_branch": "sky1-74rc4-20261122",
-      "revision": "d7ece29786f1",
+      "staging": "kernel-staging/r1-7.4.0-sky1-ncz-20261220/debs",
+      "linux_cix_branch": "hv/lane-a-sky1-7.4-port-20261220",
+      "revision": "85bf35bb3d49",
       "kvm_kernel_gate": "PASS",
-      "payload": "identical to r304 cixmini build",
+      "payload": "v7.4 Image (Sky1 port + ACPI processor-thermal and SCMI fixes), staged in kernel-staging/r1-7.4.0-sky1-ncz-20261220",
       "gpu": "Mali only",
       "accelerator_overlay_input": "per-KVER Mali, NPU, and VPU modules must be staged at assets/kernel/<driver>/<kver>; release packaging refuses an absent overlay."
     }
   },
-  "staged_utc": "2026-12-07",
+  "staged_utc": "2026-12-20",
   "previous_build": {
     "arch": "arm64",
     "build_rev": "r303",

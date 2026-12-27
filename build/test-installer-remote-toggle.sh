@@ -334,44 +334,22 @@ sel()   {
 }
 ira_rec() { tr -d ' \t\r\n' < "$IRA_REC" 2>/dev/null; }
 
-# interactive: the toggle is asked; answer false -> record off
-newdb ira-off
+# interactive: no toggle question; no explicit setting -> no record (default on)
+newdb ira-default
 sel >/dev/null
-ans ncz/installer-remote-access false
-ans ncz/remote-access "telnet, failsafe"
 chk "selector: interactive --prompt exits 0" "$(sel --prompt)" "0"
-chk "selector: interactive asks the toggle once" "$(asked ncz/installer-remote-access)" "1"
-chk "selector: toggle false recorded off" "$(ira_rec)" "off"
+chk "selector: interactive asks no toggle dialog" "$(asked ncz/installer-remote-access)" "0"
+chk "selector: no setting writes no record" "$(ira_rec)" ""
 
-# interactive: answer true -> record on
-newdb ira-on
-sel >/dev/null
-ans ncz/installer-remote-access true
-ans ncz/remote-access "ssh, telnet, failsafe"
-sel --prompt >/dev/null
-chk "selector: toggle true recorded on" "$(ira_rec)" "on"
-
-# toggle off unticks SSH in the per-service screen default
-newdb ira-untick
-sel >/dev/null
-ans ncz/installer-remote-access false
-ans ncz/remote-access "telnet, failsafe"
-sel --prompt >/dev/null
-chk "selector: toggle off unticks ssh in per-service default" \
-    "$(sed -n 's/^Default: //p' "$STMP/ncz-remote-access.templates" 2>/dev/null)" "telnet, failsafe"
-
-# preseed off: dialog still shown (interactive confirm) but defaulted off;
-# accepting records off. (Cmdline, not preseed, is what makes a run unattended —
-# same contract as the per-service Remote access screen.)
+# preseed off: recorded without asking, and no SSH box on the components screen
 newdb ira-pre
 sel >/dev/null
 pre ncz_remote_access off
-ans ncz/installer-remote-access false
-ans ncz/remote-access "telnet, failsafe"
 sel --prompt >/dev/null
 chk "selector: preseed off recorded" "$(ira_rec)" "off"
-chk "selector: preseed off defaults the toggle to false" \
-    "$(sed -n 's/^Default: //p' "$STMP/ncz-installer-remote-access.templates" 2>/dev/null)" "false"
+chk "selector: preseed off asks no toggle dialog" "$(asked ncz/installer-remote-access)" "0"
+chk "selector: toggle off leaves the ssh box out" \
+    "$(sed -n 's/^Choices-C: //p' "$STMP/ncz-components.templates" 2>/dev/null)" "mgmt-container, rescue-partition, telnet, failsafe"
 
 # cmdline off: unattended, no dialog, record off
 newdb ira-cmd "priority=critical ncz_remote_access=off"

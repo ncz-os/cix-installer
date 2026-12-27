@@ -860,6 +860,10 @@ if [ -f subprojects/labwc/subprojects/scenefx.wrap ]; then
     NCZ_SCENEFX_PATCHES=/ncz-scenefx-patches \
         bash /ncz-build/patch-singularity-scenefx.sh subprojects/labwc
 fi
+# That wrap follows the wlroots 0.20 branch: pin it to one commit.
+if [ -f subprojects/labwc/subprojects/wlroots.wrap ]; then
+    bash /ncz-build/pin-singularity-wlroots.sh subprojects/labwc
+fi
 # Bundled labwc/wlroots (labwc uses the wlroots-0.20 fallback wrap upstream ships).
 # iride renders its animated icons during the build and crashes without an X
 # display, so the compile and install steps run under xvfb-run (xvfb + xauth +
@@ -1172,6 +1176,8 @@ CE_ARGS=(--rm --network="$CONTAINER_NETWORK" -v "$OUT":/out \
 # freezes (build/patch-singularity-scenefx.sh honours it). Unset -> the helper
 # resolves labwc's scenefx.wrap revision itself.
 [ -n "${NCZ_SCENEFX_SHA:-}" ] && CE_ARGS+=(-e NCZ_SCENEFX_SHA="$NCZ_SCENEFX_SHA")
+# Another wlroots commit than the one build/pin-singularity-wlroots.sh names.
+[ -n "${NCZ_WLROOTS_COMMIT:-}" ] && CE_ARGS+=(-e NCZ_WLROOTS_COMMIT="$NCZ_WLROOTS_COMMIT")
 # Which bundled apps to build (meson -Dapps: all, core, essential). Default: the superproject default (all).
 [ -n "${NCZ_SINGULARITY_APPS:-}" ] && CE_ARGS+=(-e NCZ_SINGULARITY_APPS="$NCZ_SINGULARITY_APPS")
 if [ "$TRACK_HEAD" != 1 ]; then

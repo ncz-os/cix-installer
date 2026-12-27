@@ -56,6 +56,10 @@ expect_rc "libgtk4-layer-shell0 on amd64 fails (override is arm64 only)" 1 "$ROO
 ncz_apt_separation_pin_text | awk '/^Package: /{p=$0} /^Pin-Priority: 990/{print p}' | grep >/dev/null -w libgtk4-layer-shell0 \
     && ok "pin text gives libgtk4-layer-shell0 from the NCZ hosts priority 990" || bad "libgtk4-layer-shell0 missing from the 990 stanza"
 gzip -kf "$T/leak.Packages"
+{ stanza libcamera0.7 0.7.2-1+ncz1 amd64; stanza libcamera0.7 0.7.2-1+ncz1 arm64; } > "$T/transition.Packages"
+{ stanza libcamera0.7 0.7.2-1+ncz2 amd64; } > "$T/transition-other.Packages"
+expect_rc "the libcamera0.7 transition version passes" 0 "$ROOT/build/check-ncz-repo-policy.sh" "$T/transition.Packages"
+expect_rc "another libcamera0.7 version fails" 1 "$ROOT/build/check-ncz-repo-policy.sh" "$T/transition-other.Packages"
 expect_rc "gz index is read" 1 "$ROOT/build/check-ncz-repo-policy.sh" "$T/leak.Packages.gz"
 expect_rc "seed gate: manifests/components.tsv is clean" 0 "$ROOT/build/check-ncz-repo-policy.sh" --components
 printf 'fonts-liberation\tstaged-deb\tstaged:x\tall\n' > "$T/comp.tsv"
@@ -135,6 +139,15 @@ NEW="$T/new"; mkdir -p "$NEW/etc/apt/preferences.d"
 PATH="$FAKEBIN:$PATH" ncz_apt_write_ncz_sources "$T/keys" "$NEW" >/dev/null
 ncz_apt_write_separation_pin "$NEW" >/dev/null
 echo 'deb [signed-by=/x] https://adityagarg8.github.io/t2-ubuntu-repo ./' > "$NEW/etc/apt/sources.list.d/t2.list"
+mkdir -p "$NEW/usr/share/keyrings" "$NEW/etc/apt/sources.list.d"
+echo fixture > "$NEW/usr/share/keyrings/debian-archive-keyring.gpg"
+cat > "$NEW/etc/apt/sources.list.d/ncz-base.sources" <<'APTBASE'
+Types: deb
+URIs: https://deb.debian.org/debian
+Suites: forky
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+APTBASE
 expect_rc "new-shaped config passes" 0 "$ROOT/build/check-installed-apt-config.sh" "$NEW"
 rm "$NEW/etc/apt/preferences.d/$NCZ_APT_PIN_NAME"
 expect_rc "new config minus the pin file fails" 1 "$ROOT/build/check-installed-apt-config.sh" "$NEW"
@@ -262,6 +275,10 @@ expect_rc "publisher accepts an ncz-* package" 0 bash -c ". '$T/policy.sh'; ncz_
 expect_rc "publisher accepts the allowlisted libdrm2 on arm64" 0 bash -c ". '$T/policy.sh'; ncz_publish_policy '$T/ok2.deb'"
 expect_rc "publisher accepts the allowlisted libdrm2 on amd64" 0 bash -c ". '$T/policy.sh'; ncz_publish_policy '$T/ok3.deb'"
 expect_rc "publisher refuses the arm64-only libdrm-etnaviv1 on amd64 (libdrm2 is allowlisted for both arches since r201)" 1 bash -c ". '$T/policy.sh'; ncz_publish_policy '$T/bad2.deb'"
+mkdeb "$T/lc1.deb" libcamera0.7 0.7.2-1+ncz1 arm64 x
+mkdeb "$T/lc2.deb" libcamera0.7 0.7.2-1+ncz2 arm64 x
+expect_rc "publisher accepts the libcamera0.7 transition version" 0 bash -c ". '$T/policy.sh'; ncz_publish_policy '$T/lc1.deb'"
+expect_rc "publisher refuses another libcamera0.7 version" 1 bash -c ". '$T/policy.sh'; ncz_publish_policy '$T/lc2.deb'"
 expect_rc "publisher refuses a Debian kernel name" 1 bash -c ". '$T/policy.sh'; ncz_publish_policy '$T/dk.deb'"
 mkdeb "$T/np-pub.deb" ncz-newthing 1.0 all published-version 1000000000; cp "$T/np-pub.deb" "$T/pool/ncz-newthing_1.0_all.deb"
 printf 'Package: ncz-newthing\nVersion: 1.0\nArchitecture: all\nSHA256: %s\nFilename: ncz-newthing_1.0_all.deb\n\n' "$(sha256sum "$T/np-pub.deb" | awk '{print $1}')" > "$T/idx2"

@@ -178,9 +178,13 @@ ncz_layer_reuse_ok() {   # layer -> 0 when the artifact + matching stamp exist
   art="$(ncz_layer_artifact "$l")"; stamp="$OUT/$l.build-fingerprint"
   [ -n "$art" ] && [ -s "$art" ] || return 1
   [ -s "$stamp" ] || return 1
-  [ "$(cat "$stamp")" = "$(ncz_layer_fingerprint "$l")" ]
+  python3 -I "$NCZ_LAYERPLAN_PY" check --layer "$l" --arch "$NCZ_TARGET_ARCH" \
+    --root "$ROOT" --pin "${NCZ_PIN_FILE:-$ROOT/manifests/base.pin}" --layers-dir "$OUT"
 }
-ncz_layer_stamp_write() { ncz_layer_fingerprint "$1" > "$OUT/$1.build-fingerprint"; }
+ncz_layer_stamp_write() {
+  python3 -I "$NCZ_LAYERPLAN_PY" stamp --layer "$1" --arch "$NCZ_TARGET_ARCH" \
+    --root "$ROOT" --pin "${NCZ_PIN_FILE:-$ROOT/manifests/base.pin}" --layers-dir "$OUT" > "$OUT/$1.build-fingerprint"
+}
 
 # Pinned, gitignored inputs (recovery rootfs, rescue rootfs, python311, wallpaper debs): staged from
 # the build-inputs store and checksum-verified before anything is built (r201: a missing
@@ -275,15 +279,15 @@ need python3
 verify_squashfs(){
   local img="$1" name="$2"
   local vd vlog rc
-  sudo mkdir -p "$WORK"
+  sudo mkdir -p "$WORK" || return 2
   # The log MUST live somewhere this (unprivileged) shell can write: the
   # redirection below is performed by the shell, not by sudo, so pointing it
   # at $WORK -- which is root-owned as soon as any stage has run as root --
   # fails with "Permission denied" and yields rc=1 without unsquashfs having
   # run at all. The first version of this gate did exactly that and destroyed
   # a freshly built, untested layer on a false corruption verdict.
-  vlog="$(mktemp "${TMPDIR:-/tmp}/ncz-verify-$name.XXXXXX.log")" || return 0
-  vd="$(sudo mktemp -d "$WORK/.verify-$name.XXXXXX")"
+  vlog="$(mktemp "${TMPDIR:-/tmp}/ncz-verify-$name.XXXXXX.log")" || return 2
+  vd="$(sudo mktemp -d "$WORK/.verify-$name.XXXXXX")" || { rm -f "$vlog"; return 2; }
   log "$name: verifying archive (full decompress -- catches silent mksquashfs corruption)"
   rc=0
   sudo unsquashfs -f -d "$vd" "$img" >"$vlog" 2>&1 || rc=$?
@@ -303,7 +307,7 @@ verify_squashfs(){
     log "$name: verification FAILED (rc=$rc) -- re-checking cold before condemning it"
     sync
     echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
-    vd="$(sudo mktemp -d "$WORK/.verify-$name.XXXXXX")"
+    vd="$(sudo mktemp -d "$WORK/.verify-$name.XXXXXX")" || { rm -f "$vlog"; return 2; }
     rc=0
     sudo unsquashfs -f -d "$vd" "$img" >"$vlog" 2>&1 || rc=$?
     sudo rm -rf "$vd"
@@ -354,6 +358,10 @@ NATIVE=0; [ "$(uname -m)" = "$HOST_NATIVE_ARCH" ] && NATIVE=1
 [ "$NATIVE" = 1 ] || { [ -x "$QEMU" ] || { echo "no $QEMU_BIN (cross-arch host needs it)"; exit 1; }; }
 log "arch=$(uname -m) native=$NATIVE ROOT=$ROOT WORK=$WORK OUT=$OUT"
 mkdir -p "$OUT" "$WORK"
+exec {layer_lock}<"$OUT"
+flock -n "$layer_lock" || { echo "Layer directory is busy" >&2; exit 3; }
+exec {work_lock}<"$WORK"
+flock -n "$work_lock" || { echo "Layer workspace is busy" >&2; exit 3; }
 
 # machine-AGNOSTIC hooks safe to bake into base (NOT desktop-config)
 # Fingerprint of the small, hand-edited asset dirs and manifests that build_base copies into base.squashfs. The
@@ -485,7 +493,7 @@ apt_offline(){ local c="$1"
     # closed the moment NCZ_BASE_MIRROR_SNAPSHOT is set.
     _mirror_opts="${NCZ_BASE_MIRROR_APT_OPTS:+[$NCZ_BASE_MIRROR_APT_OPTS] }"
     echo "deb ${_mirror_opts}$NCZ_BASE_MIRROR $NCZ_BASE_CODENAME $NCZ_BASE_COMPONENTS" |       sudo tee "$c/etc/apt/sources.list.d/ncz-base-live.list" >/dev/null
-    sudo chroot "$c" apt-get update -y 2>&1 | tail -8 || true
+    sudo chroot "$c" apt-get update -y 2>&1 | tail -8 || return 1
     return 0
   fi
   # A remote source here means the closure is no longer pinned. Fail rather
@@ -498,7 +506,7 @@ apt_offline(){ local c="$1"
     sudo chroot "$c" sh -c 'grep -rn "^deb\|^URIs" /etc/apt/sources.list.d/ 2>/dev/null' >&2
     exit 1
   fi
-  sudo chroot "$c" apt-get update -y 2>&1 | tail -4 || true; }
+  sudo chroot "$c" apt-get update -y 2>&1 | tail -4 || return 1; }
 apt_unmount(){ local c="$1"
   for m in $MIRROR_DIRS; do sudo umount -lf "$c/mnt/$m" 2>/dev/null || true; done
   # Build-time only: never ship a file:// source pointing at a bind mount
@@ -564,7 +572,7 @@ build_layer(){ local role="$1" manifest="$2"
   sudo umount -lf "$MG" 2>/dev/null || true
   sudo rm -rf "$L" "$U" "$WK" "$MG" "$MKOUT"
   log "$role: unsquash base as lowerdir"
-  sudo unsquashfs -f -d "$L" "$OUT/base.squashfs" >/dev/null 2>&1
+  sudo unsquashfs -f -d "$L" "$OUT/base.squashfs" >/dev/null 2>&1 || return 1
   # The destination directory itself is not part of the squashfs payload.
   # Force ownership so maintainer scripts see a normal root-owned filesystem.
   sudo chown root:root "$L"
@@ -616,7 +624,7 @@ build_layer(){ local role="$1" manifest="$2"
   # hooks -- $U alone (mkosi's static output) has no base binaries in it and
   # cannot be chrooted into on its own. See build-role-delta-mkosi.sh's
   # "Integration" section for the full reasoning.
-  sudo mount -t overlay overlay -o "lowerdir=$L,upperdir=$U,workdir=$WK" "$MG"
+  sudo mount -t overlay overlay -o "lowerdir=$L,upperdir=$U,workdir=$WK" "$MG" || return 1
   mount_chroot "$MG"
   # mkosi's Overlay=yes dedup pass strips /etc/ld.so.cache as a "duplicate
   # path" during the delta build (same hazard class as the dpkg-status
@@ -673,9 +681,9 @@ build_layer(){ local role="$1" manifest="$2"
     # repo. The brand hooks below run from base's staged post-install (baked at
     # base-build time), so an edited hook (e.g. 60-boot-splash's plymouth purge)
     # would NOT take effect on a desktop-only rebuild without this.
-    sudo cp -a "$ROOT/post-install/." "$MG/usr/local/lib/cix-installer/post-install/" 2>/dev/null || true
+    sudo cp -a "$ROOT/post-install/." "$MG/usr/local/lib/cix-installer/post-install/" || return 1
     sudo mkdir -p "$MG/usr/local/lib/cix-installer/manifests"
-    sudo cp -a "$ROOT/manifests/." "$MG/usr/local/lib/cix-installer/manifests/" 2>/dev/null || true
+    sudo cp -a "$ROOT/manifests/." "$MG/usr/local/lib/cix-installer/manifests/" || return 1
     [ -s "$ROOT/release.conf" ] && \
       sudo install -m 0644 "$ROOT/release.conf" "$MG/usr/local/lib/cix-installer/RELEASE"
     # Refresh the screensaver version floor in the desktop layer too (base may
@@ -692,12 +700,12 @@ build_layer(){ local role="$1" manifest="$2"
     # next base rebuild; this desktop-layer copy makes it work without one.)
     if [ -d "$ROOT/assets/branding" ]; then
       sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/branding"
-      sudo cp -a "$ROOT/assets/branding/." "$MG/usr/local/lib/cix-installer/assets/branding/" 2>/dev/null || true
+      sudo cp -a "$ROOT/assets/branding/." "$MG/usr/local/lib/cix-installer/assets/branding/" || return 1
       log "  staged branding assets ($(find "$ROOT/assets/branding" -type f | wc -l | tr -d ' ') files)"
     fi
     if [ -d "$ROOT/assets/wallpaper" ]; then
       sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/wallpaper"
-      sudo cp -a "$ROOT/assets/wallpaper/." "$MG/usr/local/lib/cix-installer/assets/wallpaper/" 2>/dev/null || true
+      sudo cp -a "$ROOT/assets/wallpaper/." "$MG/usr/local/lib/cix-installer/assets/wallpaper/" || return 1
       log "  staged wallpaper backend assets ($(find "$ROOT/assets/wallpaper" -type f | wc -l | tr -d ' ') files)"
     fi
     # Artist Pack .debs (build/build-wallpaper-contrib-deb.sh), gitignored
@@ -706,7 +714,7 @@ build_layer(){ local role="$1" manifest="$2"
     # normal (not broken) desktop, just without the contributed art.
     if [ -d "$ROOT/assets/wallpaper-debs" ]; then
       sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/wallpaper-debs"
-      sudo cp -a "$ROOT/assets/wallpaper-debs/." "$MG/usr/local/lib/cix-installer/assets/wallpaper-debs/" 2>/dev/null || true
+      sudo cp -a "$ROOT/assets/wallpaper-debs/." "$MG/usr/local/lib/cix-installer/assets/wallpaper-debs/" || return 1
       log "  staged wallpaper Artist Pack debs ($(find "$ROOT/assets/wallpaper-debs" -type f -name '*.deb' | wc -l | tr -d ' ') packages)"
     fi
     # r181: stage the Vivaldi .deb so 52-vivaldi.sh installs the browser OFFLINE
@@ -730,7 +738,7 @@ build_layer(){ local role="$1" manifest="$2"
     # asset_names tuple in build/iso/write-usb-image.py.
     if [ -d "$ROOT/assets/update-manager" ]; then
       sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/update-manager"
-      sudo cp -a "$ROOT/assets/update-manager/." "$MG/usr/local/lib/cix-installer/assets/update-manager/" 2>/dev/null || true
+      sudo cp -a "$ROOT/assets/update-manager/." "$MG/usr/local/lib/cix-installer/assets/update-manager/" || return 1
       log "  staged update-manager assets ($(find "$ROOT/assets/update-manager" -type f | wc -l | tr -d ' ') files)"
     fi
     # Stage NVIDIA's real cuda-keyring .deb so 54-gpu-accel.sh (AMD64) can
@@ -742,7 +750,7 @@ build_layer(){ local role="$1" manifest="$2"
     # NVIDIA ships its key as an installable .deb rather than a bare key URL.
     if [ -d "$ROOT/assets/nvidia" ]; then
       sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/nvidia"
-      sudo cp -a "$ROOT/assets/nvidia/." "$MG/usr/local/lib/cix-installer/assets/nvidia/" 2>/dev/null || true
+      sudo cp -a "$ROOT/assets/nvidia/." "$MG/usr/local/lib/cix-installer/assets/nvidia/" || return 1
       log "  staged nvidia cuda-keyring asset ($(find "$ROOT/assets/nvidia" -type f | wc -l | tr -d ' ') files)"
     fi
     # AMD64 has no Buildkite-published ncz-singularity-desktop package yet
@@ -805,7 +813,7 @@ $_found"
     # silently skipped on every baked image.
     if [ -d "$ROOT/assets/cix-py" ]; then
       sudo mkdir -p "$MG/usr/local/lib/cix-installer/assets/cix-py"
-      sudo cp -a "$ROOT/assets/cix-py/." "$MG/usr/local/lib/cix-installer/assets/cix-py/" 2>/dev/null || true
+      sudo cp -a "$ROOT/assets/cix-py/." "$MG/usr/local/lib/cix-installer/assets/cix-py/" || return 1
       log "  staged cix-py assets ($(find "$ROOT/assets/cix-py" -type f | wc -l | tr -d ' ') files)"
     fi
 
@@ -943,7 +951,7 @@ PYMETACOPY
   # change the installed result. Read here, before NCZ_LAYER_XATTRS_EXCLUDE
   # drops the xattrs from the archive.
   log "$role: generate overlay operation manifest"
-  sudo python3 - "$U" "$L" "$OUT/$role.overlay-manifest" <<'PYOVERLAY'
+  sudo python3 - "$U" "$L" "$OUT/$role.overlay-manifest" <<'PYOVERLAY' || return 1
 import os
 import stat
 import sys
@@ -1045,8 +1053,8 @@ PYOVERLAY
   # env -u SOURCE_DATE_EPOCH: mksquashfs >= 4.7 refuses SOURCE_DATE_EPOCH +
   # explicit -all-time/-fstime together; we keep the explicit epoch-0 form.
   sudo env -u SOURCE_DATE_EPOCH mksquashfs "$U" "$OUT/$role.squashfs" -comp zstd -Xcompression-level 15 -all-time 0 -fstime 0 -processors 1 \
-    -xattrs-exclude "$NCZ_LAYER_XATTRS_EXCLUDE" -noappend -no-progress 2>&1 | tail -2
-  verify_squashfs "$OUT/$role.squashfs" "$role"
+    -xattrs-exclude "$NCZ_LAYER_XATTRS_EXCLUDE" -noappend -no-progress 2>&1 | tail -2 || return 1
+  verify_squashfs "$OUT/$role.squashfs" "$role" || return 1
   log "$role DONE: delta $(du -h "$OUT/$role.squashfs"|cut -f1)"
   sudo rm -rf "$L" "$MG" "$WK"
 }
@@ -1059,8 +1067,20 @@ ensure_base_tarball_fresh(){
   # nothing forcing a refresh. Never let it go stale unnoticed -- age-gate it
   # here and auto-regenerate past the limit, same as if it were simply
   # missing (which this also self-heals).
+  #
+  # AGE ALONE IS NOT ENOUGH (seen 2026-12-21, PR6 amd64 build).  An age-only
+  # check reused assets/rootfs/rootfs-forky-amd64.tar.zst at "0d old (<=5d
+  # limit)" that had been built on 12-20 from the PREVIOUS snapshot, before the
+  # re-pin to 20261220T144540Z: the image then carried apt 3.3.7, passwd
+  # 1:4.20.4-1, libaudit1 1:4.2.1-1.3, ... and provenance-gate failed 17 rows
+  # as "not in the pinned snapshot (unknown origin)".  So the tarball must also
+  # carry the snapshot it was built from (the sidecar
+  # build-base-rootfs.sh writes: <tarball>.NCZ_ROOTFS_PROVENANCE.txt) and that
+  # snapshot must EQUAL the pin -- the same contract the offline mirror's
+  # NCZ_MIRROR_PROVENANCE.txt enforces (build/check-forky-mirror-snapshot.sh).
+  # A different or missing sidecar regenerates, with the reason logged.
   local max_age_days="${BASE_TARBALL_MAX_AGE_DAYS:-5}"
-  local need_regen=0 age_days
+  local need_regen=0 age_days snap_check
   if [ ! -f "$BASE_TARBALL" ]; then
     log "BASE: $BASE_TARBALL absent -- generating"
     need_regen=1
@@ -1069,8 +1089,15 @@ ensure_base_tarball_fresh(){
     if [ "$age_days" -gt "$max_age_days" ]; then
       log "BASE: $BASE_TARBALL is ${age_days}d old (>${max_age_days}d limit) -- regenerating"
       need_regen=1
+    elif snap_check="$(bash "$ROOT/build/check-rootfs-snapshot.sh" --tarball "$BASE_TARBALL" --label base-rootfs 2>&1)"; then
+      log "BASE: $BASE_TARBALL is ${age_days}d old (<=${max_age_days}d limit) -- reusing ($snap_check)"
     else
-      log "BASE: $BASE_TARBALL is ${age_days}d old (<=${max_age_days}d limit) -- reusing"
+      # No sidecar, no snapshot= line, ambiguous or wrong snapshot: the
+      # tarball's bytes came from somewhere other than this pin, so it is not
+      # reusable whatever its mtime says.  Print the guard's reason (it names
+      # both ids) and regenerate.
+      log "BASE: $BASE_TARBALL is ${age_days}d old (<=${max_age_days}d limit) but $snap_check -- regenerating"
+      need_regen=1
     fi
   fi
   [ "$need_regen" = 1 ] || return 0
@@ -1134,12 +1161,8 @@ build_base(){
   # was never invoked for them.
   mkdir -p "$ROOT/assets/wallpaper-debs"
   for pack in ncz cygnus-2610 singularity brandon-perlow alex-jay-brady; do
-    if ls "$ROOT/assets/wallpaper-debs/ncz-wallpapers-${pack}_"*.deb >/dev/null 2>&1; then
+    if wallpaper_pack_stage "$pack"; then
       continue
-    fi
-    log "  wallpaper-debs: $pack not staged -- building"
-    if bash "$ROOT/build/build-wallpaper-contrib-deb.sh" "$pack" >/dev/null 2>&1; then
-      cp "$ROOT/build/wallpaper-debs/"*.deb "$ROOT/assets/wallpaper-debs/" 2>/dev/null || true
     elif [ "$pack" = ncz ]; then
       log "  WARN: build-wallpaper-contrib-deb.sh ncz failed -- shipping with NO default wallpaper (see post-install/45-wallpaper-rotator.sh)"
     else
@@ -1206,7 +1229,7 @@ build_base(){
     sudo mkdir -p "$WORK/base/usr/local/lib/cix-installer"
     sudo cp -a "$ROOT/post-install" "$WORK/base/usr/local/lib/cix-installer/"
     sudo mkdir -p "$WORK/base/usr/local/lib/cix-installer/manifests"
-    sudo cp -a "$ROOT/manifests/." "$WORK/base/usr/local/lib/cix-installer/manifests/" 2>/dev/null || true
+    sudo cp -a "$ROOT/manifests/." "$WORK/base/usr/local/lib/cix-installer/manifests/" || return 1
     sudo install -m 0644 "$ROOT/release.conf" "$WORK/base/usr/local/lib/cix-installer/RELEASE"
     if ! sudo chroot "$WORK/base" bash -c 'cd /usr/local/lib/cix-installer/post-install && bash ./24-apt-sources.sh' 2>&1 | tail -12; then
       log "ERROR: 24-apt-sources.sh failed with no local mirror available -- cannot resolve any base packages"
@@ -1236,7 +1259,7 @@ build_base(){
   sudo mkdir -p "$WORK/base/usr/local/lib/cix-installer"
   sudo cp -a "$ROOT/post-install" "$WORK/base/usr/local/lib/cix-installer/"
   sudo mkdir -p "$WORK/base/usr/local/lib/cix-installer/manifests"
-  sudo cp -a "$ROOT/manifests/." "$WORK/base/usr/local/lib/cix-installer/manifests/" 2>/dev/null || true
+  sudo cp -a "$ROOT/manifests/." "$WORK/base/usr/local/lib/cix-installer/manifests/" || return 1
   sudo install -m 0644 "$ROOT/release.conf" "$WORK/base/usr/local/lib/cix-installer/RELEASE"
   # The screensaver version floor must travel with the image:
   # 59-ncz-screensavers-pkg sources it at install time from the target's own
@@ -1570,8 +1593,8 @@ ExecStartPre=/usr/sbin/sshd -t
   # content and is preserved -- this is NOT a blanket -no-xattrs.
   log "BASE: mksquashfs -> $OUT/base.squashfs"
   # env -u SOURCE_DATE_EPOCH: see the desktop-layer call above (mksquashfs>=4.7).
-  sudo env -u SOURCE_DATE_EPOCH mksquashfs "$WORK/base" "$OUT/base.squashfs" -comp zstd -Xcompression-level 15 -all-time 0 -fstime 0 -processors 1 -xattrs-exclude "$NCZ_LAYER_XATTRS_EXCLUDE" -noappend -no-progress 2>&1 | tail -3
-  verify_squashfs "$OUT/base.squashfs" "base"
+  sudo env -u SOURCE_DATE_EPOCH mksquashfs "$WORK/base" "$OUT/base.squashfs" -comp zstd -Xcompression-level 15 -all-time 0 -fstime 0 -processors 1 -xattrs-exclude "$NCZ_LAYER_XATTRS_EXCLUDE" -noappend -no-progress 2>&1 | tail -3 || return 1
+  verify_squashfs "$OUT/base.squashfs" "base" || return 1
   log "BASE DONE: $(du -h "$OUT/base.squashfs"|cut -f1)"
 }
 
@@ -1903,22 +1926,23 @@ strip_build_host_state(){
   sudo rm -f "$r/tmp/ncz-apt-update.log" "$r/etc/nvme/hostnqn" "$r/etc/nvme/hostid" 2>/dev/null || true
   sudo find "$r/etc/lvm/backup" "$r/etc/lvm/archive" -mindepth 1 -delete 2>/dev/null || true
   if [ "$label" = base ] || [ -f "$r/etc/hostname" ]; then
-    printf 'localhost\n' | sudo tee "$r/etc/hostname" >/dev/null
+    printf 'localhost\n' | sudo tee "$r/etc/hostname" >/dev/null || return 1
   fi
   if [ -n "$(ncz_hosts_foreign_names "$r/etc/hosts")" ]; then
-    printf '%s' "$NCZ_HOSTS_DEFAULT" | sudo tee "$r/etc/hosts" >/dev/null
+    printf '%s' "$NCZ_HOSTS_DEFAULT" | sudo tee "$r/etc/hosts" >/dev/null || return 1
   fi
   if [ -f "$r/etc/resolv.conf" ] && [ ! -L "$r/etc/resolv.conf" ]; then
-    sudo truncate -s 0 "$r/etc/resolv.conf"
+    sudo truncate -s 0 "$r/etc/resolv.conf" || return 1
   fi
   if [ -f "$r/etc/machine-id" ] && [ ! -L "$r/etc/machine-id" ]; then
-    sudo truncate -s 0 "$r/etc/machine-id"
+    sudo truncate -s 0 "$r/etc/machine-id" || return 1
   fi
   if [ -f "$r/var/lib/dbus/machine-id" ] && [ ! -L "$r/var/lib/dbus/machine-id" ]; then
-    sudo rm -f "$r/var/lib/dbus/machine-id"
+    sudo rm -f "$r/var/lib/dbus/machine-id" || return 1
   fi
   if [ -f "$r/etc/mtab" ] && [ ! -L "$r/etc/mtab" ]; then
-    sudo rm -f "$r/etc/mtab"; sudo ln -s ../proc/self/mounts "$r/etc/mtab"
+    sudo rm -f "$r/etc/mtab" || return 1
+    sudo ln -s ../proc/self/mounts "$r/etc/mtab" || return 1
   fi
   sudo rm -f "$r/var/lib/systemd/random-seed" "$r/var/lib/systemd/credential.secret" 2>/dev/null || true
   sudo find "$r/etc/ssh" -maxdepth 1 -name 'ssh_host_*' -delete 2>/dev/null || true
@@ -1975,19 +1999,63 @@ strip_build_host_state(){
   log "$label: no build-host state (hostname, hosts, resolv.conf, machine-id, mtab, random seed, ssh host keys, leases, apt caches, logs, journal, root and home contents, downloaded codecs, tmp, LVM backup, NVMe ids, ldconfig aux-cache, setupcon temp dirs, build-user owners)"
 }
 
+# wallpaper_pack_want PACK -> the version this tree ships for the pack: the
+# newest ncz-wallpapers-PACK row of manifests/ncz-packages.tsv, the reviewed
+# ledger the provenance gate checks the image against. Empty when no row exists.
+wallpaper_pack_want(){
+  awk -F'\t' -v p="ncz-wallpapers-$1" '$1 == p && $3 == "all" { print $2 }' \
+    "${NCZ_WALLPAPER_LEDGER:-$ROOT/manifests/ncz-packages.tsv}" | sort -V | tail -n 1
+}
+
+# wallpaper_pack_stage PACK -> assets/wallpaper-debs holds the ledger version of
+# the pack and no other version of it.
+#
+# The check used to be "any ncz-wallpapers-PACK_*.deb is present". A clone that
+# had built an earlier version kept that deb after the pack moved on, so the
+# image shipped the old pack: for cygnus-2610 that is an image without the
+# default wallpaper post-install/45-wallpaper-rotator.sh points at, found only
+# when that hook failed in the layer build. A pack that had to be built here was
+# also built at the builder's default version, which is the version of the pack
+# that changed last and not necessarily a version the ledger lists for this one.
+wallpaper_pack_stage(){
+  local pack="$1" dir="$ROOT/assets/wallpaper-debs" want deb f sha
+  local ledger="${NCZ_WALLPAPER_LEDGER:-$ROOT/manifests/ncz-packages.tsv}"
+  want="$(wallpaper_pack_want "$pack")"
+  if [ -z "$want" ]; then
+    log "ERROR: wallpaper-debs: no ncz-wallpapers-$pack row in manifests/ncz-packages.tsv"
+    return 1
+  fi
+  deb="$dir/ncz-wallpapers-${pack}_${want}_all.deb"
+  mkdir -p "$dir"
+  if [ ! -s "$deb" ]; then
+    log "wallpaper-debs: $pack $want not staged -- building"
+    NCZ_WALLPAPER_PACK_VERSION="$want" bash "$ROOT/build/build-wallpaper-contrib-deb.sh" "$pack" >/dev/null || return 1
+    cp -- "$ROOT/build/wallpaper-debs/ncz-wallpapers-${pack}_${want}_all.deb" "$deb" || return 1
+  fi
+  sha="$(sha256sum "$deb" | cut -d' ' -f1)"
+  if ! awk -F'\t' -v p="ncz-wallpapers-$pack" -v v="$want" -v s="$sha" \
+       '$1 == p && $2 == v && $3 == "all" && $4 == s { found = 1 } END { exit !found }' "$ledger"; then
+    log "ERROR: wallpaper-debs: $(basename "$deb") sha256 $sha is not the reviewed sha256 in manifests/ncz-packages.tsv"
+    return 1
+  fi
+  # Other versions go only once the ledger version is staged and verified, so a
+  # failed build leaves the directory as it was.
+  for f in "$dir/ncz-wallpapers-${pack}_"*.deb; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ "$f" = "$deb" ] && continue
+    log "wallpaper-debs: removing $(basename "$f") (this tree ships $pack $want)"
+    rm -f -- "$f"
+  done
+}
+
 ensure_wallpaper_packs(){
   local pack
   mkdir -p "$ROOT/assets/wallpaper-debs"
   for pack in ncz cygnus-2610 singularity brandon-perlow alex-jay-brady; do
-    if ls "$ROOT/assets/wallpaper-debs/ncz-wallpapers-${pack}_"*.deb >/dev/null 2>&1; then
-      continue
-    fi
-    log "wallpaper-debs: $pack not staged -- building"
-    bash "$ROOT/build/build-wallpaper-contrib-deb.sh" "$pack" >/dev/null || {
-      log "ERROR: required shipping wallpaper pack $pack failed to build"
+    wallpaper_pack_stage "$pack" || {
+      log "ERROR: required shipping wallpaper pack $pack is not staged at its ledger version"
       return 1
     }
-    cp "$ROOT/build/wallpaper-debs/"*.deb "$ROOT/assets/wallpaper-debs/" 2>/dev/null || true
   done
   log "wallpaper-debs: staged $(ls "$ROOT/assets/wallpaper-debs/"*.deb | wc -l) pack(s)"
 }
@@ -2113,6 +2181,8 @@ build_hotfix(){
   # changed/new files extracted from the delta.
   local hf_lower="$WORK/hotfix-lower"
   sudo rm -rf "$hf_lower"
+  # unsquashfs -d creates only the last path component.
+  sudo mkdir -p "$hf_lower"
   local -a hf_lower_args=()
   local hf_have_desktop=0
   local _art _name _top
@@ -2126,8 +2196,9 @@ build_hotfix(){
     # desktop extraction would cost tens of GB of scratch for no comparison
     # benefit. unsquashfs exits 0 with an empty tree for absent paths.
     while IFS= read -r _top; do
-      sudo unsquashfs -f -d "$hf_lower/$_name" "$_art" "$_top" >/dev/null 2>&1 || {
-        log "ERROR: could not extract $_top from $_art for the hotfix dedup comparison"
+      sudo unsquashfs -f -d "$hf_lower/$_name" "$_art" "$_top" >"$WORK/hotfix-unsquashfs.log" 2>&1 || {
+        log "ERROR: could not extract $_top from $_art for the hotfix dedup comparison (unsquashfs output follows)"
+        tail -n 20 "$WORK/hotfix-unsquashfs.log" >&2
         exit 1
       }
     done < <(sudo find "$WORK/hotfix" -mindepth 1 -maxdepth 1 -printf '%f\n')
@@ -2185,8 +2256,8 @@ HOTFIX_MANIFEST
   # content and is preserved -- this is NOT a blanket -no-xattrs.
   log "HOTFIX: mksquashfs $WORK/hotfix -> $OUT/desktop-hotfix.squashfs"
   # env -u SOURCE_DATE_EPOCH: see the desktop-layer call above (mksquashfs>=4.7).
-  sudo env -u SOURCE_DATE_EPOCH mksquashfs "$WORK/hotfix" "$OUT/desktop-hotfix.squashfs" -comp zstd -Xcompression-level 15 -all-time 0 -fstime 0 -processors 1 -xattrs-exclude "$NCZ_LAYER_XATTRS_EXCLUDE" -noappend -no-progress 2>&1 | tail -2
-  verify_squashfs "$OUT/desktop-hotfix.squashfs" "desktop-hotfix"
+  sudo env -u SOURCE_DATE_EPOCH mksquashfs "$WORK/hotfix" "$OUT/desktop-hotfix.squashfs" -comp zstd -Xcompression-level 15 -all-time 0 -fstime 0 -processors 1 -xattrs-exclude "$NCZ_LAYER_XATTRS_EXCLUDE" -noappend -no-progress 2>&1 | tail -2 || return 1
+  verify_squashfs "$OUT/desktop-hotfix.squashfs" "desktop-hotfix" || return 1
   # The overlay manifest was written by the dedup step above (before
   # mksquashfs). The install-time stub applies it BEFORE unsquashfs extraction
   # (see preseed/extract-rootfs.sh's `while IFS=$OVERLAY_TAB read -r kind rel`
@@ -2247,6 +2318,56 @@ ncz_layer_postcheck() {  # <layer>  (base|desktop|hotfix)
   return 1
 }
 
+# Build with a fresh output directory on the publication filesystem.
+# Invalidate the old completion stamp before replacing any member. Install
+# the new stamp last, only after verification and the per-layer postcheck.
+publish_layer() (
+  local layer="$1" dest="$OUT" name parent
+  shift
+  name="$layer"; [ "$name" != hotfix ] || name=desktop-hotfix
+  OUT=$(mktemp -d "$dest/.build-${NCZ_TARGET_ARCH:-native}-${NCZ_LAYER_RUN:-local}-$layer.XXXXXXXX")
+  trap 'rm -rf "$OUT"' EXIT
+  # output_stamp binds every lower archive and its overlay manifest.
+  local -a parents=()
+  if [ "$layer" != base ]; then parents+=(base.squashfs); fi
+  if [ "$layer" = hotfix ]; then parents+=(desktop.squashfs desktop.overlay-manifest); fi
+  for parent in "${parents[@]}"; do
+    if [ ! -f "$dest/$parent" ] || [ ! -s "$dest/$parent" ]; then
+      echo "ERROR: $layer requires $dest/$parent (missing or empty). Build ${parent%%.*} first." >&2
+      exit 1
+    fi
+    ln "$dest/$parent" "$OUT/" || exit 1
+  done
+  "$@"
+  [ -s "$OUT/$name.squashfs" ] || exit 1
+  if [ "$layer" != base ]; then
+    [ -s "$OUT/$name.overlay-manifest" ] || exit 1
+    awk -F '\t' '/^#/ || !NF {next}
+      NF!=2 || $1!~/^(opaque|whiteout)$/ || $2=="" || $2~/^\// || $2~/(^|\/)\.\.?($|\/)/ {exit 1}
+    ' "$OUT/$name.overlay-manifest"
+  fi
+  ncz_layer_postcheck "$layer"
+  ncz_layer_stamp_write "$layer"
+  # Only a verified destination from this run can supply a comparison.
+  # Record the attempt only when we actually rotate that destination.
+  local prev="$dest/.previous/$name.squashfs" comparison=none
+  local scope="${NCZ_TARGET_ARCH:-native} ${NCZ_LAYER_RUN:-local}"
+  mkdir -p "$dest/.previous"
+  if [ -n "${NCZ_LAYER_RUN:-}" ] && [ -n "${NCZ_LAYER_ATTEMPT:-}" ] &&
+      [ -s "$dest/$layer.build-fingerprint" ] && [ -s "$dest/$name.squashfs" ] &&
+      [ -f "$prev.owner" ] && [ "$(cut -d ' ' -f1,2 "$prev.owner")" = "$scope" ] &&
+      OUT="$dest" ncz_layer_reuse_ok "$layer"; then
+    ln -fT "$dest/$name.squashfs" "$prev"
+    comparison=$NCZ_LAYER_ATTEMPT
+  fi
+  printf '%s %s\n' "$scope" "$comparison" > "$OUT/owner"
+  rm -f "$dest/$layer.build-fingerprint"
+  mv -T "$OUT/owner" "$prev.owner"
+  if [ "$layer" != base ]; then mv "$OUT/$name.overlay-manifest" "$dest/"; fi
+  mv "$OUT/$name.squashfs" "$dest/"
+  mv "$OUT/$layer.build-fingerprint" "$dest/"
+)
+
 run_base_layer() {
   # `all` used to ask only "does base.squashfs exist", then "does it carry the
   # staged kernel".  It never noticed a change to assets/... or, before the
@@ -2255,10 +2376,7 @@ run_base_layer() {
   # build when the caller already knows the inputs changed.
   local d; d="$(ncz_layer_decision base)"
   if [ "$d" = rebuild ]; then
-    [ -s "$OUT/base.squashfs" ] && { log "BASE: forced rebuild (plan)"; rotate_stale_base; }
-    build_base || return 1
-    ncz_layer_stamp_write base
-    ncz_layer_postcheck base || return 1
+    publish_layer base build_base
     return 0
   fi
   if [ -s "$OUT/base.squashfs" ]; then
@@ -2273,25 +2391,21 @@ run_base_layer() {
     else
       _kernel_ok=0
     fi
-    if [ "$_kernel_ok" = 1 ]; then
+    if [ "$_kernel_ok" = 1 ] && ncz_layer_reuse_ok base; then
       log "BASE: reusing existing $OUT/base.squashfs ($(du -h "$OUT/base.squashfs" | cut -f1))"
-      ncz_layer_stamp_write base
       ncz_layer_postcheck base || return 1
       return 0
     fi
     log "BASE: STALE (asset stamp or staged kernel assets); rotating aside and rebuilding"
-    rotate_stale_base
   fi
-  build_base || return 1
-  ncz_layer_stamp_write base
-  ncz_layer_postcheck base || return 1
+  publish_layer base build_base
 }
 
 run_desktop_layer() {
   local d; d="$(ncz_layer_decision desktop)"
   # No plan (standalone caller): historical behaviour is to rebuild.
   if [ -z "${NCZ_LAYER_PLAN:-}" ]; then
-    build_singularity_payload; ensure_wallpaper_packs; build_layer desktop "$DESKTOP_MANIFEST"
+    build_singularity_payload; ensure_wallpaper_packs; publish_layer desktop build_layer desktop "$DESKTOP_MANIFEST"
     return $?
   fi
   if [ "$d" = reuse ] && ncz_layer_reuse_ok desktop; then
@@ -2304,17 +2418,15 @@ run_desktop_layer() {
     ncz_layer_postcheck desktop || return 1
     return 0
   fi
-  build_singularity_payload || return 1
+  build_singularity_payload
   ensure_wallpaper_packs
-  build_layer desktop "$DESKTOP_MANIFEST" || return 1
-  ncz_layer_stamp_write desktop
-  ncz_layer_postcheck desktop || return 1
+  publish_layer desktop build_layer desktop "$DESKTOP_MANIFEST"
 }
 
 run_hotfix_layer() {
   local d; d="$(ncz_layer_decision hotfix)"
   if [ -z "${NCZ_LAYER_PLAN:-}" ]; then
-    build_singularity_payload; build_hotfix
+    build_singularity_payload; publish_layer hotfix build_hotfix
     return $?
   fi
   if { [ "$d" = reuse ] || [ "$d" = auto ]; } && ncz_layer_reuse_ok hotfix; then
@@ -2322,20 +2434,18 @@ run_hotfix_layer() {
     ncz_layer_postcheck hotfix || return 1
     return 0
   fi
-  build_hotfix || return 1
-  ncz_layer_stamp_write hotfix
-  ncz_layer_postcheck hotfix || return 1
+  publish_layer hotfix build_hotfix
 }
 
 case "$STAGE" in
-  base)    build_base ;;
-  desktop) build_singularity_payload; ensure_wallpaper_packs; build_layer desktop "$DESKTOP_MANIFEST" ;;
-  hotfix)  build_singularity_payload; build_hotfix ;;
+  base)    publish_layer base build_base ;;
+  desktop) build_singularity_payload; ensure_wallpaper_packs; publish_layer desktop build_layer desktop "$DESKTOP_MANIFEST" ;;
+  hotfix)  build_singularity_payload; publish_layer hotfix build_hotfix ;;
   server)  echo "ERROR: the server layer is gone; NCZ-OS ships ONE build." >&2
            echo "       Boot the console entry (multi-user.target) instead." >&2
            exit 1 ;;
-  all)     run_base_layer || exit 1
-           run_desktop_layer || exit 1
-           run_hotfix_layer || exit 1 ;;
+  all)     run_base_layer
+           run_desktop_layer
+           run_hotfix_layer ;;
   *) echo "usage: $0 base|desktop|hotfix|server|all"; exit 2 ;;
 esac

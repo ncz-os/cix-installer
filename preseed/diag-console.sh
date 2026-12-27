@@ -98,9 +98,8 @@ SSH_PORT=22
 # ---- installer remote-access toggle (ncz_remote_access) ---------------------
 # One switch for remote access while the installer runs: the telnet, SSH and
 # http listeners below. Default on = today's behaviour. The state is re-read on
-# every respawn tick, so an answer given later in the installer flow (the
-# "installer remote access" dialog in preseed/component-selector.sh) takes
-# effect without a reboot. Parsing lives in ncz_remote_access_state(), copied
+# every respawn tick, so a setting recorded later in the installer flow by
+# preseed/component-selector.sh takes effect without a reboot. Parsing lives in ncz_remote_access_state(), copied
 # verbatim into preseed/sshd-watcher.sh and preseed/late.sh so the live
 # installer and the installed system always agree (drift-checked by
 # build/test-installer-remote-toggle.sh).

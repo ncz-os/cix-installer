@@ -144,7 +144,8 @@ run_case_pool() { local _p="$POOL"; POOL="$POOL3"; run_case "$@"; POOL="$_p"; }
 
 echo; echo "=== Case 5: three same-KVER+PKGVERSION dirs, local == the manifest's dir -> OK ==="
 run_case_pool "manifest staging_pool_relative selects the repacked dir" 1 0 "$TMPROOT/case5" \
-    'stage_local_731 "$TMPROOT/case5" repacked-img'
+    'stage_local_731 "$TMPROOT/case5" repacked-img
+     sed -i "s|\"kernel-staging/|\"yocto-shared/kernel-staging/|" "$TMPROOT/case5/assets/kernel/amd64-stable-manifest.json"'
 
 echo; echo "=== Case 6: local holds the 11-01 build while the manifest names the repack -> FAIL ==="
 run_case_pool "first same-name dir (11-01) is not the pinned build" 0 1 "$TMPROOT/case6" \

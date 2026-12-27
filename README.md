@@ -9,6 +9,10 @@
 <h1 align="center">NCZ-OS</h1>
 <p align="center"><em>Debian for Arm64 (CIX Sky1) and AMD64 (Intel/AMD PCs and Apple T2 Macs) — with working GPU, VPU and NPU drivers</em></p>
 
+> ### NCZ-OS 26.10 "Cygnus" — Preview 6 (images of 2026-12-27), not yet confirmed on hardware
+>
+> Preview 6 has passed the virtual-machine checks only; no Preview 6 image has been tried on a physical machine. Read the [Preview 6 release notes](docs/releases/26.10-cygnus-preview6.md) before using it. Preview 5, below, stays available.
+
 > ### NCZ-OS 26.10 "Cygnus" — Preview 5 (images of 2026-12-12)
 >
 > **[Download from the Releases page](https://github.com/ncz-os/cix-installer/releases)** (NCZ-OS 26.10 Cygnus, Preview 5)
@@ -101,7 +105,7 @@ it as NCZ-OS. See [Architecture](#architecture).
 
 > ### Remote access defaults
 >
-> By default, telnet on port 23, a failsafe root console on port 2323, SSH with password and root login, and the `ncz-recovery` container are enabled. Use `sudo ncz-remote-access telnet|ssh|failsafe on|off|status` to manage installed listeners; the installer asks which of SSH, telnet and the failsafe console to enable (all on by default), and unattended installs can pass `ncz_ssh=off`, `ncz_telnet=off` and `ncz_failsafe=off` on the kernel command line. See [Remote access](docs/REMOTE-ACCESS.md).
+> By default, telnet on port 23, a failsafe root console on port 2323, SSH with password and root login, and the `ncz-recovery` container are enabled. Use `sudo ncz-remote-access telnet|ssh|failsafe on|off|status` to manage installed listeners; the installer's optional components screen has a box for each of SSH, telnet and the failsafe console (all ticked on a desktop install; failsafe starts unticked on a server install). Unattended installs can pass `ncz_ssh=off`, `ncz_telnet=off` and `ncz_failsafe=off` on the kernel command line. See [Remote access](docs/REMOTE-ACCESS.md).
 
 ## What's in 26.10 "Cygnus"
 
@@ -1044,12 +1048,10 @@ remote listener at all (local console / serial diagnostics only):
   line. Synonyms `0/1`, `no/yes`, `false/true`, `disable/enable`,
   `disabled/enabled` are accepted; the last valid token wins.
 - **Preseed:** `d-i ncz_remote_access string off` (see `preseed/preseed.cfg`).
-- **Interactive:** the installer asks an **"Installer remote access"** yes/no
-  screen in the component flow; the answer is recorded and honoured by every
-  later installer stage (including a partman restart).
+The installer does not ask about this setting.
 
-Precedence is kernel cmdline > recorded installer answer > d-i preseed > on.
-The same answer also forces the **installed system's SSH** off in
+Precedence is kernel cmdline > d-i preseed > on.
+The same setting also forces the **installed system's SSH** off in
 `/etc/ncz/remote-access.conf` (an explicit `ncz_ssh=` on the cmdline still wins);
 telnet and the failsafe console on the installed system keep their own
 per-service choice. Turning the toggle off never changes any LAN-only binding —

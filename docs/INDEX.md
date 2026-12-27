@@ -30,6 +30,7 @@ Linux 7.3.8 and 7.4.0-rc6 kernel lines). Dated reports describe the builds they 
 | Document | What it covers |
 |---|---|
 | [ONE-KERNEL.md](ONE-KERNEL.md) | One kernel per image: the default, installer and rescue entries all boot the NCZ kernel |
+| [KERNEL-UPGRADE-PATH.md](KERNEL-UPGRADE-PATH.md) | How installed systems get new kernels from apt: the two kernel metapackages, the boot menu during the upgrade, the publish order |
 | [MAGNETAR-SERVER-VARIANT.md](MAGNETAR-SERVER-VARIANT.md) | `NCZ_VARIANT=server`: which parts of the install medium move online (measured), the pinned-manifest fetch at install time, and what stays on the medium because d-i reads it before the debootstrap stub |
 | [SUPPORTED-FIRMWARE.md](SUPPORTED-FIRMWARE.md) | Supported Sky1 board firmware (Radxa Orion EFI 1.3.1 and later) and firmware gaps |
 | [REFIND-THEME.md](REFIND-THEME.md) | The Cygnus rEFInd boot-menu theme and why it uses one 1080p background |

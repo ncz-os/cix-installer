@@ -1,0 +1,103 @@
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 23 Dec 2026 20:05:46 -0500
+Subject: [PATCH 37/39] fix: keep Settings open when workspaces per display
+ changes
+
+labwc focuses the topmost window when it turns per-display workspaces on
+or off. The panel took that for a click outside and closed itself. Expect
+that one focus loss, keep the panel open and take the focus back.
+
+---
+ src/components/sidebar/sidebar.vala | 27 +++++++++++++++++++++++++++
+ src/core/compositor_backend.vala    |  6 ++++++
+ src/core/shortcut_manager.vala      |  1 +
+ 3 files changed, 34 insertions(+)
+
+diff --git a/src/components/sidebar/sidebar.vala b/src/components/sidebar/sidebar.vala
+index 8f5f58d..6e8cdc0 100644
+--- a/src/components/sidebar/sidebar.vala
++++ b/src/components/sidebar/sidebar.vala
+@@ -133,6 +133,7 @@ namespace Singularity {
+             ((Gtk.Widget)this).add_controller(key_controller);
+ 
+             watch_polkit_agent.begin();
++            Singularity.Compositor.LabwcBackend.get_default().focus_will_move.connect(expect_focus_move);
+ 
+             // Close when focus leaves the sidebar (click outside).
+             // The check is deferred by one event-loop cycle so that popovers and
+@@ -144,6 +145,7 @@ namespace Singularity {
+                         if (!is_active && visible && _can_close_on_focus_loss
+                             && !desktop_settings.get_boolean("bar-layout-edit-mode")
+                             && !Singularity.DebugManager.get_default().sidebar_pinned
++                            && !hold_for_focus_move()
+                             && !hold_for_shell_dialog()) {
+                             animated_close();
+                         }
+@@ -180,6 +182,29 @@ namespace Singularity {
+             });
+         }
+ 
++        // The next focus loss comes from the compositor, not from a click
++        // outside: keep the panel open and take the focus back.
++        private void expect_focus_move() {
++            if (!visible || _is_closing) return;
++            if (_focus_move_id != 0) GLib.Source.remove(_focus_move_id);
++            _focus_move_id = Timeout.add(FOCUS_MOVE_MS, () => {
++                _focus_move_id = 0;
++                return GLib.Source.REMOVE;
++            });
++        }
++
++        private bool hold_for_focus_move() {
++            if (_focus_move_id == 0) return false;
++            GLib.Source.remove(_focus_move_id);
++            _focus_move_id = 0;
++            _focus_held = true;
++            Timeout.add(250, () => {
++                regain_focus();
++                return GLib.Source.REMOVE;
++            });
++            return true;
++        }
++
+         private bool hold_for_shell_dialog() {
+             if (_polkit_busy) {
+                 _focus_held = true;
+@@ -500,6 +525,8 @@ namespace Singularity {
+         private bool _can_close_on_focus_loss = false;
+         private bool _is_closing = false;
+         private bool _focus_held = false;
++        private const uint FOCUS_MOVE_MS = 2000;
++        private uint _focus_move_id = 0;
+         private DBusProxy? _polkit_agent = null;
+         private bool _polkit_busy = false;
+ 
+diff --git a/src/core/compositor_backend.vala b/src/core/compositor_backend.vala
+index 6a13d2f..d3009bf 100644
+--- a/src/core/compositor_backend.vala
++++ b/src/core/compositor_backend.vala
+@@ -13,6 +13,12 @@ namespace Singularity.Compositor {
+      */
+     public class LabwcBackend : Object {
+ 
++        /**
++         * The configuration for "Workspaces per Display" was written. When labwc
++         * loads it, it moves the keyboard focus to the topmost window.
++         */
++        public signal void focus_will_move();
++
+         private static LabwcBackend? _instance;
+ 
+         /** Returns the shared backend, creating it on first call. */
+diff --git a/src/core/shortcut_manager.vala b/src/core/shortcut_manager.vala
+index 3a1ff54..f4d885f 100644
+--- a/src/core/shortcut_manager.vala
++++ b/src/core/shortcut_manager.vala
+@@ -177,6 +177,7 @@ namespace Singularity {
+                 });
+             }
+             settings.changed["workspaces-per-monitor"].connect(() => {
++                Singularity.Compositor.LabwcBackend.get_default().focus_will_move();
+                 write_labwc_rc_xml();
+             });
+             foreach (string key in new string[] {"background-effect", "glass-vibrancy", "liquid-refraction",

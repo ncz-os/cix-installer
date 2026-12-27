@@ -74,7 +74,7 @@ chmod 0755 /etc/update-motd.d/50-ncz-qotd
 
 # --- desktop login notification (GUI screen) --------------------------------
 # XDG autostart: on desktop login, pop the QOTD via notify-send (persists ~20s,
-# NCZ avatar icon). Skips cleanly on headless/server (no notify-send / no DBus).
+# NCZ logo icon). Skips cleanly on headless/server (no notify-send / no DBus).
 # The Singularity shell (libsingularity AutostartManager) starts a SYSTEM
 # /etc/xdg/autostart entry only when its OnlyShowIn names Singularity, and the
 # session exports XDG_CURRENT_DESKTOP=Singularity; an entry without it is never
@@ -86,7 +86,7 @@ cat > /usr/local/bin/ncz-qotd-notify <<'NOTIFY'
 command -v notify-send >/dev/null 2>&1 || exit 0
 Q=$(/usr/local/bin/ncz-qotd 2>/dev/null)
 [ -n "$Q" ] || exit 0
-ICON=/usr/share/pixmaps/ncz-avatar-magenta.png
+ICON=/usr/share/pixmaps/ncz-os-cygnus.png
 [ -f "$ICON" ] || ICON=dialog-information
 # On a first login the desktop tour comes first: hold the quote until the
 # tour has closed (bounded; returns at once on later logins).
@@ -104,7 +104,7 @@ Type=Application
 Name=NCZ Quote of the Day
 Comment=Show the daily quote on login
 Exec=/usr/local/bin/ncz-qotd-notify
-Icon=/usr/share/pixmaps/ncz-avatar-magenta.png
+Icon=/usr/share/pixmaps/ncz-os-cygnus.png
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true

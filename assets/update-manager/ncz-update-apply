@@ -24,6 +24,22 @@ ensure_policy() {
         || echo "ncz-update-apply: WARN could not install ncz-apt-policy" >&2
 }
 
+# The kernel metapackages bring each new kernel of the two lines
+# (docs/KERNEL-UPGRADE-PATH.md). Install a missing one before the upgrade is
+# planned. --no-remove: this step must never remove a package. An operator who
+# removed one on purpose creates /etc/ncz/no-kernel-metapackages. Not fatal: the
+# upgrade of everything else still runs.
+ensure_kernel_lines() {
+    [ ! -e /etc/ncz/no-kernel-metapackages ] || return 0
+    for line in ncz-kernel-stable ncz-kernel-next; do
+        if dpkg-query -W -f='${Status}' "$line" 2>/dev/null | grep -q 'install ok installed'; then
+            continue
+        fi
+        apt-get -y -o Dpkg::Use-Pty=0 --no-remove install "$line" \
+            || echo "ncz-update-apply: WARN could not install $line" >&2
+    done
+}
+
 # AMD GPU/NPU (lib/amd-accel.sh) deferred re-check: a refresh is the moment
 # a missing native NPU candidate may have been published. Re-running its
 # entry here (a) re-arms systems stuck at failed:gave-up-* whose hardware
@@ -63,6 +79,7 @@ case "${1:-}" in
     apply)
         apt-get -o Acquire::Check-Date=false update
         ensure_policy
+        ensure_kernel_lines
         exec apt-get -y -o Dpkg::Use-Pty=0 -o Dpkg::Progress-Fancy=0 full-upgrade
         ;;
     *)

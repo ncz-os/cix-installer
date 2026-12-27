@@ -186,7 +186,13 @@ if [ -n "$V_RECORD" ]; then
 fi
 echo "[verify-target]     record '${V_RECORD:-none recorded}': desktop=$V_DESKTOP mgmt-container=$V_MGMT rescue-partition=$V_RESCUE"
 # mgmt-container carries both recovery tiers: the nspawn container (38) and the
-# static console on :2323 (37). Both present with it, both absent without it.
+# static console on :2323 (37). The installer's failsafe box selects the console
+# alone (FAILSAFE_SELECTED), and failsafe=off in remote-access.conf leaves it out.
+V_FAILSAFE=$V_MGMT
+exists /etc/cix-installer/FAILSAFE_SELECTED && V_FAILSAFE=1
+if fetch /etc/ncz/remote-access.conf "$TMP/remote-access.conf" && grep -qx 'failsafe=off' "$TMP/remote-access.conf"; then
+    V_FAILSAFE=0
+fi
 #
 # The nspawn entry needs its own rule, because its mere presence proves
 # nothing about the selection (2026-11-22, KVM gate 'norescue' on
@@ -209,10 +215,11 @@ echo "[verify-target]     record '${V_RECORD:-none recorded}': desktop=$V_DESKTO
 #     A missing entry, or a dangling symlink, still fails: the container
 #     would not boot.
 for _o in /etc/systemd/system/ncz-failsafe.service /opt/ncz-failsafe/bin/busybox; do
-    if exists "$_o"; then
-        [ "$V_MGMT" = 1 ] || gate_miss options "$_o is installed but mgmt-container was not selected"
+    # A masked unit is a link to /dev/null: not installed.
+    if exists "$_o" && ! { is_symlink "$_o" && [ "$(symlink_target_abs "$_o")" = /dev/null ]; }; then
+        [ "$V_FAILSAFE" = 1 ] || gate_miss options "$_o is installed but neither mgmt-container nor the failsafe console was selected"
     else
-        [ "$V_MGMT" = 0 ] || gate_miss options "$_o is missing (mgmt-container selected; post-install/37-failsafe-access.sh, 38-recovery-container.sh)"
+        [ "$V_FAILSAFE" = 0 ] || gate_miss options "$_o is missing (failsafe console selected; post-install/37-failsafe-access.sh)"
     fi
 done
 # The nspawn entry (see the comment above).
@@ -348,9 +355,27 @@ echo "[verify-target]     $_id_checked console banner file(s) inspected, none na
 echo "[verify-target] (apt) NCZ/Debian apt separation"
 APTROOT="$TMP/aptroot"
 mkdir -p "$APTROOT/etc/apt/preferences.d" "$APTROOT/etc/apt/sources.list.d"
-for _f in 10-ncz-origin-separation.pref 00-ncz-kernel-purity.pref; do
-    fetch "/etc/apt/preferences.d/$_f" "$APTROOT/etc/apt/preferences.d/$_f" || true
-done
+mkdir -p "$APTROOT/usr/share/keyrings"
+# debian-archive-keyring ships the .gpg name as a symlink to the .pgp file, and a raw dump of a
+# symlink yields nothing. Follow exactly that one link; any other target stays a failure.
+_keyring=/usr/share/keyrings/debian-archive-keyring.gpg
+if dfs_out "stat $_keyring" | grep -qx 'Fast link dest: "debian-archive-keyring.pgp"'; then
+    _keyring=/usr/share/keyrings/debian-archive-keyring.pgp
+fi
+fetch "$_keyring" "$APTROOT/usr/share/keyrings/debian-archive-keyring.gpg" || gate_miss apt-separation "missing Debian archive keyring"
+fetch /etc/apt/preferences "$APTROOT/etc/apt/preferences" || true
+pref_names=$(lsnames /etc/apt/preferences.d) || gate_miss apt-separation "cannot list preferences"
+while IFS= read -r _f; do
+    case "$_f" in ''|*[!a-zA-Z0-9._-]*) continue ;; esac
+    if ! fetch "/etc/apt/preferences.d/$_f" "$APTROOT/etc/apt/preferences.d/$_f"; then
+        # An empty regular fragment has no effect. A failed or truncated
+        # dump of a populated preference must still fail verification.
+        dfs_out "stat /etc/apt/preferences.d/$_f" | awk '
+            /^Inode:.*Type: regular/ {regular=1}
+            /^User:.*Size: +0$/ {empty=1}
+            END {exit !(regular && empty)}' || gate_miss apt-separation "unreadable preference $_f"
+    fi
+done <<< "$pref_names"
 fetch /etc/apt/sources.list "$APTROOT/etc/apt/sources.list" || true
 while IFS= read -r _n; do
     case "$_n" in *.list|*.sources) fetch "/etc/apt/sources.list.d/$_n" "$APTROOT/etc/apt/sources.list.d/$_n" || true ;; esac
@@ -367,6 +392,19 @@ if fetch /var/lib/dpkg/status "$TMP/apt-status" \
 else
     gate_miss apt-separation "ncz-apt-policy is missing"
 fi
+
+# --- (kernel-lines) packages that move the system to later kernels ----------
+# ncz-boot-install recommends them, but apt adds a Recommends on upgrade only
+# when it is new, so an image must install them (docs/KERNEL-UPGRADE-PATH.md).
+_line_pkgs="ncz-kernel-stable ncz-kernel-next"
+[ "$ARCH" != amd64 ] || _line_pkgs="$_line_pkgs ncz-t2-sleep"
+for _p in $_line_pkgs; do
+    if awk -v p="$_p" 'BEGIN{RS=""} $0 ~ "(^|\\n)Package: " p "(\\n|$)" && $0 ~ /(^|\n)Status: install ok installed(\n|$)/ {f=1} END{exit !f}' "$TMP/apt-status" 2>/dev/null; then
+        echo "[verify-target]     $_p installed"
+    else
+        gate_miss kernel-lines "$_p is not installed"
+    fi
+done
 
 # --- (net-fw) NIC / WiFi / Bluetooth firmware packages, arch-scoped ----------
 # manifests/net-firmware.tsv maps each network driver we ship to the firmware
@@ -686,12 +724,25 @@ if fetch /var/lib/dpkg/status "$TMP/kernel-dpkg-status"; then
         exists "/boot/vmlinuz-$_k" || gate_miss kernel "/boot/vmlinuz-$_k is missing"
         exists "/boot/initrd.img-$_k" || gate_miss kernel "/boot/initrd.img-$_k is missing"
         for _mod in t2smc t2gmux $_nv_mods; do
-            if exists "/usr/lib/modules/$_k/updates/dkms/$_mod.ko" || \
-               exists "/usr/lib/modules/$_k/updates/dkms/$_mod.ko.xz" || \
-               exists "/usr/lib/modules/$_k/updates/dkms/$_mod.ko.zst"; then
-                echo "[verify-target]     $_mod DKMS module present for $_k"
+            _dirs=(updates/dkms)
+            case "$_mod" in
+                t2smc|t2gmux) _dirs=(kernel/drivers/staging/t2-apple "${_dirs[@]}") ;;
+            esac
+            _provider=
+            for _dir in "${_dirs[@]}"; do
+                for _suffix in '' .xz .zst .gz; do
+                    if exists "/usr/lib/modules/$_k/$_dir/$_mod.ko$_suffix"; then
+                        _provider="$_dir"
+                        break 2
+                    fi
+                done
+            done
+            if [ -n "$_provider" ]; then
+                echo "[verify-target]     $_mod present for $_k in $_provider"
+            elif [ "$_mod" = nvidia ]; then
+                gate_miss dkms "nvidia DKMS module missing for $_k"
             else
-                gate_miss dkms "$_mod DKMS module missing for $_k"
+                gate_miss dkms "$_mod missing for $_k from the T2 kernel and DKMS module directories"
             fi
         done
     done

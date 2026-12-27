@@ -1,0 +1,87 @@
+#!/bin/sh
+# ncz-t2-trackpad-rebind HID_DEVICE -- hand the built-in trackpad of an Apple
+# T2 Mac to hid-magicmouse when hid-apple has bound it.
+#
+# The built-in keyboard and trackpad of a T2 Mac are one USB device with one
+# VID/PID; the trackpad is its boot-mouse interface. Both hid-apple and
+# hid-magicmouse list that PID. A kernel whose hid-apple does not skip the
+# mouse interface binds it as a plain relative mouse: the pointer moves, but
+# there is no multitouch, so no scrolling and no gestures. This helper moves
+# that one interface to hid-magicmouse. On a kernel whose hid-apple already
+# skips the interface the udev rule never matches and nothing runs.
+#
+# Run by /etc/udev/rules.d/74-ncz-t2-trackpad.rules with the HID device name
+# (for example 0003:05AC:0340.0008). One attempt per device instance and
+# boot: a stamp in the run directory stops a retry loop, because the fallback
+# bind to hid-apple raises the same udev event again. If hid-magicmouse does
+# not take the interface, it goes back to hid-apple (basic pointer kept).
+# The keyboard interface is never touched.
+#
+# Test seams (default to the live system): NCZ_SYSFS_ROOT (/sys),
+# NCZ_T2_TRACKPAD_RUN_DIR (/run/ncz-t2-trackpad), NCZ_T2_TRACKPAD_MODPROBE
+# (modprobe). Tested by build/test-t2-trackpad-rebind.sh.
+set -u
+
+DEV="${1:-}"
+SYS="${NCZ_SYSFS_ROOT:-/sys}"
+RUN_DIR="${NCZ_T2_TRACKPAD_RUN_DIR:-/run/ncz-t2-trackpad}"
+MODPROBE="${NCZ_T2_TRACKPAD_MODPROBE:-modprobe}"
+
+log() {
+    if command -v logger >/dev/null 2>&1 && [ -z "${NCZ_SYSFS_ROOT:-}" ]; then
+        logger -t ncz-t2-trackpad -- "$*" 2>/dev/null || true
+    fi
+    echo "ncz-t2-trackpad: $*"
+}
+
+# USB (bus 0003), Apple (05AC), one of the T2 keyboard/trackpad product ids
+# hid-magicmouse knows (USB_DEVICE_ID_APPLE_WELLSPRINGT2_* in hid-ids.h).
+case "$DEV" in
+    0003:05AC:0278.[0-9A-F][0-9A-F][0-9A-F][0-9A-F]|\
+    0003:05AC:027[A-F].[0-9A-F][0-9A-F][0-9A-F][0-9A-F]|\
+    0003:05AC:0280.[0-9A-F][0-9A-F][0-9A-F][0-9A-F]|\
+    0003:05AC:0340.[0-9A-F][0-9A-F][0-9A-F][0-9A-F]) ;;
+    *) exit 0 ;;
+esac
+
+HID="$SYS/bus/hid/devices/$DEV"
+APPLE="$SYS/bus/hid/drivers/apple"
+MAGIC="$SYS/bus/hid/drivers/magicmouse"
+
+[ -e "$HID" ] || exit 0
+cur=$(basename "$(readlink "$HID/driver" 2>/dev/null)" 2>/dev/null)
+[ "$cur" = "apple" ] || exit 0
+
+# Only the boot-mouse interface (class 03, subclass 01, protocol 02). The HID
+# device's parent is the USB interface.
+IFACE=$(cd -P "$HID/.." 2>/dev/null && pwd) || exit 0
+[ "$(cat "$IFACE/bInterfaceSubClass" 2>/dev/null)" = "01" ] || exit 0
+[ "$(cat "$IFACE/bInterfaceProtocol" 2>/dev/null)" = "02" ] || exit 0
+
+mkdir -p "$RUN_DIR" 2>/dev/null || exit 0
+STAMP="$RUN_DIR/$DEV"
+[ -e "$STAMP" ] && exit 0
+: > "$STAMP" || exit 0
+
+if [ ! -d "$MAGIC" ]; then
+    "$MODPROBE" -q hid_magicmouse >/dev/null 2>&1 || true
+fi
+if [ ! -d "$MAGIC" ]; then
+    log "$DEV: hid-magicmouse is not available; trackpad stays on hid-apple"
+    exit 0
+fi
+
+if ! { echo "$DEV" > "$APPLE/unbind"; } 2>/dev/null; then
+    log "$DEV: could not release the trackpad from hid-apple; left as is"
+    exit 0
+fi
+if { echo "$DEV" > "$MAGIC/bind"; } 2>/dev/null; then
+    log "$DEV: trackpad moved from hid-apple to hid-magicmouse"
+    exit 0
+fi
+if { echo "$DEV" > "$APPLE/bind"; } 2>/dev/null; then
+    log "$DEV: hid-magicmouse did not take the trackpad; back on hid-apple"
+else
+    log "$DEV: hid-magicmouse did not take the trackpad and hid-apple did not take it back"
+fi
+exit 0

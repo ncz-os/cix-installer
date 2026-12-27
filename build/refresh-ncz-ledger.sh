@@ -14,6 +14,9 @@
 #     (ncz-boot-fixes, ncz-fixes, ncz-apt-policy)
 #   * build/build-ncz-boot-refresh-debs.sh for amd64 and arm64
 #     (ncz-boot-refresh, ncz-boot-install)
+#   * build/build-ncz-kernel-meta-debs.sh for amd64 and arm64
+#   * build/build-ncz-t2-sleep-deb.sh
+#     (ncz-kernel-stable, ncz-kernel-next)
 #   * the patched debootstrap-udeb (build/iso/patch-debootstrap-stub.py)
 #     -- only when the UNPATCHED pinned snapshot source udeb is reachable:
 #     NCZ_DEBOOTSTRAP_SOURCE_UDEB or downloads/debootstrap-pool/. The
@@ -250,6 +253,31 @@ for _a in amd64 arm64; do
         REFUSED=$((REFUSED + 1))
     fi
 done
+
+# --- 2b. kernel metapackages for both arches ------------------------------------
+for _a in amd64 arm64; do
+    _km_out="$WORK/kernel-meta-$_a"
+    mkdir -p "$_km_out"
+    if NCZ_KERNEL_META_OUT="$_km_out" bash "$HERE/build-ncz-kernel-meta-debs.sh" "$_a" >"$WORK/kernel-meta-$_a.log" 2>&1; then
+        for d in "$_km_out"/*.deb; do
+            [ -f "$d" ] || continue
+            process_deb "$d"
+        done
+    else
+        echo "FAIL     build-ncz-kernel-meta-debs.sh ($_a) failed; see $WORK/kernel-meta-$_a.log"
+        tail -5 "$WORK/kernel-meta-$_a.log" | sed 's/^/    /'
+        REFUSED=$((REFUSED + 1))
+    fi
+done
+
+# --- 2c. the T2 sleep policy package -------------------------------------------
+if NCZ_T2_SLEEP_OUT="$WORK/t2-sleep" bash "$HERE/build-ncz-t2-sleep-deb.sh" >"$WORK/t2-sleep.log" 2>&1; then
+    for d in "$WORK"/t2-sleep/*.deb; do process_deb "$d"; done
+else
+    echo "FAIL     build-ncz-t2-sleep-deb.sh failed; see $WORK/t2-sleep.log"
+    tail -5 "$WORK/t2-sleep.log" | sed 's/^/    /'
+    REFUSED=$((REFUSED + 1))
+fi
 
 # --- 3. the patched debootstrap-udeb -------------------------------------------
 # The source udeb comes from the pinned forky snapshot pool. Look for it in

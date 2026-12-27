@@ -21,7 +21,7 @@ assets/cix-debs/cix-llama-cpp_1.0.0_arm64.deb|4413772|8ded3e24f72fed0c1b9756c187
 assets/cix-debs/cix-mesa_24.0.4-ncz1_arm64.deb|30249974|bf4375f4b7b9d139a51e0f2dcdad6c2c5a6d0c1e432cd6b3211f1b76933fd00b
 assets/cix-debs/cix-mnn_1.0.0_arm64.deb|2084332|954bc31f597074d1a318964dee5ce1c575ff7656e4b8c97d5acaf954da3ab5bb
 assets/cix-debs/cix-noe-umd_3.1.4-cixdeb13-260714_arm64.deb|3043938|b6075dc63331849452b68d755f2940332a0851f7940770813be2480c0d51abf8
-assets/cix-debs/cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz3_arm64.deb|94684|33c50737daf469322666aca6e8b5a866465bdb86ee0bc92173e7e6f152d826b4
+assets/cix-debs/cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz6_all.deb|119836|dafab555668f3b8395df260136642b61ba0873c11c222c5149a24724e2d19f79
 assets/cix-debs/cix-npu-umd_3.2.0-cixdeb13-260714_arm64.deb|375880|f851cb9996f8422d723da82a81a811b7da8f51af27af0326f69a0ab65e9b491a
 assets/cix-debs/cix-optee_1.0.0_arm64.deb|1340356|6c441ed7a2927cd1d9e8cde65b82a063e36a0578bb4983eafaa092265bbb7579
 assets/cix-debs/cix-sd-demo_1.4.0_arm64.deb|835116|5e6d3aae482c8b2a8d99cef63bb1ba42c56a1670a446884ce23049e24f03d05c

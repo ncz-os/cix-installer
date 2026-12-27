@@ -23,7 +23,11 @@
 # NCZ_SSPLUGIN_LIBSINGULARITY_SHA256_<arch>. Anything else means: rebuild the
 # plugin against the new payload, restage it in the artifact store, update this file.
 NCZ_SSPLUGIN_PKG=ncz-screensavers-plugin
-NCZ_SSPLUGIN_VERSION=0.3.30
+# 0.3.32 (2026-12-24): source e1c3473b (plugin sliders and Randomize fixes), linked against the shipped 20261224 payload;
+# libsingularity was byte-identical in the menu-fixes payload.
+# 2026-12-25: the payload named below rebuilds libsingularity with queue 0006 (one statement in a private function). The plugin was not
+# relinked: the library's exported symbols (name and type, nm -D) are the same list as in the library 0.3.32 was linked against.
+NCZ_SSPLUGIN_VERSION=0.3.32
 # 0.3.30 is the relink of the accepted source 8f8433c4 against the 2026-12-01 payloads (shell icon motion patch 0033); no source change.
 # 0.3.29 is the relink of the accepted source 8f8433c4 against the 2026-11-26 rebuilt payloads (schema queue 0001/0002); no source change.
 # 0.3.28 is the relink of the accepted source 8f8433c4 for the 2026-11-23 new-upstream payload (no source change). amd64 values were 0.3.28 (superseded by 0.3.29 below).
@@ -39,12 +43,12 @@ NCZ_SSPLUGIN_VERSION=0.3.30
 NCZ_SSPLUGIN_MAINTAINER="Jason Perlow <jperlow@gmail.com>"
 # Directory under the artifact-store projects root (mount point differs per
 # build host; see build/stage-screensaver-plugin.sh).
-NCZ_SSPLUGIN_STORE_DIR=ncz-screensavers-debs/plugin-0.3.30-20261201
-NCZ_SSPLUGIN_SOURCE="ncz-screensavers 8f8433c4f90e0a3b2d80225dafee098957eea8d5 (accepted saver source, unchanged; relinked against the 2026-11-26 rebuilt payloads 20261126050523 amd64 and 20261126052640 arm64, cix-installer hv/lb-payload-pin-20261126)"
-NCZ_SSPLUGIN_SHA256_amd64=7550962b6cf008487cad2606e77a48b1e36adef0410cec9a81c0878afea8bc10
-NCZ_SSPLUGIN_SHA256_arm64=0ce614b2f7df5a9673238ec06628eb0aeca1d8a892cb8b995054e1211994737e
-NCZ_SSPLUGIN_PAYLOAD_amd64=20261201075509+bk0+git10fe7c5f
-NCZ_SSPLUGIN_PAYLOAD_arm64=20261201073707+bk0+git10fe7c5f
+NCZ_SSPLUGIN_STORE_DIR=ncz-screensavers-debs/plugin-0.3.32-20261224
+NCZ_SSPLUGIN_SOURCE="ncz-screensavers e1c3473b72a78a0eb2843075316776f72ff9c087"
+NCZ_SSPLUGIN_SHA256_amd64=1333a5a82dab2563901db8e63499bdbd81ca171c88bfb3cffd487f2014dc43bd
+NCZ_SSPLUGIN_SHA256_arm64=e4954c5b5e31cebd12b209131f94eb60687065e7526968e6b5a123d0e3463491
+NCZ_SSPLUGIN_PAYLOAD_amd64=20261226010527+bk0+git10fe7c5f
+NCZ_SSPLUGIN_PAYLOAD_arm64=20261226013025+bk0+git10fe7c5f
 NCZ_SSPLUGIN_ABI_LIB=/opt/singularity/lib/libsingularity.so.0
-NCZ_SSPLUGIN_LIBSINGULARITY_SHA256_amd64=c0fd7978360a3a388300196fe943d28aa0b83bd8b83a60f403a3cd09b0ed13e1
-NCZ_SSPLUGIN_LIBSINGULARITY_SHA256_arm64=ed2c57972bc08d1f736fe26e025d438c363f713ab3f446b24d7e70f0d834a781
+NCZ_SSPLUGIN_LIBSINGULARITY_SHA256_amd64=664199abc6d268da712a7234234fc83c8ca2970bb96ec7250e22bc73c424db0e
+NCZ_SSPLUGIN_LIBSINGULARITY_SHA256_arm64=3ecefb851b27082435d9b427ab43316f56287b69005c22da19326ef4db058d30

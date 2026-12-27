@@ -47,7 +47,16 @@ fi
 CD_KEY="$ROOT/manifests/keys/debian-testing-cd-signing.gpg"
 CD_KEY_FPR="F41D30342F3546695F65C66942468F4009EA8AC3"
 MAX_AGE_DAYS="${NCZ_SUBSTRATE_MAX_AGE_DAYS:-8}"
-BASE_URL="https://cdimage.debian.org/cdimage/weekly-builds/$ARCH/iso-cd"
+# Substrate channel.  "weekly" is the default.  "daily" is an explicit opt-in for
+# a day on which testing has moved past the last weekly: same signing key, same
+# signature check, same coverage floor.  Daily images rotate away, so keep the
+# cached ISO.
+CHANNEL="${NCZ_SUBSTRATE_CHANNEL:-weekly}"
+case "$CHANNEL" in
+  weekly) BASE_URL="https://cdimage.debian.org/cdimage/weekly-builds/$ARCH/iso-cd" ;;
+  daily) BASE_URL="https://cdimage.debian.org/cdimage/daily-builds/daily/arch-latest/$ARCH/iso-cd" ;;
+  *) echo "refresh-substrate: ERROR: NCZ_SUBSTRATE_CHANNEL must be weekly or daily" >&2; exit 2 ;;
+esac
 ISO_NAME="debian-testing-$ARCH-netinst.iso"
 # Substrate cache: NCZ_SUBSTRATE_CACHE_DIR, else the first entry of
 # NCZ_SUBSTRATE_CACHE_DIRS / ~/.config/ncz/substrate-cache-dir (build/lib/ncz-site.sh).

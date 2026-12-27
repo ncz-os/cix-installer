@@ -99,6 +99,9 @@ ncz_publish_policy() {  # deb
         override)
             ncz_apt_override_arch_ok "$name" "$arch" \
                 || { echo "FATAL: $name is an allowlisted Debian-name override but not for architecture $arch" >&2; return 1; } ;;
+        debian-named)
+            ncz_deb_transition_ok "$name" "$(dpkg-deb -f "$deb" Version)" "$arch" \
+                || { echo "FATAL: refusing to publish '$name' ($cls): a Debian-named package may enter the NCZ suite only if listed in ncz_apt_debian_overrides (post-install/lib/apt-separation.sh) or, for one exact version, in ncz_deb_transition_ok (build/lib/deb-version-gate.sh)" >&2; return 1; } ;;
         *)  echo "FATAL: refusing to publish '$name' ($cls): a Debian-named package may enter the NCZ suite only if listed in ncz_apt_debian_overrides (post-install/lib/apt-separation.sh)" >&2
             return 1 ;;
     esac

@@ -3,8 +3,9 @@
   "pack": {
     "id": "ncz-os.cygnus-2610",
     "title": "NCZ-OS 26.10 Cygnus",
-    "version": "1.0.0",
-    "description": "The default NCZ-OS 26.10 Cygnus wallpaper collection."
+    "version": "1.3.0",
+    "description": "The default NCZ-OS 26.10 Cygnus wallpaper collection: black holes, quasars, binaries and a radio galaxy, rendered with the NCZ Black Hole engine.",
+    "updated": "2026-12-23"
   },
   "artist": {
     "id": "ncz-os",
@@ -21,11 +22,43 @@
   },
   "artworks": [
     {
+      "id": "hero-ton618",
+      "title": "TON 618",
+      "description": "TON 618, a very luminous quasar powered by one of the most massive black holes known. The engine uses a published estimate of 66 billion solar masses (Shemmer et al. 2004), which is uncertain by a factor of a few. Thermal palette. The two jets are modeled on other objects, because no image resolves jets in TON 618, and the disk size and jet length are scaled for display.",
+      "original": {
+        "file": "cygnus-hero-ton618.jpg",
+        "sha256": "d6e60f4f4655a65ea3bc73cf93b8695f17a554f890e8a27aa57f53c47cd64e5d",
+        "width": 3840,
+        "height": 2160,
+        "mime_type": "image/jpeg"
+      },
+      "variants": [
+        {
+          "file": "cygnus-hero-ton618.jpg",
+          "sha256": "d6e60f4f4655a65ea3bc73cf93b8695f17a554f890e8a27aa57f53c47cd64e5d",
+          "width": 3840,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "attribution": {
+        "display_name": "NCZ-OS",
+        "url": "https://gitlab.com/ncz-os/cix-installer"
+      },
+      "provenance": {
+        "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "TON 618, a very luminous quasar powered by one of the most massive black holes known."
+      }
+    },
+    {
       "id": "hero-edge-on",
       "title": "Edge-on",
+      "description": "A single black hole seen from just above the plane of its accretion disk. Gravity bends light from the far side of the disk up and over the shadow, so the disk appears to arch over the hole. The light bending is computed for a non-spinning black hole; the magenta of the Cygnus palette is art direction, not the color of real gas.",
       "original": {
         "file": "cygnus-hero-edge-on.jpg",
-        "sha256": "ee95309f8832555ff1dc25301f0f46642c6dbb2d7b98d8325491ba00357b209d",
+        "sha256": "6315f5a1d4909fc9e792c92fdbebe6589fa6a8d9a3fc6f54e683fecf1e547976",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -33,11 +66,23 @@
       "variants": [
         {
           "file": "cygnus-hero-edge-on.jpg",
-          "sha256": "ee95309f8832555ff1dc25301f0f46642c6dbb2d7b98d8325491ba00357b209d",
+          "sha256": "6315f5a1d4909fc9e792c92fdbebe6589fa6a8d9a3fc6f54e683fecf1e547976",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-hero-edge-on.jpg",
+          "sha256": "3e02eb42c2e3e4226fcce203a423cd936681246b1f98fe595e244c0056de59b4",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:cygnus"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -45,14 +90,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A single black hole seen from just above the plane of its accretion disk."
       }
     },
     {
       "id": "binary-cyg",
       "title": "Binary",
+      "description": "Two black holes in orbit around each other, seen almost along the plane of the orbit. Each keeps a small disk of its own, fed by streams from the gas around the pair, and each bends the light of the other. Cygnus palette (magenta and cyan). The orbit is a Kepler orbit with its period shortened for viewing; the gas and its colors are an artistic model.",
       "original": {
         "file": "cygnus-binary-cyg.jpg",
-        "sha256": "87e7baed30a43cc4d7262c895c97e351c7aeaa77c51d04edae73e7ce279b0b4e",
+        "sha256": "bcd0b9a32cb0c509b800d33b9b1f887272c03553eb7553c44b8814f698191c99",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -60,38 +109,24 @@
       "variants": [
         {
           "file": "cygnus-binary-cyg.jpg",
-          "sha256": "87e7baed30a43cc4d7262c895c97e351c7aeaa77c51d04edae73e7ce279b0b4e",
+          "sha256": "bcd0b9a32cb0c509b800d33b9b1f887272c03553eb7553c44b8814f698191c99",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
-        }
-      ],
-      "attribution": {
-        "display_name": "NCZ-OS",
-        "url": "https://gitlab.com/ncz-os/cix-installer"
-      },
-      "provenance": {
-        "c2pa": false
-      }
-    },
-    {
-      "id": "galaxy-cyg",
-      "title": "Galaxy",
-      "original": {
-        "file": "cygnus-galaxy-cyg.jpg",
-        "sha256": "3c157f6da6ccbbee82f74a7f9f09659c85283c1359fe23856016a0cfec66417f",
-        "width": 3840,
-        "height": 2160,
-        "mime_type": "image/jpeg"
-      },
-      "variants": [
+        },
         {
-          "file": "cygnus-galaxy-cyg.jpg",
-          "sha256": "3c157f6da6ccbbee82f74a7f9f09659c85283c1359fe23856016a0cfec66417f",
-          "width": 3840,
+          "file": "16x10/cygnus-binary-cyg.jpg",
+          "sha256": "52706e3dc9f91bdf7a3a635be5cf23de0e63afc6e67781a405c3f3c74b8b6355",
+          "width": 3456,
           "height": 2160,
           "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:binary",
+        "palette:cygnus",
+        "preset:binary"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -99,14 +134,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "Two black holes in orbit around each other, seen almost along the plane of the orbit."
       }
     },
     {
       "id": "hero-reveal-64ss",
       "title": "Reveal",
+      "description": "The inner disk of a black hole from high above, framed so the hole sits at the edge of the picture. Gas winds inward in turbulent bands, and the thin bright line at the edge of the shadow is the photon ring: light that circled the hole before escaping. Cygnus palette. The gas texture is procedural.",
       "original": {
         "file": "cygnus-hero-reveal-64ss.jpg",
-        "sha256": "b7bca05ffeeebb99b06e2e8952b6d1111dbed0d198065e13fcaffe02ce01c2e8",
+        "sha256": "c3463b990bc21b124308050c47a38cb9b52e2a88fa719aaac4e7c179860dff9d",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -114,11 +153,23 @@
       "variants": [
         {
           "file": "cygnus-hero-reveal-64ss.jpg",
-          "sha256": "b7bca05ffeeebb99b06e2e8952b6d1111dbed0d198065e13fcaffe02ce01c2e8",
+          "sha256": "c3463b990bc21b124308050c47a38cb9b52e2a88fa719aaac4e7c179860dff9d",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-hero-reveal-64ss.jpg",
+          "sha256": "28ea65c0e6718650b8d5b897e3ec1f383f1e87022f5b24090edf97e87ee1a242",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:cygnus"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -126,14 +177,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "The inner disk of a black hole from high above, framed so the hole sits at the edge of the picture."
       }
     },
     {
       "id": "merger-cyg",
       "title": "Merger",
+      "description": "The single black hole left after two have merged, with gas settling back into a disk around it. This frame comes late in the engine's merger sequence, after the inspiral and the ringdown. Cygnus palette. The inspiral follows the standard gravitational-wave formula with time and distance scaled for viewing; the gas is artistic, and a merger in empty space would give off no light.",
       "original": {
         "file": "cygnus-merger-cyg.jpg",
-        "sha256": "0fa2c7397815cf50ef779c339af08bf1a9e2e464fa822c90a1986b12ebb1b964",
+        "sha256": "0f3124c73af4289ed72ea61bf7cee491339819e2172402a727d53a4ec9088a37",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -141,11 +196,24 @@
       "variants": [
         {
           "file": "cygnus-merger-cyg.jpg",
-          "sha256": "0fa2c7397815cf50ef779c339af08bf1a9e2e464fa822c90a1986b12ebb1b964",
+          "sha256": "0f3124c73af4289ed72ea61bf7cee491339819e2172402a727d53a4ec9088a37",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-merger-cyg.jpg",
+          "sha256": "e5dcaaec4a155f96110bcbc8868a07f5231cf998ff9123462149438ade7d2b85",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:merger",
+        "palette:cygnus",
+        "preset:merger"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -153,14 +221,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "The single black hole left after two have merged, with gas settling back into a disk around it."
       }
     },
     {
       "id": "single-cyg",
       "title": "Cygnus",
+      "description": "A black hole and its accretion disk from 12 degrees above the disk plane, in the NCZ-OS Cygnus palette. The arch over the shadow is the far side of the disk, lifted into view by bent light, and the thin ring inside it is the photon ring. The light bending is computed; the split into magenta and cyan is art direction.",
       "original": {
         "file": "cygnus-single-cyg.jpg",
-        "sha256": "b0e0d4c03cc7dad863e657134dfc79326936a5c88900d88c971e03be7e1356f6",
+        "sha256": "11aef47156a0ead633d2fc812279a0e25ac89663e056f7516bb53aa372f31ace",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -168,11 +240,23 @@
       "variants": [
         {
           "file": "cygnus-single-cyg.jpg",
-          "sha256": "b0e0d4c03cc7dad863e657134dfc79326936a5c88900d88c971e03be7e1356f6",
+          "sha256": "11aef47156a0ead633d2fc812279a0e25ac89663e056f7516bb53aa372f31ace",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-single-cyg.jpg",
+          "sha256": "07aba57770f26177324ba8e64892af896c32f6a53fd94d1fdc37f4ef64b4e257",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:cygnus"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -180,14 +264,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A black hole and its accretion disk from 12 degrees above the disk plane, in the NCZ-OS Cygnus palette."
       }
     },
     {
       "id": "single-eht",
       "title": "Event Horizon",
+      "description": "A black hole low over a wide disk, in the false-color scale used for Event Horizon Telescope radio images, where red, orange and yellow stand for brightness, not temperature. A faint jet rises along the spin axis. This is the engine's general single-hole scene, not a reconstruction of M87* or Sagittarius A*.",
       "original": {
         "file": "cygnus-single-eht.jpg",
-        "sha256": "7c9d97bd2766abaf4fa4c2a6399cf6f75cd0d199f45f5e1b66ffb5f710519c3a",
+        "sha256": "5d5815aa83ea6b27b491bab32f9ba7156194a00aee70070cbd4483b2a4d2b2e3",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -195,11 +283,23 @@
       "variants": [
         {
           "file": "cygnus-single-eht.jpg",
-          "sha256": "7c9d97bd2766abaf4fa4c2a6399cf6f75cd0d199f45f5e1b66ffb5f710519c3a",
+          "sha256": "5d5815aa83ea6b27b491bab32f9ba7156194a00aee70070cbd4483b2a4d2b2e3",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-single-eht.jpg",
+          "sha256": "0c6a0b7213e9c456834abc5d9d369e451eca383124af3b3da41386ab674c5c45",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:eht"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -207,14 +307,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A black hole low over a wide disk, in the false-color scale used for Event Horizon Telescope radio images, where red, orange and yellow stand for brightness, not temperature."
       }
     },
     {
       "id": "single-kipthorne",
       "title": "Thorne",
+      "description": "A black hole with a compact disk seen from 45 degrees above, in the warm amber palette named for physicist Kip Thorne, whose work shaped the black hole in the film Interstellar. A faint jet leaves along the spin axis. The light paths are computed; the amber tone is an artistic choice.",
       "original": {
         "file": "cygnus-single-kipthorne.jpg",
-        "sha256": "6e9ef163aa162a9e0f4f9eb7c73666e415db95062b18e8eab9424eff6522542e",
+        "sha256": "a2b30d0d8a4f4d13275876cf34c7558e124c0322c644293f18614a5166b3e7e3",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -222,11 +326,23 @@
       "variants": [
         {
           "file": "cygnus-single-kipthorne.jpg",
-          "sha256": "6e9ef163aa162a9e0f4f9eb7c73666e415db95062b18e8eab9424eff6522542e",
+          "sha256": "a2b30d0d8a4f4d13275876cf34c7558e124c0322c644293f18614a5166b3e7e3",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-single-kipthorne.jpg",
+          "sha256": "5720a008061d0c61e6b1943542e5f0f264f4080f13c8e7f43b16f3c19a2b8771",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:kipthorne"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -234,14 +350,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A black hole with a compact disk seen from 45 degrees above, in the warm amber palette named for physicist Kip Thorne, whose work shaped the black hole in the film Interstellar."
       }
     },
     {
       "id": "single-singularity",
       "title": "Singularity",
+      "description": "A single black hole in strict monochrome: white gas on black. Without color the work of gravity is easier to read: the far side of the disk lifted over the shadow, the dark gap inside it, and the thin photon ring at the shadow's edge. Singularity palette.",
       "original": {
         "file": "cygnus-single-singularity.jpg",
-        "sha256": "1a6f9a0a9a27f90c1869680ce54fbf25bfa99603ef009c49d62cdcf0c4b08a79",
+        "sha256": "5601a643b7434fbfde43a1d87fe25c47b102f1fc2157d1f57cc57e691040fdbe",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -249,11 +369,23 @@
       "variants": [
         {
           "file": "cygnus-single-singularity.jpg",
-          "sha256": "1a6f9a0a9a27f90c1869680ce54fbf25bfa99603ef009c49d62cdcf0c4b08a79",
+          "sha256": "5601a643b7434fbfde43a1d87fe25c47b102f1fc2157d1f57cc57e691040fdbe",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-single-singularity.jpg",
+          "sha256": "c7423bf979b0985e88272bac29f6e203fb7b20220b649a91a976045c1a92409d",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:singularity"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -261,14 +393,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A single black hole in strict monochrome: white gas on black."
       }
     },
     {
       "id": "single-whitehole",
       "title": "White hole",
+      "description": "The engine's white hole palette: steel blue and teal gas with amber outer bands. A white hole is a black hole run backward in time; general relativity allows it on paper, but none has ever been observed. The picture uses the same light-bending model as the black hole scenes, so it is a color study and not a simulation of a white hole.",
       "original": {
         "file": "cygnus-single-whitehole.jpg",
-        "sha256": "fbd8996761118e41e358c913603168374a924b2302867358b454a197308da4d6",
+        "sha256": "8299551f3fc89f549ec4a485f0a974c65286baad3a57c6267d7eb337ab0ba41a",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -276,11 +412,23 @@
       "variants": [
         {
           "file": "cygnus-single-whitehole.jpg",
-          "sha256": "fbd8996761118e41e358c913603168374a924b2302867358b454a197308da4d6",
+          "sha256": "8299551f3fc89f549ec4a485f0a974c65286baad3a57c6267d7eb337ab0ba41a",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-single-whitehole.jpg",
+          "sha256": "658a4dbb58b27bc78db9dfd0a7ed562a897bb33d9de64b667446590168f29850",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:whitehole"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -288,14 +436,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "The engine's white hole palette: steel blue and teal gas with amber outer bands."
       }
     },
     {
       "id": "tde-cyg",
       "title": "Tidal disruption",
+      "description": "A star that passed too close to a black hole has been pulled apart by tides. Part of its gas winds into a new disk around the hole while the rest swings out in a long loop. Cygnus palette. The orbit and the fading of the debris follow the standard picture of these events (Rees 1988); the star and its fragments are drawn far larger than life.",
       "original": {
         "file": "cygnus-tde-cyg.jpg",
-        "sha256": "344b879f898b08b53addce9b418926c5623e2a8c26a6a3d938d58a825a59a34e",
+        "sha256": "3ba2ae2cb0789190058be3d79064df9cd601cdc2b0ac33514e3dce0ac93230f9",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -303,11 +455,24 @@
       "variants": [
         {
           "file": "cygnus-tde-cyg.jpg",
-          "sha256": "344b879f898b08b53addce9b418926c5623e2a8c26a6a3d938d58a825a59a34e",
+          "sha256": "3ba2ae2cb0789190058be3d79064df9cd601cdc2b0ac33514e3dce0ac93230f9",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-tde-cyg.jpg",
+          "sha256": "708becbdc9d4b1c3506addff29eaf7e9cedb820c995d1bb550508e1801bf0d88",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:tidal-disruption",
+        "palette:cygnus",
+        "preset:tidal-disruption"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -315,14 +480,18 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A star that passed too close to a black hole has been pulled apart by tides."
       }
     },
     {
       "id": "three-cyg",
       "title": "Three bodies",
+      "description": "Three equal black holes chasing each other along one figure-eight path, each with a small disk of its own. The figure eight is a real solution of the three-body problem, found by Moore in 1993 and proven by Chenciner and Montgomery in 2000. No such system has been observed. Cygnus palette; sizes and speeds are scaled for viewing.",
       "original": {
         "file": "cygnus-three-cyg.jpg",
-        "sha256": "0766980c95ec98ed7fc68da03ea03463ef5f789f81376298ab87ec15e776cee4",
+        "sha256": "d3d7de854dd93ffd2378fb5fbce47182b9fff19c131650b8db2612fa547140ca",
         "width": 3840,
         "height": 2160,
         "mime_type": "image/jpeg"
@@ -330,11 +499,24 @@
       "variants": [
         {
           "file": "cygnus-three-cyg.jpg",
-          "sha256": "0766980c95ec98ed7fc68da03ea03463ef5f789f81376298ab87ec15e776cee4",
+          "sha256": "d3d7de854dd93ffd2378fb5fbce47182b9fff19c131650b8db2612fa547140ca",
           "width": 3840,
           "height": 2160,
           "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-three-cyg.jpg",
+          "sha256": "4c53029a825c7141a5946e8371c2b7cbfc5d4b282a1fb91d6a82a728ef3eda6d",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
         }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:three-body",
+        "palette:cygnus",
+        "preset:three-body"
       ],
       "attribution": {
         "display_name": "NCZ-OS",
@@ -342,6 +524,274 @@
       },
       "provenance": {
         "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "Three equal black holes chasing each other along one figure-eight path, each with a small disk of its own."
+      }
+    },
+    {
+      "id": "blazar",
+      "title": "Down the jet",
+      "description": "A quasar seen from 65 degrees above its disk, so one jet points up and toward the viewer and the disk shows its spiral. It uses the engine's blazar preset from a wider angle; a true blazar is seen within a few degrees of the jet axis, where the jet's glare hides almost everything else. Thermal palette. Sizes are scaled for viewing.",
+      "original": {
+        "file": "cygnus-blazar.jpg",
+        "sha256": "f66df4493c19fcdfe08612baa40210bb9287e4b7922318c3b02dca280cbd43c7",
+        "width": 3840,
+        "height": 2160,
+        "mime_type": "image/jpeg"
+      },
+      "variants": [
+        {
+          "file": "cygnus-blazar.jpg",
+          "sha256": "f66df4493c19fcdfe08612baa40210bb9287e4b7922318c3b02dca280cbd43c7",
+          "width": 3840,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-blazar.jpg",
+          "sha256": "3905f620c843902813e6343470ed8a4e06e191f46475e8becb6e4b7adaaed11b",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:quasar",
+        "palette:thermal",
+        "preset:blazar"
+      ],
+      "attribution": {
+        "display_name": "NCZ-OS",
+        "url": "https://gitlab.com/ncz-os/cix-installer"
+      },
+      "provenance": {
+        "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A quasar seen from 65 degrees above its disk, so one jet points up and toward the viewer and the disk shows its spiral."
+      }
+    },
+    {
+      "id": "ton618-above",
+      "title": "TON 618 from above",
+      "description": "The TON 618 preset from 75 degrees above the disk: gas winding inward and whitening as it heats, with the near jet pointing toward the viewer. Thermal palette. The spiral pattern is an artistic model of infalling gas, not a measured structure, and the mass (66 billion solar masses) is an uncertain estimate.",
+      "original": {
+        "file": "cygnus-ton618-above.jpg",
+        "sha256": "f95d09b25dfcff50edadd64585474427aa86ea74fefd9a803ead287046d14adb",
+        "width": 3840,
+        "height": 2160,
+        "mime_type": "image/jpeg"
+      },
+      "variants": [
+        {
+          "file": "cygnus-ton618-above.jpg",
+          "sha256": "f95d09b25dfcff50edadd64585474427aa86ea74fefd9a803ead287046d14adb",
+          "width": 3840,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-ton618-above.jpg",
+          "sha256": "d0500dfb1096137d6d0281d04997799e883bae9eb5127c1c5679f501de44295e",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:quasar",
+        "palette:thermal",
+        "preset:ton-618"
+      ],
+      "attribution": {
+        "display_name": "NCZ-OS",
+        "url": "https://gitlab.com/ncz-os/cix-installer"
+      },
+      "provenance": {
+        "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "The TON 618 preset from 75 degrees above the disk: gas winding inward and whitening as it heats, with the near jet pointing toward the viewer."
+      }
+    },
+    {
+      "id": "thick-torus",
+      "title": "Thick flow",
+      "description": "A black hole inside a thick, glowing flow of gas instead of a thin disk, in the false-color scale used for Event Horizon Telescope radio images. The side of the flow moving toward the viewer is brighter. The thick flow is a simple approximation and its colors stand for brightness, not temperature.",
+      "original": {
+        "file": "cygnus-thick-torus.jpg",
+        "sha256": "9ed0ab090696cb0e765927db7da7fd4c5050c1b843612b4d5a8b3b34dbf195e6",
+        "width": 3840,
+        "height": 2160,
+        "mime_type": "image/jpeg"
+      },
+      "variants": [
+        {
+          "file": "cygnus-thick-torus.jpg",
+          "sha256": "9ed0ab090696cb0e765927db7da7fd4c5050c1b843612b4d5a8b3b34dbf195e6",
+          "width": 3840,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-thick-torus.jpg",
+          "sha256": "e03f1b172d70b7d210ad271bf798e5d7167e1c31852d323becd5bc67e881f184",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:single",
+        "palette:eht",
+        "preset:thick-torus"
+      ],
+      "attribution": {
+        "display_name": "NCZ-OS",
+        "url": "https://gitlab.com/ncz-os/cix-installer"
+      },
+      "provenance": {
+        "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "A black hole inside a thick, glowing flow of gas instead of a thin disk, in the false-color scale used for Event Horizon Telescope radio images."
+      }
+    },
+    {
+      "id": "binary-spiral",
+      "title": "Binary from above",
+      "description": "Two black holes of unequal size seen from above their orbit. The pair clears a cavity in the surrounding gas, and spiral streams cross it to feed a small disk around each hole. Cygnus palette. The structure is inspired by simulations of gas around binaries (Farris et al. 2014) but is a procedural model, not a simulation.",
+      "original": {
+        "file": "cygnus-binary-spiral.jpg",
+        "sha256": "afddfd70356301bb339b7af4e061c2c9d3983d11fe60a4308c98c51ab01a28f2",
+        "width": 3840,
+        "height": 2160,
+        "mime_type": "image/jpeg"
+      },
+      "variants": [
+        {
+          "file": "cygnus-binary-spiral.jpg",
+          "sha256": "afddfd70356301bb339b7af4e061c2c9d3983d11fe60a4308c98c51ab01a28f2",
+          "width": 3840,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-binary-spiral.jpg",
+          "sha256": "637bea086939c248276031d7dcf1f198802ace881193a06b203c5de968a854d5",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:binary",
+        "palette:cygnus",
+        "preset:binary"
+      ],
+      "attribution": {
+        "display_name": "NCZ-OS",
+        "url": "https://gitlab.com/ncz-os/cix-installer"
+      },
+      "provenance": {
+        "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "Two black holes of unequal size seen from above their orbit."
+      }
+    },
+    {
+      "id": "cygnus-a",
+      "title": "Cygnus A",
+      "description": "Cygnus A, a powerful radio galaxy at redshift 0.056. A black hole of about 2.5 billion solar masses at its center (Tadhunter et al. 2003) drives two narrow jets, which end in bright hot spots inside wide lobes of gas. Cygnus palette. This is a rendering, not a photograph: the jets and lobes are known from radio observations, so their colors are art direction and their texture is procedural. The galaxy is composited over a star sky drawn by the same engine.",
+      "original": {
+        "file": "cygnus-cygnus-a.jpg",
+        "sha256": "c6bc778bfd1c305b05078b96839d9533b7b457286817a56f0629ec76dc456728",
+        "width": 3840,
+        "height": 2160,
+        "mime_type": "image/jpeg"
+      },
+      "variants": [
+        {
+          "file": "cygnus-cygnus-a.jpg",
+          "sha256": "c6bc778bfd1c305b05078b96839d9533b7b457286817a56f0629ec76dc456728",
+          "width": 3840,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-cygnus-a.jpg",
+          "sha256": "b494f8d42da07e10c95153ce122e1b04cdb49648a82b3d7e596b37d89c4ff3f5",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "tags": [
+        "black-hole",
+        "radio-galaxy",
+        "scene:galaxy-zoom",
+        "palette:cygnus",
+        "object:cygnus-a"
+      ],
+      "attribution": {
+        "display_name": "NCZ-OS",
+        "url": "https://gitlab.com/ncz-os/cix-installer"
+      },
+      "provenance": {
+        "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "Cygnus A, a powerful radio galaxy at redshift 0.056."
+      }
+    },
+    {
+      "id": "ton618-jet",
+      "title": "TON 618 with jet",
+      "description": "The quasar TON 618 seen from a little above the plane of its disk, with its two jets crossing the whole frame. Gravity bends light from the far side of the disk up and over the shadow. Cygnus palette. This is a rendering, not a photograph: the mass (66 billion solar masses) is an uncertain estimate, the jets are modeled on other objects because no image resolves jets in TON 618, and the disk, jets and nearby stars are not to scale.",
+      "original": {
+        "file": "cygnus-ton618-jet.jpg",
+        "sha256": "a7538344d12d9759ac888c4ce791ef7b9091735667d34cb6412d3189a47ac357",
+        "width": 3840,
+        "height": 2160,
+        "mime_type": "image/jpeg"
+      },
+      "variants": [
+        {
+          "file": "cygnus-ton618-jet.jpg",
+          "sha256": "a7538344d12d9759ac888c4ce791ef7b9091735667d34cb6412d3189a47ac357",
+          "width": 3840,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        },
+        {
+          "file": "16x10/cygnus-ton618-jet.jpg",
+          "sha256": "37fbd7c47e8ffae97922e8b4069f50aed40b3168876ff4259f0fb9a3f1cc1463",
+          "width": 3456,
+          "height": 2160,
+          "mime_type": "image/jpeg"
+        }
+      ],
+      "tags": [
+        "black-hole",
+        "scene:galaxy-zoom",
+        "palette:cygnus",
+        "object:ton-618"
+      ],
+      "attribution": {
+        "display_name": "NCZ-OS",
+        "url": "https://gitlab.com/ncz-os/cix-installer"
+      },
+      "provenance": {
+        "c2pa": false
+      },
+      "accessibility": {
+        "alt_text": "The quasar TON 618 seen from a little above the plane of its disk, with its two jets crossing the whole frame."
       }
     }
   ],

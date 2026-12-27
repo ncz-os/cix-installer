@@ -262,6 +262,9 @@ def server_seeds(root, arch):
         n if (manifests / n).is_file() else n.replace(f"-{arch}", "") for n in names
     ]
     names.append("install-extra.pkgs")
+    arch_extra = f"install-extra-{arch}.pkgs"
+    if (manifests / arch_extra).is_file():
+        names.append(arch_extra)
     seeds = {}
     for name in names:
         for line in (manifests / name).read_text().splitlines():

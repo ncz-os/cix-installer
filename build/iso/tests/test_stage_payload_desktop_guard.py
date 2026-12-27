@@ -15,6 +15,7 @@ import importlib.util
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +28,9 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(MODULE)
 
 WRITER_SCRIPT = REPO / "build" / "iso" / "write-usb-image.py"
+# The writer imports its sibling ncz_ssdt from REPO_ROOT/build/iso, and the
+# fixtures below point REPO_ROOT at a temporary tree that holds data only.
+sys.path.insert(0, str(WRITER_SCRIPT.parent))
 WSPEC = importlib.util.spec_from_file_location("write_usb_image_guard", WRITER_SCRIPT)
 WRITER = importlib.util.module_from_spec(WSPEC)
 assert WSPEC.loader is not None
@@ -184,6 +188,10 @@ class DesktopOnlineLayersRequiredTogether(unittest.TestCase):
         rescue.mkdir(parents=True)
         (rescue / "rescue-rootfs-amd64.tar.zst").write_bytes(
             b"\x00\x00\x01\x84 rescue rootfs")
+        (self.t / "manifests").mkdir(exist_ok=True)
+        image = rescue / "rescue-rootfs-amd64.tar.zst"
+        (self.t / "manifests/build-inputs.tsv").write_text(
+            f"amd64\t{image.relative_to(self.t)}\t{WRITER.sha256_file(image)}\n")
         kernel = self.t / "assets" / "kernel" / "amd64-stable"
         kernel.mkdir(parents=True)
         (kernel / "linux-image-7.3.4_amd64.deb").write_bytes(
@@ -309,6 +317,10 @@ class DesktopOnlineHotfix(unittest.TestCase):
         rescue.mkdir(parents=True)
         (rescue / "rescue-rootfs-amd64.tar.zst").write_bytes(
             b"\x00\x00\x01\x84 rescue rootfs")
+        (self.t / "manifests").mkdir(exist_ok=True)
+        image = rescue / "rescue-rootfs-amd64.tar.zst"
+        (self.t / "manifests/build-inputs.tsv").write_text(
+            f"amd64\t{image.relative_to(self.t)}\t{WRITER.sha256_file(image)}\n")
         kernel = self.t / "assets" / "kernel" / "amd64-stable"
         kernel.mkdir(parents=True)
         (kernel / "linux-image-7.3.4_amd64.deb").write_bytes(

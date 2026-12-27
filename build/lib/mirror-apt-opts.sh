@@ -98,15 +98,24 @@ ncz_package_record_count() {
 }
 
 # ncz_pin_snapshot [ROOT] -- print the release.conf NCZ_BASE_MIRROR_SNAPSHOT pin.
+ncz_pin_snapshot() {
+    local root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+    ncz_pin_snapshot_file "$root/release.conf"
+}
+
+# ncz_pin_snapshot_file FILE -- read the pin from the named config file.
 # Single parser for the whole tree (no divergent sed copies).  The pin is
 # YYYYMMDDTHHMMSSZ; an exactly-16-character match means a longer/garbled value
 # cannot be silently truncated to a valid-looking prefix.  Empty => callers fail.
-ncz_pin_snapshot() {
-    local root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}" count line val
-    count="$(grep -c '^NCZ_BASE_MIRROR_SNAPSHOT=' "$root/release.conf" 2>/dev/null || true)"
-    [ "${count:-0}" -eq 1 ] || return 1
-    line="$(grep '^NCZ_BASE_MIRROR_SNAPSHOT=' "$root/release.conf")"
-    val="${line#NCZ_BASE_MIRROR_SNAPSHOT=}"; val="${val%\"}"; val="${val#\"}"
+ncz_pin_snapshot_file() {
+    local file="$1" line val
+    [ -f "$file" ] || return 1
+    line="$(grep '^NCZ_BASE_MIRROR_SNAPSHOT=' 2>/dev/null < "$file")" || return 1
+    # Multiple assignments leave an embedded newline and fail the format check.
+    val="${line#NCZ_BASE_MIRROR_SNAPSHOT=}"
+    case "$val" in
+        \"*\") val="${val:1:-1}" ;;
+    esac
     case "$val" in
         [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
         *) return 1 ;;

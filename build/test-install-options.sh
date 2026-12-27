@@ -174,13 +174,14 @@ CHOOSER="$ROOT/preseed/disk-fs-chooser.sh"
 between "$CHOOSER" 'NCZ-WIPE-SIGNATURES-BEGIN' 'NCZ-WIPE-SIGNATURES-END' > "$W/wipe.sh"
 if [ -s "$W/wipe.sh" ]; then
     rm -rf "$W/wp"; mkdir -p "$W/wp/sys/sdz/sdz1" "$W/wp/sys/sdz/sdz3"
+    echo 70000 > "$W/wp/sys/sdz/size"
     echo 2048 > "$W/wp/sys/sdz/sdz1/start"; echo 4096 > "$W/wp/sys/sdz/sdz1/size"
     echo 240:0 > "$W/wp/sys/sdz/dev"; echo 240:1 > "$W/wp/sys/sdz/sdz1/dev"; echo 240:3 > "$W/wp/sys/sdz/sdz3/dev"
     : > "$W/wp/mountinfo"; echo 'Filename Type Size Used Priority' > "$W/wp/swaps"
     echo 20480 > "$W/wp/sys/sdz/sdz3/start"; echo 40960 > "$W/wp/sys/sdz/sdz3/size"
     D="$W/wp/disk.img"; head -c $((70000 * 512)) /dev/zero | tr '\0' 'x' > "$D"
     sed "s#/sys/block/#$W/wp/sys/#g; s#/proc/self/mountinfo#$W/wp/mountinfo#g; s#/proc/swaps#$W/wp/swaps#g" "$W/wipe.sh" > "$W/wipe-sb.sh"
-    ( base=sdz; log() { :; }; . "$W/wipe-sb.sh" )
+    ( base=sdz; log() { :; }; check_identity() { :; }; . "$W/wipe-sb.sh" )
     byte() { dd if="$D" bs=1 skip="$1" count=1 2>/dev/null | od -An -c | tr -d ' '; }
     [ "$(byte $((20480 * 512 + 1080)))" = '\0' ] && [ "$(byte $((20480 * 512 + 65536 + 64)))" = '\0' ] \
         && ok "old partition head zeroed (ext4 superblock at 1080, btrfs at 64 KiB)" || nok "old partition head not zeroed"

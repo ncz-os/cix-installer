@@ -21,9 +21,9 @@ exactly what is enabled, why, and how to disable each part.
 
 ## What is enabled by default
 
-The failsafe console and the `ncz-recovery` container are installed only when
-the **ncz-recovery management container** option is ticked in the installer's
-optional-components screen; the rescue partition only when the **NCZRESCUE
+The `ncz-recovery` container is installed only when the **ncz-recovery
+management container** option is ticked in the installer's optional-components
+screen, the failsafe console only when its own box is ticked; the rescue partition only when the **NCZRESCUE
 partition** option is ticked. OpenSSH and telnetd are on every install.
 
 | Service | Port | Auth | Notes |
@@ -171,22 +171,38 @@ the break-glass path; turning it off removes that lockout recovery.
 
 ### Choosing at install time
 
-The interactive installer shows a **Remote access** screen right after the
-optional components. It lists SSH (port 22, encrypted), telnet (port 23) and
-the failsafe console (port 2323); all three are ticked by default, so pressing
-Enter gives exactly the behaviour described above. Telnet and the failsafe
-console send passwords as plain text: untick them on shared or untrusted
-networks. The screen only appears on interactive installs.
+The **optional components** screen has one box each for SSH (port 22,
+encrypted), telnet (port 23) and the failsafe console (port 2323). There is no
+separate remote access screen.
 
-The choice is written to `/etc/ncz/remote-access.conf` (`ssh=`, `telnet=`,
-`failsafe=`, each `on` or `off`) and the setup hooks honour it. A missing file
+| Box | Desktop | Server |
+|---|---|---|
+| SSH | ticked | ticked |
+| Telnet | ticked | ticked |
+| Failsafe console | ticked | not ticked |
+
+Telnet and the failsafe console send passwords as plain text: untick them on
+shared or untrusted networks. Ticking the failsafe console installs it, with or
+without the recovery container. Unticking it leaves it out even when the
+container is ticked. A box is not shown when the kernel command line already
+decides it.
+
+For each of the three, the first value that is set wins:
+
+1. the kernel command line (`ncz_ssh=`, `ncz_telnet=`, `ncz_failsafe=`)
+2. the answer on the screen
+3. a d-i preseed value (`d-i ncz_ssh string off`, and so on); `off` also makes
+   the box start unticked
+4. on
+
+An unattended `ncz_components=` list shows no screen and never changes these
+settings; the failsafe console then comes with `mgmt-container` or with
+`ncz_failsafe=on` on the kernel command line.
+
+The result is written to `/etc/ncz/remote-access.conf` (`ssh=`, `telnet=`,
+`failsafe=`, each `on` or `off`) and the setup hooks honor it. A missing file
 or any value other than `on`/`off` means on. The rescue partition is a
-recovery tool and keeps its own telnet console regardless of this choice.
-
-Unattended installs skip the screen and use, per key, the first that is set:
-the kernel command line (`ncz_ssh=`, `ncz_telnet=`, `ncz_failsafe=`), then a
-d-i preseed value (`d-i ncz_ssh string off`, and so on), then on. An
-`ncz_components=` list never changes remote access.
+recovery tool and keeps its own telnet console regardless of this setting.
 
 ### One switch for the live installer (`ncz_remote_access`)
 
@@ -200,18 +216,17 @@ with no remote listener — local console and serial diagnostics only:
 |---|---|
 | Boot parameter | `ncz_remote_access=off` (or `on`) on the kernel command line |
 | Preseed | `d-i ncz_remote_access string off` |
-| Interactive | the **"Installer remote access"** yes/no screen in the component flow |
 
 Synonyms `0/1`, `no/yes`, `false/true`, `disable/enable`, `disabled/enabled` are
 accepted; the last valid token on the cmdline wins. Precedence is kernel
-cmdline > recorded installer answer > d-i preseed > on, resolved identically by
+cmdline > d-i preseed > on, resolved identically by
 the diag console (`preseed/diag-console.sh`), the sshd watcher
 (`preseed/sshd-watcher.sh`) and `preseed/late.sh` (one shared parser, drift-checked
-by `build/test-installer-remote-toggle.sh`). The answer is recorded once and
-re-read on every respawn tick, so a choice made later in the flow takes effect
+by `build/test-installer-remote-toggle.sh`). An explicit setting is recorded once and
+re-read on every respawn tick, so a setting recorded later in the flow takes effect
 without a reboot, and an **off** choice stops any listener another stage started.
 
-The same answer forces the installed system's **SSH** off in
+The same setting forces the installed system's **SSH** off in
 `/etc/ncz/remote-access.conf`; an explicit `ncz_ssh=` on the cmdline still wins
 over the toggle. The installed system's telnet and failsafe console keep their
 own per-service choice (above). The toggle only ever removes listeners — it

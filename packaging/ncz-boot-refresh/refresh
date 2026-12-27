@@ -240,6 +240,8 @@ class Refresh:
     # Without an `icon` line rEFInd guesses the OS from the loader path and paints the stock
     # icons/os_linux.png penguin (operator, 2026-11-25).
     icon_path = "/EFI/BOOT/themes/cygnus/os_ncz.png"
+    # Length of rEFInd 0.14.2's built-in showtools list (refind/main.c), see with_tool_row().
+    refind_default_tools = 12
 
     def graphical(self):
         """The package ships rEFInd's icons/ tree: without it rEFInd prints "Icons directory doesn't exist;
@@ -290,6 +292,21 @@ class Refresh:
         if not placed:
             out += ["use_graphics_for linux,grub", "resolution max"]
         return "\n".join(out) + "\n"
+
+    def with_tool_row(self, header):
+        """Keep rEFInd's own default tools out of the amd64 tool row. The x64 binary we ship replaces only as many
+        of its 12 built-in `showtools` slots as the line names, so `reboot,shutdown,firmware` also draws the default
+        About, Shut Down, Restart and firmware icons after ours. Name all 12: `gptsync` draws nothing unless that
+        tool is on the ESP, which NCZ-OS never installs. The arm64 binary clears the list itself and needs none."""
+        if self.arch != "amd64":
+            return header
+
+        def pad(match):
+            names = [name for name in re.split(r"[\s,=]+", match[2]) if name]
+            missing = self.refind_default_tools - len(names)
+            return match[1] + match[2].rstrip() + ",gptsync" * missing if names and missing > 0 else match[0]
+
+        return re.sub(r"^([ \t]*showtools[ \t]+)([^#\n]*)$", pad, header, flags=re.M)
 
     def menu(self, slot):
         return self.config.parent / "ncz" / slot / "menu.conf"
@@ -642,21 +659,42 @@ class Refresh:
             options = options.replace(" console=tty0", " console=ttyS0,115200 console=tty0")
         return options
 
+    @staticmethod
+    def interim_default(old_default, versions):
+        """The default release while the contract default kernel is not installed:
+        the highest installed release with the major.minor of the current default,
+        or the highest installed release when there is no such release."""
+        title = re.match(r"NCZ-OS (\d+\.\d+)[.\s-]", old_default[1]) if old_default else None
+        if title:
+            for version in versions:
+                if re.match(re.escape(title[1]) + r"(?![\d])", version):
+                    return version
+        return versions[0]
+
+    def rescue_partition_kver(self):
+        """The one kernel release whose modules the rescue partition holds
+        (72-rescue-partition.sh records it), or "" when it is not recorded."""
+        marker = self.medium_variant.parent / "RESCUE_READY"
+        if not marker.is_file():
+            return ""
+        releases = [line[5:].strip() for line in marker.read_text().splitlines() if line.startswith("KVER=")]
+        return releases[0] if len(releases) == 1 and re.fullmatch(r"[\w.+~-]+", releases[0]) else ""
+
     def rescue_partition(self):
-        # Resolve a rescue partition on the ESP's disk. Other attached NCZ
-        # disks can carry the same GPT label.
+        marker = self.medium_variant.parent / "RESCUE_READY"
+        if not marker.is_file():
+            return ""
+        ids = [line[9:].lower() for line in marker.read_text().splitlines() if line.startswith("PARTUUID=")]
+        if len(ids) != 1 or not re.fullmatch(r"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", ids[0]):
+            raise ValueError("invalid rescue readiness marker")
+        uuid = ids[0]
         source = command("findmnt", "-nro", "SOURCE", "--mountpoint", str(self.esp))
         parent = command("lsblk", "-ndo", "PKNAME", source)
-        if not parent:
-            return ""
-        # The installer labels the FILESYSTEM (label{ NCZRESCUE } in the partman recipe) and leaves
-        # the GPT partition name empty; a partition named NCZRESCUE is accepted too.
-        for columns in ("PARTLABEL,PARTUUID", "LABEL,PARTUUID"):
-            for line in command("lsblk", "-nro", columns, f"/dev/{parent}").splitlines():
-                match = re.fullmatch(r"NCZRESCUE\s+([a-fA-F0-9-]+)", line)
-                if match:
-                    return match[1]
-        return ""
+        if parent:
+            rows = command("lsblk", "-nro", "PARTUUID,FSTYPE,LABEL", f"/dev/{parent}")
+            if rows.splitlines().count(f"{uuid} ext4 NCZRESCUE") == 1:
+                return uuid
+        raise ValueError("rescue readiness marker does not match ESP disk")
 
     def verify_package(self, version, expected):
         kernel = self.boot / f"vmlinuz-{version}"
@@ -696,9 +734,12 @@ class Refresh:
         extra_label = lines.extra_label(flavour)
         versions = sorted(kernels, key=functools.cmp_to_key(compare), reverse=True)
         # The flavour default selects the line (desktop -> next, server -> stable).
-        # An image without the contract kernel (a preview release) keeps the
-        # highest installed release as its default.
-        version = default_kver if default_kver in kernels else versions[0]
+        # An image without the contract kernel (a preview release) takes the
+        # highest installed release of the series its current default is on.
+        # During an apt upgrade this writer can run before the contract kernel is
+        # configured; a server on the stable line must not switch to the next
+        # line for that time, or its Previous entry would end up on it.
+        version = default_kver if default_kver in kernels else self.interim_default(old_default, versions)
         # A package event maps to ONE line by KVER. An event for the extra line
         # refreshes only that line's entry and leaves the default pair in place.
         extra_event = bool(event and event != version and event == extra_kver)
@@ -862,7 +903,7 @@ class Refresh:
             "timeout 10\nuse_nvram false\nscanfor manual\nshowtools reboot,shutdown,firmware\n"
         )
         header = re.sub(r"^default_selection\b.*\n?", "", header, flags=re.M).rstrip() + "\n"
-        header = self.with_graphics(header)
+        header = self.with_tool_row(self.with_graphics(header))
         def make_menu(menu_slot, body):
             selection = f"{branded(title)} [{menu_slot.upper()}]"
             return (header + f'default_selection "{selection}"\n\n'
@@ -929,7 +970,7 @@ class Refresh:
 
         # Rescue and Rescue Partition boot the RECOVERY kernel of the two-line contract (KERNEL-LINES RECOVERY_LINE =
         # stable) on every flavour, never the default pair: the rescue partition's module tree is the recovery kernel's
-        # (72-rescue-partition.sh), so a desktop rescue entry on the 7.4 default found no modules in its root
+        # at install time (72-rescue-partition.sh), so a desktop rescue entry on the 7.4 default found no modules in its root
         # (first hardware install, 2026-11-24). Falls back to the default pair only when the recovery line is not installed.
         recovery_kver = lines.recovery_kver(self.arch)
         recovery_pair = None
@@ -1006,19 +1047,44 @@ class Refresh:
         config += normalize(rescue, branded_icon) if rescue else stanza(branded("NCZ-OS Rescue"), *rescue_pair, rescue_opts, branded_icon)
         partition = next((entry for entry in old_entries if "rescue partition" in entry[1].lower()), None)
         partition_old = partition
-        partition_rebuilt = stale_recovery(partition)
-        if partition_rebuilt:
+        try:
+            uuid = self.rescue_partition()
+        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+            log(f"omitting rescue partition: {exc}")
+            uuid = ""
+        if partition and (not uuid or f"root=PARTUUID={uuid}" not in field(partition, "options").split()):
+            partition = None
+        # The rescue partition is a separate root that holds the modules of the
+        # kernel it was made with. A kernel upgrade does not change that root, so
+        # its entry stays on that release and does not follow the recovery line.
+        partition_kver = self.rescue_partition_kver()
+        partition_pair = rescue_pair
+        partition_stale = stale_recovery(partition)
+        if partition_kver and partition_kver != recovery_kver:
+            carried = re.match(r"^/ncz/(.+)-[0-9a-f]{64}-[0-9a-f]{64}/", field(partition, "loader")) if partition else None
+            if (carried and carried[1] == partition_kver
+                    and all(self.valid_reference(field(partition, name)) for name in ("loader", "initrd"))):
+                partition_stale = False
+            elif not carried and (partition or not uuid):
+                pass  # an operator's own loader path, or no usable rescue partition
+            elif partition_kver in kernels and complete(self.boot / f"initrd.img-{partition_kver}"):
+                partition_pair = payload_pair(self.verify_package(partition_kver, kernels[partition_kver]),
+                                              self.boot / f"initrd.img-{partition_kver}", partition_kver)
+                partition_stale = bool(carried)
+            else:
+                log(f"rescue partition kernel {partition_kver} is not installed; its entry uses the recovery kernel")
+        if partition_stale:
             partition = None
             part_opts = field(partition_old, "options")
             part_opts = re.sub(r"\s+rootflags=\S+", "", part_opts)
-            config += stanza(branded("NCZ-OS Rescue Partition"), *rescue_pair, part_opts, branded_icon)
+            config += stanza(branded("NCZ-OS Rescue Partition"), *partition_pair, part_opts, branded_icon)
         elif partition:
             config += normalize(partition, branded_icon)
-        elif uuid := self.rescue_partition():
+        elif uuid:
             part_opts = re.sub(r"root=\S+", f"root=PARTUUID={uuid}", rescue_opts)
             part_opts = re.sub(r"rootfstype=\S+", "rootfstype=ext4", part_opts)
             part_opts = re.sub(r"\s+rootflags=\S+", "", part_opts)
-            config += stanza(branded("NCZ-OS Rescue Partition"), *rescue_pair, part_opts, branded_icon)
+            config += stanza(branded("NCZ-OS Rescue Partition"), *partition_pair, part_opts, branded_icon)
         for image in sorted((*self.esp.glob("vmlinuz-*-rescue"), *self.esp.glob("boot/vmlinuz-*-rescue"))):
             suffix = image.name.removeprefix("vmlinuz-")
             rescue_initrd = image.with_name(f"initrd.img-{suffix}")
@@ -1087,27 +1153,8 @@ class Refresh:
                 command("efibootmgr", "-c", "-d", f"/dev/{disk}", "-p", partition,
                         "-L", "NCZ-OS", "-l", loader)
                 log("registered the NCZ-OS EFI entry")
-                listing = command("efibootmgr", "-v")
-                current = matching_entries(listing)
-
-            order = re.search(r"^BootOrder:[ \t]*([0-9a-f,]+)$", listing, re.M | re.I)
-            if not order:
-                return
-            ordered = order[1].lower().split(",")
-            if not any(guid.lower() == uuid and loader.lower() in path.lower() and ident.lower() in ordered
-                       for ident, guid, path in current):
-                return
-            attached = set(command("lsblk", "-nro", "PARTUUID").lower().split())
-            if uuid not in attached:
-                return
-            protected = {ident.lower() for ident in re.findall(
-                r"^Boot(?:Current|Next):[ \t]*([0-9a-f]{4})$", listing, re.M | re.I)}
-            for ident, guid, _ in current:
-                if (re.fullmatch(r"[0-9a-f-]{36}", guid.lower()) and guid.lower() not in attached
-                        and ident.lower() not in protected
-                        and not (Path("/dev/disk/by-partuuid") / guid.lower()).exists()):
-                    command("efibootmgr", "-b", ident, "-B")
-                    log(f"removed stale NCZ-OS EFI entry Boot{ident}")
+            # Another installation's ESP may be temporarily disconnected.
+            # Leave removal of other registrations to explicit maintenance.
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             log(f"EFI entry registration failed; fallback loader is present: {error}")
 

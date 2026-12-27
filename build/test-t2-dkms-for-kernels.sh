@@ -1,7 +1,7 @@
 #!/bin/bash
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-T=$(mktemp -d "$ROOT/.t2-kernel-fixtures.XXXXXX") || exit 2
+T=$(mktemp -d "${TMPDIR:-$ROOT}/.t2-kernel-fixtures.XXXXXX") || exit 2
 trap 'rm -rf "$T"' EXIT
 CHECK="$ROOT/build/check-t2-dkms-for-kernels.sh"
 pass=0 fail=0
@@ -36,9 +36,26 @@ cp -a "$T/good" "$T/noheaders"; sed -i '/Package: linux-headers-7.3.5-t2-ncz/,$d
 run "$T/noheaders" "$T/status" "$T/vermagic" && bad 'missing headers accepted' || ok 'missing headers rejected'
 : > "$T/empty-status"
 run "$T/good" "$T/empty-status" "$T/vermagic" && bad 'missing dkms output accepted' || ok 'missing dkms output rejected'
+cp -a "$T/good" "$T/in-tree"
+for k in 7.4.0-rc3-t2-ncz 7.3.5-t2-ncz; do
+    tree="$T/in-tree/lib/modules/$k"
+    mkdir -p "$tree/kernel/drivers/staging/t2-apple"
+    for m in t2smc t2gmux; do
+        mv "$tree/updates/dkms/$m.ko" "$tree/kernel/drivers/staging/t2-apple/$m.ko.xz"
+    done
+done
+run "$T/in-tree" "$T/empty-status" "$T/vermagic" && ok 'all in-tree with no DKMS status' || bad 'all in-tree with no DKMS status'
+rm -rf "$T/in-tree/usr/src"
+cp -a "$T/vermagic" "$T/badvermagic"; echo '7.3.4-t2-ncz SMP' > "$T/badvermagic/7.3.5-t2-ncz.t2smc"
+run "$T/in-tree" "$T/empty-status" "$T/badvermagic" && bad 'in-tree-only root skipped vermagic check' || ok 'in-tree-only root rejected wrong vermagic'
+tree="$T/in-tree/lib/modules/7.3.5-t2-ncz"
+mv "$tree/kernel/drivers/staging/t2-apple/t2gmux.ko.xz" "$tree/updates/dkms/t2gmux.ko.zst"
+status_ok 7.3.5-t2-ncz | grep '^t2gmux' > "$T/mixed-status"
+run "$T/in-tree" "$T/mixed-status" "$T/vermagic" && ok 'mixed per-kernel providers' || bad 'mixed per-kernel providers'
+rm "$tree/kernel/drivers/staging/t2-apple/t2smc.ko.xz"
+run "$T/in-tree" "$T/mixed-status" "$T/vermagic" && bad 'module missing from both paths accepted' || ok 'module missing from both paths rejected'
 cp -a "$T/good" "$T/noko"; rm "$T/noko/lib/modules/7.3.5-t2-ncz/updates/dkms/t2smc.ko"
 run "$T/noko" "$T/status" "$T/vermagic" && bad 'missing module accepted' || ok 'missing module rejected'
-cp -a "$T/vermagic" "$T/badvermagic"; echo '7.3.4-t2-ncz SMP' > "$T/badvermagic/7.3.5-t2-ncz.t2smc"
 run "$T/good" "$T/status" "$T/badvermagic" && bad 'vermagic mismatch accepted' || ok 'vermagic mismatch rejected'
 mkdir -p "$T/nokernels/usr/src/t2gmux-1" "$T/nokernels/usr/src/t2smc-1" "$T/nokernels/lib/modules" "$T/nokernels/var/lib/dpkg"
 run "$T/nokernels" "$T/status" "$T/vermagic" && bad 'no kernels accepted' || ok 'no kernels rejected'

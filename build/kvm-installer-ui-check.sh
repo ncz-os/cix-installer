@@ -88,7 +88,6 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 ANS=(--answer 'optional components=\r' --answer 'select your REGION=\r' --answer 'choose a USERNAME=\r'
      --answer 'choose a PASSWORD=nczuicheck\r' --answer 'type the same PASSWORD=nczuicheck\r'
      --answer 'HARDWARE SUMMARY=\r'
-     --answer 'remote access=\r'
      --answer 'select the TARGET DISK=\r' --answer 'root \(/\) filesystem=\r'
      --answer "${NCZ_UI_CHECK_ERASE_RX:-ERASE and install}=${NCZ_UI_CHECK_ERASE_KEYS:-\x1b[D\r}")
 # A Magnetar Server medium shows no component dialog and titles its steps "Magnetar Server - Step n of 7: <action>"
@@ -123,7 +122,8 @@ if [ -n "$PROFILE_WALK" ]; then
         ANS=(--answer "Choose an install profile=$_profile_keys" --answer 'select your REGION=\r' --answer 'choose a USERNAME=\r'
              --answer 'choose a PASSWORD=nczuicheck\r' --answer 'type the same PASSWORD=nczuicheck\r'
              --answer 'HARDWARE SUMMARY=\r'
-             --answer 'optional components=\r' --answer 'remote access=\r' --answer 'partitioning method=\r'
+             --answer 'optional components=\r'
+             --answer 'partitioning method=\r'
              --answer "${NCZ_UI_CHECK_ERASE_RX:-ERASE and install}=${NCZ_UI_CHECK_ERASE_KEYS:-\x1b[D\r}")
     fi
 fi

@@ -60,7 +60,7 @@ msg_of() {  # msg_of <hook-without-.sh>
 # 60-boot-splash and 97-firstboot-report moved to packaging/ncz-boot-fixes.
 for spec in \
     "13-firmware-bom:Firmware: installing" \
-    "10-amd64-kernel:Kernel: installing the NCZ amd64 kernel" \
+    "10-amd64-kernel:Kernel: installing the NCZ amd64 kernels" \
     "10-our-kernel:Kernel: installing the NCZ kernel" \
     "20-desktop:Desktop: installing the desktop" \
     "45-wallpaper-rotator:Wallpapers: installing" \
@@ -108,7 +108,7 @@ R="$W/runall"; mkdir -p "$R/hooks/lib" "$R/log"
 cp "$LIB" "$R/hooks/lib/"
 for pair in "20-desktop:Desktop: installing the desktop" \
             "45-wallpaper-rotator:Wallpapers: installing" \
-            "60-boot-splash:Boot splash: removing Plymouth" ; do
+            "52-vivaldi:Browser: installing" ; do
     h="${pair%%:*}"; m="${pair#*:}"
     {
         echo '#!/bin/bash'
@@ -117,24 +117,29 @@ for pair in "20-desktop:Desktop: installing the desktop" \
         echo 'sleep 0.1'
     } > "$R/hooks/$h.sh"
 done
+# Not the build host's own component records: an NCZ-OS server host would drop
+# the desktop hooks before they run.
+mkdir -p "$R/target/meta"
+sed -e "s#/usr/local/lib/cix-installer#$R/target/meta#g" -e "s#/etc/cix-installer#$R/target/etc#g" \
+    -e "s#/var/lib/cix-components#$R/target/var#g" "$RUNALL" > "$R/run-all.sh"
 (
     cd "$R/hooks" || exit 1
     env NCZ_LOGDIR="$R/log" NCZ_HOOK_DIR="$R/hooks" NCZ_TTY=/dev/null \
         NCZ_TARGET_ARCH=amd64 NCZ_DISABLE_APT_SHIM=1 \
-        bash "$RUNALL" > "$R/runall.out" 2>&1
+        bash "$R/run-all.sh" > "$R/runall.out" 2>&1
 )
 RT="$R/log/progress.tsv"
-check "run-all: firmware/desktop/wallpaper/splash INFO rows are written" \
+check "run-all: desktop/wallpaper/browser INFO rows are written" \
     sh -c 'grep -q "|INFO|optional|.*|20-desktop.sh|||Desktop: installing" "$1" && \
            grep -q "|INFO|optional|.*|45-wallpaper-rotator.sh|||Wallpapers: installing" "$1" && \
-           grep -q "|INFO|optional|.*|60-boot-splash.sh|||Boot splash: removing Plymouth" "$1"' _ "$RT"
+           grep -q "|INFO|optional|.*|52-vivaldi.sh|||Browser: installing" "$1"' _ "$RT"
 check "run-all: the milestone rows appear in hook order" \
     sh -c 'a=$(grep -n "Desktop: installing" "$1" | head -1 | cut -d: -f1); \
            b=$(grep -n "Wallpapers: installing" "$1" | head -1 | cut -d: -f1); \
-           c=$(grep -n "Boot splash" "$1" | head -1 | cut -d: -f1); \
+           c=$(grep -n "Browser: installing" "$1" | head -1 | cut -d: -f1); \
            [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ]' _ "$RT"
 check "run-all: milestone rows are INFO (never FAIL/WARN from a hook)" \
-    sh -c 'awk -F"|" "\$3==\"INFO\" && (\$10 ~ /Desktop: installing/ || \$10 ~ /Wallpapers: installing/ || \$10 ~ /Boot splash/)" "$1" | grep >/dev/null . && \
+    sh -c 'awk -F"|" "\$3==\"INFO\" && (\$10 ~ /Desktop: installing/ || \$10 ~ /Wallpapers: installing/ || \$10 ~ /Browser: installing/)" "$1" | grep >/dev/null . && \
            ! awk -F"|" "\$3==\"FAIL\"" "$1" | grep >/dev/null .' _ "$RT"
 
 echo

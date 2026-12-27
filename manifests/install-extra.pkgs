@@ -29,6 +29,10 @@ ncz-screensavers
 sudo
 installation-report
 popularity-contest
+# debconf-apt-progress crashes without Text::Iconv and leaves its apt-get running,
+# so pkgsel's closing "apt-get clean" can fail on the archive lock and stop the
+# install. The debootstrap stub installs this from the offline repository.
+libtext-iconv-perl
 
 # --- GPU compute stack on EVERY variant incl. server (order 01:35Z 2026-11-15:
 # "Mali with gpu compute on both desktop and server no panthor") ---
@@ -47,3 +51,8 @@ vulkan-tools
 
 # Finalizes the installed rEFInd ESP.
 ncz-boot-install
+
+# Move an installed system to each new kernel of the stable and next lines
+# (docs/KERNEL-UPGRADE-PATH.md). Installed by post-install/70-bootloader.sh.
+ncz-kernel-stable
+ncz-kernel-next

@@ -424,7 +424,19 @@ apt-policy-deb:
 boot-refresh-debs:
 	@bash $(ROOT)/build/build-ncz-boot-refresh-debs.sh $(ARCH)
 
-desktop-mirror: vendor-mirror libdrm-debs apt-policy-deb boot-refresh-debs
+.PHONY: kernel-meta-debs
+kernel-meta-debs:
+	@bash $(ROOT)/build/build-ncz-kernel-meta-debs.sh $(ARCH)
+
+.PHONY: t2-sleep-deb
+t2-sleep-deb:
+	@bash $(ROOT)/build/build-ncz-t2-sleep-deb.sh
+
+.PHONY: t2-fancontrol-deb
+t2-fancontrol-deb:
+	@bash $(ROOT)/build/build-ncz-t2-fancontrol-deb.sh $(ARCH)
+
+desktop-mirror: vendor-mirror libdrm-debs apt-policy-deb boot-refresh-debs kernel-meta-debs t2-sleep-deb
 	@if [ ! -d $(BUILD)/desktop-mirror/dists/$(shell . $(ROOT)/release.conf; printf '%s' "$$NCZ_BASE_CODENAME") ]; then \
 		echo "[desktop-mirror] missing; building desktop package closure"; \
 		bash $(ROOT)/build/build-desktop-mirror.sh; \
@@ -462,11 +474,45 @@ check-substrate-pin:
 sid-exceptions:
 	@bash $(ROOT)/build/check-sid-exceptions.sh $(SID_EXC_FLAGS)
 
+# offline-mirror -- the /cdrom offline closure for the profile.  The mirror is
+# reused only when every one of these holds, and the reason is printed so the
+# rebuild is never a mystery:
+#   * the ncz-boot-refresh set at packaging/ncz-boot-refresh/version is present
+#   * the kernel metapackages and ncz-t2-sleep match the debs in build/
+#   * the local package versions match (arm64)
+#   * the manifest seeds are in the index
+#   * the firmware BOM verifies
+#   * build/check-forky-mirror-snapshot.sh: NCZ_MIRROR_PROVENANCE.txt records
+#     the snapshot this mirror was built from and it EQUALS the pin.
+# The last one is the 2026-12-21 bug: a mirror built from the previous snapshot
+# was reused after a re-pin (all four other checks still passed) and
+# provenance-inputs then failed 316 packages ("not authorized by the verified
+# snapshot index").  A stale mirror is rebuilt, never reused.
 offline-mirror: desktop-mirror check-substrate-pin
-	@if [ ! -d $(BUILD)/forky-mirror/pool ] || \
+	@_snap_check="$$(bash $(ROOT)/build/check-forky-mirror-snapshot.sh \
+	    --mirror $(BUILD)/forky-mirror --label forky-mirror 2>&1 || true)"; \
+	if ! printf '%s\n' "$$_snap_check" | grep -q '^forky-mirror: OK'; then \
+	    _why="$$(printf '%s\n' "$$_snap_check" | sed -n 's/^forky-mirror: rebuild -- //p' | head -1)"; \
+	    _stale_snapshot=1; \
+	else \
+	    _stale_snapshot=0; \
+	fi; \
+	if [ "$$_stale_snapshot" = 1 ]; then \
+	    echo "[offline-mirror] missing or stale; rebuilding $$_why"; \
+	    rm -rf $(BUILD)/forky-mirror; \
+	    bash $(ROOT)/build/build-forky-mirror.sh; \
+	elif [ ! -d $(BUILD)/forky-mirror/pool ] || \
 	    ! { read -r _boot_ver < "$(ROOT)/packaging/ncz-boot-refresh/version" && \
 	        [ -n "$$(find "$(BUILD)/forky-mirror/pool" -name "ncz-boot-refresh_$${_boot_ver}_$(ARCH).deb" -type f -print -quit)" ] && \
 	        [ -n "$$(find "$(BUILD)/forky-mirror/pool" -name "ncz-boot-install_$${_boot_ver}_all.deb" -type f -print -quit)" ]; } || \
+	    ! ( for _pkg in ncz-boot-fixes ncz-fixes; do \
+	        read -r _ver < "$(ROOT)/packaging/$$_pkg/version" && \
+	        [ -n "$$(find "$(BUILD)/forky-mirror/pool" -name "$${_pkg}_$${_ver}_all.deb" -type f -print -quit)" ] || exit 1; \
+	      done ) || \
+	    ! ( for _deb in $(ROOT)/build/ncz-kernel-meta-debs/*_$(ARCH).deb $(ROOT)/build/ncz-t2-sleep-deb/*_$(ARCH).deb; do \
+	        [ ! -e "$$_deb" ] || \
+	        [ -n "$$(find "$(BUILD)/forky-mirror/pool" -name "$${_deb##*/}" -type f -print -quit)" ] || exit 1; \
+	      done ) || \
 	    ! { [ "$(ARCH)" != "arm64" ] || \
 	      bash $(ROOT)/build/verify-local-package-versions.sh \
 	        --pool $(BUILD)/forky-mirror/pool \
@@ -773,6 +819,7 @@ parity:
 	python3 -m unittest build/iso/tests/test_initrd_preseed_verify.py
 	build/test-boot-speed.sh
 	build/test-timesync-retry.sh
+	bash build/test-time-sync-floor.sh
 	build/test-boot-sequence.sh
 	build/test-greeter-output-mode.sh
 	build/test-greeter-console-fallback.sh
@@ -808,18 +855,27 @@ parity:
 	build/test-server-branding.sh
 	build/check-server-codename.sh
 	build/test-base-stamp.sh
+	build/test-rootfs-snapshot.sh
+	bash build/test-wallpaper-pack-stage.sh
 	build/test-reap-images.sh
 	REPO_ROOT=$(ROOT) bash build/test-amd64-kernel-classifier.sh
 	bash build/test-amd64-t2-detect.sh
+	bash build/test-t2-dkms-hook.sh
+	bash build/test-t2-fancontrol-package.sh
+	bash build/test-kernel-meta-debs.sh
+	bash build/test-ncz-t2-sleep.sh
+	bash build/test-image-kernel-lines.sh
 	bash build/test-efi-boot-label.sh
 	bash build/test-t2-mce-nobootlog.sh
 	bash build/test-amd64-pcie-native.sh
 	bash build/test-t2-power-cap.sh
+	bash build/test-t2-trackpad-rebind.sh
 	bash build/test-resume-modeset.sh
 	bash build/check-hook-registration.sh
 	bash build/test-nouveau-runpm.sh
 	bash build/test-install-options.sh
 	bash build/test-gpu-probe-no-hang.sh
+	bash build/test-gpu-accel-rocm-sim.sh
 	bash build/test-hook-watchdog.sh
 	bash build/test-amd64-cuda-gates.sh
 	bash build/test-cuda-setup-drv-mark.sh
@@ -868,6 +924,7 @@ parity:
 	bash build/test-forky-inrelease-fixture.sh
 	bash build/test-ncz-apt-policy-deb.sh
 	bash build/test-ncz-fixes-debs.sh
+	bash build/test-ncz-boot-fixes-sky1-quirk.sh
 	bash build/test-ncz-performance-mode-gpu-pin.sh
 	bash build/test-apt-sources-hook-container.sh
 	bash build/test-ncz-cli-basics.sh
@@ -881,6 +938,8 @@ parity:
 	bash build/test-ncz-compat-paths.sh
 	bash build/test-install-extra-local-debs.sh
 	bash build/test-desktop-mirror-local-debs.sh
+	bash build/test-sid-pin.sh
+	bash build/test-forky-mirror-snapshot.sh
 	build/test-no-debian-kernel.sh
 	bash build/test-image-assets.sh
 	bash build/test-firmware-bom-hook.sh
@@ -898,6 +957,7 @@ parity:
 	bash build/test-dkms-prep-all-kernels.sh
 	bash build/test-dkms-register-all-kernels.sh
 	bash build/test-gate-phase2-root.sh
+	bash build/test-gate-entry-boot-writeout.sh
 	bash build/test-vpu-loader-dropin.sh
 	@bash build/test-failsafe-gate.sh; rc=$$?; if [ $$rc -ne 0 ] && [ $$rc -ne 77 ]; then exit $$rc; fi
 	bash build/test-reserved-usernames.sh

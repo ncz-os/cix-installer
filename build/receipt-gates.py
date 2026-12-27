@@ -14,6 +14,8 @@ Writes JSON on stdout. Exit 0 whenever the summary could be produced; the
 verdict is `all_required_passed`, not the exit code, so a caller can always
 attach the file and let the gate itself fail the build.
 """
+import hashlib
+from pathlib import Path
 import json
 import os
 import sys
@@ -76,10 +78,24 @@ def summarize(run_dir, variant):
     else:
         gates["ui"] = "not-run"
 
+    manifest = Path(run_dir) / "artifacts.json"
+    build = None
+    if manifest.exists():
+        raw = manifest.read_bytes()
+        build = json.loads(raw)
+        if variant == "converged" and field(kvm, "filesystems") != "ext4,btrfs":
+            gates["kvm"] = "FAIL"
+        for name in ("kvm", "provenance", "secret_scan", "sbom"):
+            record = read(run_dir, RESULT_FILES[name])
+            if (field(record, "artifacts") != hashlib.sha256(raw).hexdigest()
+                    or build["inputs"]["variant"] != variant
+                    or field(record, "sha256") not in ("", build["image_sha256"])):
+                gates[name] = "FAIL"
     hard = [gates["kvm"], gates["provenance"], gates["one_kernel"], gates["secret_scan"], gates["sbom"]]
-    ui_ok = gates["ui"] == "PASS" or (variant == "server" and gates["ui"] == "N/A")
+    ui_ok = gates["ui"] == "PASS" or (build is None and variant == "server" and gates["ui"] == "N/A")
     return {
         "schema": "ncz-image-gates/v1",
+        "build": build,
         "variant": variant,
         "gates": gates,
         "required": list(REQUIRED),
@@ -105,7 +121,10 @@ def main(argv):
     if variant not in ("desktop", "server", "converged"):
         print(f"receipt-gates.py: unknown variant {variant!r}", file=sys.stderr)
         return 2
-    json.dump(summarize(run_dir, variant), sys.stdout, indent=2, sort_keys=True)
+    doc = summarize(run_dir, variant)
+    if "--require-bound" in argv and (not doc["build"] or not doc["all_required_passed"]):
+        return 1
+    json.dump(doc, sys.stdout, indent=2, sort_keys=True)
     sys.stdout.write("\n")
     return 0
 

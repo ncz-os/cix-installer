@@ -31,7 +31,7 @@
 #      shipping a DOWNGRADED cix-noe-umd (2.0.2 vs 3.1.4-cixdeb13-260714):
 #        - cix-ai-engine_2.0.0-cixdeb13-260714_arm64.deb     (absent)
 #        - cix-ai-test_1.0.1-cixdeb13-260714_arm64.deb       (absent)
-#        - cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz3_arm64.deb  (absent)
+#        - cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz*.deb      (absent)
 #        - cix-npu-umd_3.2.0-cixdeb13-260714_arm64.deb       (absent)
 #        - libgtk4-layer-shell0_1.3.0-1+ncz20260817_arm64.deb (absent)
 #        - ncz-singularity-desktop_20260817+bk4~v7_arm64.deb  (absent;
@@ -79,10 +79,10 @@
 #       matched-stack 3.1.4 is the only cix-noe-umd on the ISO.
 #     - Stage every cix-ai-*, cix-npu-* from the 2026Q2 SDK tarball
 #       (cix_noe_sdk_26_q2_release.tar.gz at <vendor archive>/cix-vendor-sdk/2026q2/).
-#     - For cix-npu-driver-dkms, take the upstream 6.2.0-cixdeb13-260714 from
-#       the SDK, apply the NCZ patch series from packaging/cix-npu-driver-dkms-6.2.0/patches/,
-#       and write out as 6.2.0-cixdeb13-260714+ncz3. The DKMS module identity
-#       remains aipu/6.2.0; the Debian version tracks NCZ package content.
+#     - cix-npu-driver-dkms is NOT built here: it is built from the
+#       sky1-zhouyi-v3-driver repo and staged only from the checksum-pinned
+#       build-inputs store (manifests/build-inputs.tsv). If that fails the
+#       script exits 1; there is no rebuild from the SDK.
 #     - libgtk4-layer-shell0: build via packaging/gtk4-layer-shell/make-deb.sh
 #       (which applies the NCZ stale-buffer fix from PR #130). Output lands
 #       in assets/cix-debs/ as the +ncz<YYYYMMDD> version the OLD ISO shipped.
@@ -116,7 +116,6 @@ VENDOR_ARCHIVE="$(ncz_site_value NCZ_VENDOR_ARCHIVE_DIR vendor-archive-dir)"
 SRC_NPU_SDK_TGZ="${SRC_NPU_SDK_TGZ:-${VENDOR_ARCHIVE:+$VENDOR_ARCHIVE/cix-vendor-sdk/2026q2/cix_noe_sdk_26_q2_release.tar.gz}}"
 SRC_NPU_SDK_SHA="999cf475268d193bc2aa3afc59931c30f0a405baf0866978462bffa30b765c41"
 SRC_FIRMWARE_DIR="${SRC_FIRMWARE_DIR:-${VENDOR_ARCHIVE:+$VENDOR_ARCHIVE/cix-installer-sky1-firmware-20260728}}"
-NPU_DKMS_PATCH_DIR="$REPO/packaging/cix-npu-driver-dkms-6.2.0/patches"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -253,7 +252,7 @@ fi
 # needed at all: libEGL_cix.so (the real Mali vendor driver, in cixgpu-pro,
 # untouched here) links against libc only, and the vendor JSON mechanism finds
 # it fine through the system glvnd once cixgpu-compat is off the loader path.
-CIX_MESA_DEB=$(ls -1 "$ASSETS/cix-debs"/cix-mesa_*.deb 2>/dev/null | head -1)
+CIX_MESA_DEB=$(ls -1 "$ASSETS/cix-debs"/cix-mesa_*.deb 2>/dev/null | head -1 || true)
 if [ -n "$CIX_MESA_DEB" ] && command -v dpkg-deb >/dev/null 2>&1; then
     if dpkg-deb -c "$CIX_MESA_DEB" | grep >/dev/null '01-cixgpu-compat.conf'; then
         T=$(mktemp -d)
@@ -286,21 +285,28 @@ if [ -f "$ASSETS/cix-debs/cix-noe-umd_2.0.2_arm64.deb" ]; then
     rm -f "$ASSETS/cix-debs/cix-noe-umd_2.0.2_arm64.deb"
 fi
 
-# The vendor NPU/aipu KMD DKMS deb is built from the SDK + our patch series, but the SDK tarball is not always
-# reachable (r201: it was not, and the deb was copied by hand from the r200 tree). The built +ncz3 deb is therefore
-# checksum-pinned in manifests/build-inputs.tsv and held in the build-inputs store: stage it from there
-# first. Only for the real tree (--from points at a fixture/other tree, which has no store pins).
-NPU_DKMS_DEB="cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz3_arm64.deb"
+# The NPU/aipu KMD DKMS deb is built from the sky1-zhouyi-v3-driver repo, not here. It is checksum-pinned in
+# manifests/build-inputs.tsv, held in the build-inputs store, and staged by build/stage-build-inputs.sh. There is
+# no fallback build: any other cix-npu-driver-dkms deb is removed, and on the real tree a missing pin or a failed
+# stage is fatal (with or without --strict). --from trees (fixtures) have no store pins and get no NPU deb.
+NPU_DKMS_DEB="cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz6_all.deb"
 NPU_DKMS_PINNED=0
-if [ "$ASSETS" = "$REPO/assets" ] && [ -x "$REPO/build/stage-build-inputs.sh" ] \
-   && awk -F'\t' -v n="assets/cix-debs/$NPU_DKMS_DEB" '$1=="arm64" && $2==n {f=1} END{exit !f}' "$REPO/manifests/build-inputs.tsv" 2>/dev/null; then
-    if bash "$REPO/build/stage-build-inputs.sh" --arch arm64 --only "assets/cix-debs/$NPU_DKMS_DEB"; then
-        log "  cix-npu-driver-dkms +ncz3 staged from the pinned build-inputs store (SDK rebuild not needed)"
-        NPU_DKMS_PINNED=1
-    else
-        warn "pinned cix-npu-driver-dkms +ncz3 could not be staged from the build-inputs store (output above)"
-        missing=$((missing+1))
+for old in "$ASSETS/cix-debs"/cix-npu-driver-dkms_*.deb; do
+    [ -e "$old" ] && [ "$(basename "$old")" != "$NPU_DKMS_DEB" ] || continue
+    log "  removing superseded $(basename "$old")"
+    rm -f "$old"
+done
+if [ "$ASSETS" = "$REPO/assets" ]; then
+    if ! awk -F'\t' -v n="assets/cix-debs/$NPU_DKMS_DEB" '$1=="arm64" && $2==n {f=1} END{exit !f}' "$REPO/manifests/build-inputs.tsv"; then
+        err "manifests/build-inputs.tsv has no arm64 pin for $NPU_DKMS_DEB"
+        exit 1
     fi
+    if ! bash "$REPO/build/stage-build-inputs.sh" --arch arm64 --only "assets/cix-debs/$NPU_DKMS_DEB"; then
+        err "pinned $NPU_DKMS_DEB could not be staged from the build-inputs store (output above)"
+        exit 1
+    fi
+    log "  cix-npu-driver-dkms staged from the pinned build-inputs store"
+    NPU_DKMS_PINNED=1
 fi
 
 # Every SDK-derived output already staged (the matched-stack debs from the r200 copy, the NPU DKMS deb from the
@@ -359,51 +365,6 @@ else
             fi
         done
 
-        # cix-npu-driver-dkms: take the SDK's 6.2.0-cixdeb13-260714, apply
-        # packaging/cix-npu-driver-dkms-6.2.0/patches/* in order, bump Version
-        # to +ncz3. dpkg-deb --build needs the staged dir to be writable.
-        out="$ASSETS/cix-debs/cix-npu-driver-dkms_6.2.0-cixdeb13-260714+ncz3_arm64.deb"
-        npu_dkms_src="$SDK_DIR/cix-npu-driver-dkms_6.2.0-cixdeb13-260714_arm64.deb"
-        if [ -f "$npu_dkms_src" ]; then
-            if [ -s "$out" ]; then
-                log "  cix-npu-driver-dkms +ncz3 already present ($(du -h "$out" | cut -f1)) -- skipping rebuild"
-            elif [ -d "$NPU_DKMS_PATCH_DIR" ]; then
-                log "  rebuilding cix-npu-driver-dkms 6.2.0-cixdeb13-260714+ncz3 from SDK + patches/"
-                stage=$(mktemp -d)
-                dpkg-deb -R "$npu_dkms_src" "$stage"
-                # Patch the extracted source tree (the patches were produced
-                # against cixtech/cix_opensource__npu_driver cix_mainline_dev
-                # with paths driver/armchina-npu/...; -p2 strips the leading
-                # driver/, matches /usr/src/aipu-6.2.0/armchina-npu/).
-                for p in "$NPU_DKMS_PATCH_DIR"/*.patch; do
-                    [ -e "$p" ] || continue
-                    log "    applying $(basename "$p")"
-                    if ! ( cd "$stage/usr/src/aipu-6.2.0" \
-                           && patch -p2 --forward < "$p" ) >/dev/null; then
-                        err "patch failed: $(basename "$p")"
-                        err "  (the NCZ source-of-truth patches must apply cleanly;"
-                        err "   if upstream changed, refresh packaging/cix-npu-driver-dkms-6.2.0/patches/)"
-                        rm -rf "$stage"
-                        missing=$((missing+1))
-                        break
-                    fi
-                done
-                # Bump the deb version to +ncz3. The DKMS module stays aipu/6.2.0.
-                sed -i 's/^Version: .*/Version: 6.2.0-cixdeb13-260714+ncz3/' \
-                    "$stage/DEBIAN/control"
-                dpkg-deb --root-owner-group -Zxz -b "$stage" "$out"
-                log "    staged $(basename "$out")"
-                rm -rf "$stage"
-            else
-                warn "patch dir not found: $NPU_DKMS_PATCH_DIR"
-                warn "  staging the unpatched SDK 6.2.0-cixdeb13-260714 instead"
-                cp -an "$npu_dkms_src" "$ASSETS/cix-debs/"
-                missing=$((missing+1))
-            fi
-        else
-            warn "expected cix-npu-driver-dkms_6.2.0-cixdeb13-260714 not in SDK tarball"
-            missing=$((missing+1))
-        fi
         reached=$((reached+1))
     fi
 fi

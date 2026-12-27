@@ -1,0 +1,287 @@
+{
+ "artworks": {
+  "binary-cyg": {
+   "canvas": "3840x2160",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=binary --preset=binary --palette=cygnus --flyby=equatorial --lens=1.5",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "binary-cyg-3840x2160.png",
+   "master_sha256": "98c855e502d1a8c427e0eb800a47ab53f348dd45a024b25d1a5f95533c38527e",
+   "palette": "cygnus",
+   "preset": "binary",
+   "scene": "binary",
+   "seed": 7
+  },
+  "binary-spiral": {
+   "canvas": "3840x2160",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=binary --preset=binary --palette=cygnus",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "new-binary-spiral-3840x2160.png",
+   "master_sha256": "083378cb5bc4da4e5f8ad6a4f03cfbc7707272a0ef515f2602b58a13e42eb739",
+   "palette": "cygnus",
+   "preset": "binary",
+   "scene": "binary",
+   "seed": 7
+  },
+  "blazar": {
+   "canvas": "3840x2160",
+   "capture_time_s": 34.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=34 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=quasar --preset=blazar --inclination=65 --distance-min=60 --distance-max=60",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "new-blazar-3840x2160.png",
+   "master_sha256": "4b36ab2407e6b975058fd99f64a041f738bee932ff541ab7ba7e4f5c698204bb",
+   "palette": "thermal",
+   "preset": "blazar",
+   "scene": "quasar",
+   "seed": 7
+  },
+  "cygnus-a": {
+   "canvas": "5120x2880",
+   "capture_time_s": 1.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=5120x2880 --capture-supersample=2 --capture-at=1 --seed=7 --scene=galaxy-zoom --palette=cygnus --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --stars=off --galaxy-object=cygnus-a --lens=.68 --exposure=1.2",
+   "composite": {
+    "method": "Star sky with its 97th percentile level per channel subtracted, masked where the galaxy is bright, screened onto the galaxy render.",
+    "sky_command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=1 --seed=15 --scene=galaxy-zoom --palette=cygnus --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --galaxy-object=off --lens=2.6 --star-density=3 --sky-extras=off --nebula=off"
+   },
+   "crop": [
+    525,
+    425,
+    4365,
+    2585
+   ],
+   "engine_branch": "hv/la-bh-galaxy-astra-preview-20261223",
+   "engine_commit": "ca64309920bad58ad7edb770431c124eee906a19",
+   "master": "cygnus-a-3840x2160.png",
+   "master_sha256": "8450b4becde95cf22ae633acfb467faea83bcd8f63af9a6300c536348fd7b1c7",
+   "palette": "cygnus",
+   "preset": "-",
+   "scene": "galaxy-zoom",
+   "seed": 7
+  },
+  "hero-edge-on": {
+   "canvas": "7680x4320",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=7680x4320 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --mass=off --infall=off --flightcam=off --flyby=orbit --palette=cygnus --inclination=6 --distance-min=6 --distance-max=6 --disk-outer=30 --jet=1 --debris=off",
+   "crop": [
+    307,
+    691,
+    4147,
+    2851
+   ],
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "hero-edge-on-3840x2160.png",
+   "master_sha256": "9e3fed98a81dbd8df11248f1d02339c0a61ebb04b895ea8e7b3cf4db25fa5a20",
+   "palette": "cygnus",
+   "preset": "-",
+   "scene": "single",
+   "seed": 7
+  },
+  "hero-reveal-64ss": {
+   "canvas": "7680x4320",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=7680x4320 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --mass=off --infall=off --flightcam=off --flyby=orbit --palette=cygnus --inclination=52 --distance-min=10 --distance-max=10 --disk-outer=14 --debris=off",
+   "crop": [
+    0,
+    864,
+    3840,
+    3024
+   ],
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "hero-reveal-3840x2160.png",
+   "master_sha256": "f0ba547ea533fd4173f3e126eebba3a9e82dc0bff01b3b00ae8feab2428f0abf",
+   "palette": "cygnus",
+   "preset": "-",
+   "scene": "single",
+   "seed": 7
+  },
+  "merger-cyg": {
+   "canvas": "3840x2160",
+   "capture_time_s": 70.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=70 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=merger --preset=merger --palette=cygnus --lens=1.5",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "merger-cyg-3840x2160.png",
+   "master_sha256": "287cfa14af3325261bb7cb72b2280e9263974d5f42f9cd748e9464b736b6c2c2",
+   "palette": "cygnus",
+   "preset": "merger",
+   "scene": "merger",
+   "seed": 7
+  },
+  "single-cyg": {
+   "canvas": "4800x2704",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=4800x2704 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --mass=off --infall=off --flightcam=off --flyby=orbit --palette=cygnus --inclination=12 --distance-min=7.2 --distance-max=7.2 --disk-outer=22 --jet=1 --debris=off --spin-direction=retrograde --exposure=0.85",
+   "crop": [
+    787,
+    173,
+    4627,
+    2333
+   ],
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "single-cyg-3840x2160.png",
+   "master_sha256": "c0f56484f79ca5c1b859be860a21a86ebade0a7c2a7aca55b4c52984a586680a",
+   "palette": "cygnus",
+   "preset": "-",
+   "scene": "single",
+   "seed": 7
+  },
+  "single-eht": {
+   "canvas": "3840x2160",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --mass=off --infall=off --flightcam=off --flyby=orbit --palette=eht --inclination=18 --distance-min=14 --distance-max=14 --disk-outer=30 --jet=1 --debris=off --exposure=0.62",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "single-eht-3840x2160.png",
+   "master_sha256": "c75c982821ff188335106af4906b1ee59ce01cf5e1d5b1207988fad9e8124c0d",
+   "palette": "eht",
+   "preset": "-",
+   "scene": "single",
+   "seed": 7
+  },
+  "single-kipthorne": {
+   "canvas": "4800x2704",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=4800x2704 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --mass=off --infall=off --flightcam=off --flyby=orbit --palette=kipthorne --inclination=45 --distance-min=16 --distance-max=16 --disk-outer=9 --jet=1 --debris=off",
+   "crop": [
+    173,
+    173,
+    4013,
+    2333
+   ],
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "single-kipthorne-3840x2160.png",
+   "master_sha256": "8d85c8cc4e4b540245df847abd4f1df4b7312931797b7d8a2f3836a0fed8ba76",
+   "palette": "kipthorne",
+   "preset": "-",
+   "scene": "single",
+   "seed": 7
+  },
+  "single-singularity": {
+   "canvas": "4800x2704",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=4800x2704 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --mass=off --infall=off --flightcam=off --flyby=orbit --palette=singularity --inclination=20 --distance-min=11 --distance-max=11 --disk-outer=18 --debris=off",
+   "crop": [
+    787,
+    54,
+    4627,
+    2214
+   ],
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "single-singularity-3840x2160.png",
+   "master_sha256": "e26568591f3789997000ea8d7d348346b7264a567d546ade9d660c657a03845d",
+   "palette": "singularity",
+   "preset": "-",
+   "scene": "single",
+   "seed": 7
+  },
+  "single-whitehole": {
+   "canvas": "3840x2160",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --mass=off --infall=off --flightcam=off --flyby=orbit --palette=whitehole --inclination=40 --distance-min=9 --distance-max=9 --disk-outer=16 --jet=1 --debris=off",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "single-whitehole-3840x2160.png",
+   "master_sha256": "f7d3f600d3eb11c81dc3a2d3c4b810cb64cba9f2dcf394e16893c83e49833a88",
+   "palette": "whitehole",
+   "preset": "-",
+   "scene": "single",
+   "seed": 7
+  },
+  "tde-cyg": {
+   "canvas": "3840x2160",
+   "capture_time_s": 22.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=22 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=tidal-disruption --preset=tidal-disruption --palette=cygnus --lens=1.6",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "tde-cyg-3840x2160.png",
+   "master_sha256": "4963e1679141fe3f40409077d1a8fe80ee1d406787fa65defdb645bd73aa3cd4",
+   "palette": "cygnus",
+   "preset": "tidal-disruption",
+   "scene": "tidal-disruption",
+   "seed": 7
+  },
+  "thick-torus": {
+   "canvas": "3840x2160",
+   "capture_time_s": 20.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=20 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=single --preset=thick-torus --lens=1.5",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "new-thick-torus-3840x2160.png",
+   "master_sha256": "0f6b90f5d2f3371f0b8afc12123a51b18d17c203f9ddfbd9da09c4527781fafd",
+   "palette": "eht",
+   "preset": "thick-torus",
+   "scene": "single",
+   "seed": 7
+  },
+  "three-cyg": {
+   "canvas": "5376x3024",
+   "capture_time_s": 33.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=5376x3024 --capture-supersample=2 --capture-at=33 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=three-body --preset=three-body --palette=cygnus --lens=2.6",
+   "crop": [
+    0,
+    191,
+    3840,
+    2351
+   ],
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "three-cyg-3840x2160.png",
+   "master_sha256": "fa26a6cf81d613522260ba86e7ad3fa9e02a1fbc3391e9f69adfaadc366ec591",
+   "palette": "cygnus",
+   "preset": "three-body",
+   "scene": "three-body",
+   "seed": 7
+  },
+  "ton618-above": {
+   "canvas": "3840x2160",
+   "capture_time_s": 34.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=3840x2160 --capture-supersample=2 --capture-at=34 --seed=7 --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --scene=quasar --preset=ton-618 --inclination=75 --distance-min=40 --distance-max=40",
+   "crop": null,
+   "engine_branch": "hv/la-bh-quasar-ton618-20261222",
+   "engine_commit": "1ea827b4251a4075820c1af711ea3e78ac754580",
+   "master": "new-ton618-above-3840x2160.png",
+   "master_sha256": "875eecc9187ad838bbfda36feb652a644a84bda00abe5b67c89c59f0ebb37069",
+   "palette": "thermal",
+   "preset": "ton-618",
+   "scene": "quasar",
+   "seed": 7
+  },
+  "ton618-jet": {
+   "canvas": "5120x2880",
+   "capture_time_s": 25.0,
+   "command": "NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong blackhole_gles3 --capture-size=5120x2880 --capture-supersample=2 --capture-at=25 --seed=7 --scene=galaxy-zoom --palette=cygnus --data-screen=false --telemetry=false --caption=off --facts=false --scale-reference=false --promo=false --star-density=3 --galaxy-object=ton-618",
+   "crop": [
+    333,
+    317,
+    4173,
+    2477
+   ],
+   "engine_branch": "hv/la-bh-galaxy-astra-preview-20261223",
+   "engine_commit": "ca64309920bad58ad7edb770431c124eee906a19",
+   "master": "ton618-jet-3840x2160.png",
+   "master_sha256": "558d749b5cc1317748c2e2986a4cc751db9a5d7f65d59dfa9fd22fccebb1764a",
+   "palette": "cygnus",
+   "preset": "-",
+   "scene": "galaxy-zoom",
+   "seed": 7
+  }
+ },
+ "note": "Render data per artwork id (not part of the ArtistPack 0.1 schema, not installed). Engine: ncz-screensavers blackhole_gles3, NCZ_BLACKHOLE_QUALITY=full NCZ_GPU_CLASS=strong, empty XDG_CONFIG_HOME, headless, 2x2 supersample. A crop is the 3840x2160 window of a larger canvas."
+}

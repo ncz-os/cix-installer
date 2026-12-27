@@ -756,6 +756,7 @@ mkfix
 # --- 3b. plan reuse with matching stamps on the fixture --------------------
 LD="$SCRATCH/layers"; mkdir -p "$LD"
 : > "$LD/base.squashfs"; : > "$LD/desktop.squashfs"; : > "$LD/desktop-hotfix.squashfs"
+: > "$LD/desktop.overlay-manifest"; : > "$LD/desktop-hotfix.overlay-manifest"
 python3 -I "$LP" write-stamps --arch amd64 --layers-dir "$LD" --root "$FIX" --pin "$FIX/manifests/base.pin" >/dev/null
 plan_decisions() { python3 -I "$LP" plan --arch amd64 --mode "$1" --layers-dir "$LD" --root "$FIX" --pin "$FIX/manifests/base.pin" "${@:2}" 2>/dev/null \
     | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["layers"]["base"],d["layers"]["desktop"],d["layers"]["hotfix"])'; }
@@ -779,6 +780,7 @@ arch="$1"; run_dir="$2"; log="$3"; shift 3
 mkdir -p "$run_dir"
 echo "fake build arch=$arch args=$*" > "$run_dir/out.txt"
 echo "fake: arch=$arch OK" >> "$log"
+echo "NCZ verified $arch $NCZ_VARIANT $NCZ_EXPECT_RELEASE"
 sleep 0.2
 if [ "$arch" = amd64 ] && [ -n "${NCZ_TEST_FAIL_AMD64:-}" ]; then exit 7; fi
 exit 0

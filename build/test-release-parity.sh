@@ -529,7 +529,21 @@ check "no tokens in output" '! grep -qF "$GH_TOK" <<<"$out" && ! grep -qF "$GL_T
 check "downloads are anonymous" '! grep -E "^GET https://(github.test|gitlab.test/ncz-os|raw.github.test)" "$MOCK_LOG" | grep >/dev/null -v "auth=anon"'
 cp "$MOCK_STATE" "$T/good.json"
 
+# 5b. --no-retire: the older release, its link and its package all survive
+reset_state
+jq '.gl.packages += [{"id": 78, "name": "ncz-os-image-common", "version": "26.10-preview1", "package_type": "generic", "created_at": "2026-08-27T23:40:00Z", "files": []}]
+    | .gl.releases["v2026.08.27-v14"].links = [{"id": 901, "name": "SHA256SUMS", "url": "https://gitlab.test/api/v4/projects/4242/packages/generic/ncz-os-image-common/26.10-preview1/SHA256SUMS", "direct_asset_path": "/SHA256SUMS"}]' \
+  "$MOCK_STATE" > "$T/keep.json" && cp "$T/keep.json" "$MOCK_STATE"
+out=$(bash "$SYNC" --dir "$REL" --tag "$TAG" --no-retire --apply "${gated[@]}" 2>&1); rc=$?; keep sync-no-retire "$out"
+check "no-retire apply exits 0" '[ "$rc" -eq 0 ]' || echo "$out"
+check "no-retire keeps every GitHub release" '[ "$(st ".gh.releases | length")" -eq 4 ]'
+check "no-retire keeps every GitLab release" '[ "$(st ".gl.releases | keys | length")" -eq 3 ]'
+check "no-retire keeps the older package and its link" '[ "$(st "[.gl.packages[] | select(.id==78)] | length")" -eq 1 ] && [ "$(st ".gl.releases[\"v2026.08.27-v14\"].links | length")" -eq 1 ]'
+check "no-retire sends no DELETE for packages or releases" '! grep -qE "^DELETE .*/(packages/[0-9]+|releases/)" "$MOCK_LOG"'
+
 # 6. parity on the good state, anonymous and quick
+reset_state
+cp "$T/good.json" "$MOCK_STATE"
 : > "$MOCK_LOG"
 out=$(TEST_GH_TOKEN="" TEST_GL_TOKEN="" bash "$CHECK" --tag "$TAG" "${CK[@]}" --release-dir "$REL" --expect-prerelease yes 2>&1); rc=$?
 check "anonymous full parity passes" '[ "$rc" -eq 0 ]' || echo "$out"

@@ -1,0 +1,38 @@
+From f49e188bd764fbe9ec4fdba4230ddd642e7f62ba Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 25 Nov 2026 12:00:00 -0500
+Subject: [PATCH] feat: add an animated icons switch to desktop settings
+---
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index d9f2ccc..3801f4d 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -1206,6 +1206,14 @@ namespace Singularity {
+             });
+             app_group.add_row(icons_row);
+ 
++            if (settings.settings_schema.has_key("animated-icons")) {
++                var animated_icons_row = new SwitchRow(_("Animated Icons"), _("Play short motions in app and desktop icons"), settings.get_boolean("animated-icons"));
++                animated_icons_row.switch_btn.notify["active"].connect(() => {
++                    settings.set_boolean("animated-icons", animated_icons_row.switch_btn.active);
++                });
++                app_group.add_row(animated_icons_row);
++            }
++
+             var panel_group = new PreferencesGroup(_("Top Panel"));
+             var battery_pct_row = new SwitchRow(_("Show Battery Percentage"), _("Display the charge percentage next to the battery icon"), settings.get_boolean("show-battery-percentage"));
+             battery_pct_row.switch_btn.notify["active"].connect(() => {
+diff --git a/tests/dev.sinty.desktop.gschema.xml b/tests/dev.sinty.desktop.gschema.xml
+index 0a5dfa5..4ce9143 100644
+--- a/tests/dev.sinty.desktop.gschema.xml
++++ b/tests/dev.sinty.desktop.gschema.xml
+@@ -18,6 +18,7 @@
+     <key name="wallpaper-rotation-min-height" type="i"><range min="1" max="16384"/><default>720</default></key>
+     <key name="wallpaper-rotation-match-aspect" type="b"><default>false</default></key>
+     <key name="wallpaper-rotation-favor-favorites" type="b"><default>true</default></key>
++    <key name="animated-icons" type="b"><default>true</default></key>
+     <key name="form-factor" type="s">
+       <choices>
+         <choice value="auto"/>
+-- 
+2.44.0

@@ -82,9 +82,10 @@ $CREDITS
         BLURB="NCZ-OS 26.10 Cygnus wallpaper set (default)"
         HOMEPAGE="https://gitlab.com/ncz-os/cix-installer"
         CREDITS="  NCZ-OS: https://gitlab.com/ncz-os/cix-installer"
-        LONG=" Twelve 4K wallpapers of the NCZ-OS 26.10 Cygnus release: the edge-on
- and reveal hero pieces plus ten black hole, merger, tidal disruption and
- white hole studies rendered around the Cygnus theme.
+        LONG=" Eighteen 4K wallpapers of the NCZ-OS 26.10 Cygnus release: black holes,
+ quasars, binaries, a merger, a tidal disruption, a white hole study and a
+ radio galaxy, rendered with the NCZ Black Hole engine in the Cygnus and other
+ palettes.
  .
  This is the default Artist Pack: the desktop wallpaper and the wallpaper
  rotator start from it. Installing it adds them to the NCZ wallpaper
@@ -212,12 +213,15 @@ fi
 # Installed-Size from `du -sk` (allocated blocks, so ext4 and btrfs differ), the
 # root directory kept mktemp's 0700 and the manifests came from a home-directory
 # checkout. That is how one cygnus-2610 1.1 ended up with two hashes.
-VERSION="${NCZ_WALLPAPER_PACK_VERSION:-1.2}"
+VERSION="${NCZ_WALLPAPER_PACK_VERSION:-1.5}"
 # Fixed mtime epoch per VERSION (never the caller's SOURCE_DATE_EPOCH, which an
 # image build derives from its own pin): a new VERSION needs its own row here.
 case "${NCZ_WALLPAPER_EPOCH:-}" in
     '') case "$VERSION" in
             1.2) WALLPAPER_EPOCH=1791921600 ;;   # 2026-10-13T20:00:00Z
+            1.3) WALLPAPER_EPOCH=1797998400 ;;   # 2026-12-23T04:00:00Z
+            1.4) WALLPAPER_EPOCH=1798027200 ;;   # 2026-12-23T12:00:00Z
+            1.5) WALLPAPER_EPOCH=1798070400 ;;   # 2026-12-24T00:00:00Z
             *) echo "ERROR: no mtime epoch for $VERSION: add one in $0 (or set NCZ_WALLPAPER_EPOCH)" >&2; exit 1 ;;
         esac ;;
     *[!0-9]*) echo "ERROR: NCZ_WALLPAPER_EPOCH must be an integer" >&2; exit 1 ;;

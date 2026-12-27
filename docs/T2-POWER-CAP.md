@@ -170,6 +170,34 @@ carries trailing blanks (`APPLE SSD AP0512N    `); the `APPLE SSD*` glob
 matches it. The rule is harmless on kernels that already default to 128 and
 on non-Apple drives (e.g., Sandisk GX 7100 remains faster at 512).
 
+## System sleep is off
+
+Suspend to RAM does not resume reliably on these Macs with the shipped
+kernels: on a MacBookPro16,1 with 7.3.10-t2-ncz (2026-12-22) the machine did
+not come back and had to be powered off. The hook therefore turns system sleep
+off on every Apple T2 Mac at install time, before the RAPL checks:
+
+- `/etc/systemd/sleep.conf.d/10-ncz-t2-no-sleep.conf` sets `AllowSuspend`,
+  `AllowHibernation`, `AllowSuspendThenHibernate` and `AllowHybridSleep` to
+  `no`, so logind reports that the machine cannot suspend and desktop menus do
+  not offer it.
+- `/etc/systemd/logind.conf.d/10-ncz-t2-no-sleep.conf` makes the lid lock the
+  session and ignores the suspend and hibernate keys and the idle action.
+- `sleep.target`, `suspend.target`, `hibernate.target`, `hybrid-sleep.target`
+  and `suspend-then-hibernate.target` are masked.
+
+To allow sleep on one machine, create `/etc/ncz/t2-allow-sleep` (the hook then
+leaves the settings alone), remove the two `10-ncz-t2-no-sleep.conf` files and
+the five masks in `/etc/systemd/system`, and reboot.
+
+Systems installed from an earlier image get the same settings from the package
+`ncz-t2-sleep`, which the amd64 kernel metapackages recommend. It acts only on a Mac
+with a T2 model identifier and a T2 bridge device, and it keeps files, units and masks
+that were changed locally. It also sets `SuspendState=mem` and `MemorySleepMode=deep`,
+so a suspend that is allowed again is S3 or fails, never suspend-to-idle.
+`ncz-t2-sleep allow` and `ncz-t2-sleep block` switch the policy, `ncz-t2-sleep status`
+shows it, and removing the package takes its settings back.
+
 ## Verification
 
 `build/test-t2-power-cap.sh` (58 assertions) runs the hook and helper against a

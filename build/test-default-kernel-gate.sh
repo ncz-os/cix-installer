@@ -78,6 +78,7 @@ mkfixture() {
     local d="$1" arch="$2" stable
     mkdir -p "$d/build/lib" "$d/assets/kernel/amd64-stable" "$d/assets/kernel/amd64-next" "$d/assets/kernel/installer" "$d/assets/kernel/recovery"
     cp "$GATE" "$d/build/check-default-kernel.sh"
+    cp "$ROOT/build/lib/gate-boot-evidence.sh" "$d/build/lib/"
     cp "$ROOT/build/lib/kernel-lines.sh" "$d/build/lib/kernel-lines.sh"
     cp "$ROOT/build/verify-kernel-default-policy.sh" "$d/build/verify-kernel-default-policy.sh"
     cp "$ROOT/build/check-kernel-lifecycle.py" "$d/build/check-kernel-lifecycle.py"
@@ -126,7 +127,7 @@ PY
 mkevidence() {
     local d="$1" banner="$2" record="$3"
     mkdir -p "$d/kvm-gate"
-    printf '[    0.000000] Linux version %s (builder@host) #1 SMP\n' "$banner" > "$d/kvm-gate/serial.log"
+    printf '[    0.000000] Linux version %s (builder@host) #1 SMP\n' "$banner" > "$d/kvm-gate/boot.log"
     case "$record" in
         sha) printf '    installer kernel /linux is the pinned stable build (%s): %s\n' "$STABLE_AMD64" "$SHA_STABLE" > "$d/kvm-gate/install.log" ;;
         kver) printf 'install: installer kernel /cdrom/casper/linux is the pinned %s build (sha256 verified)\n' "$STABLE_AMD64" > "$d/kvm-gate/install.log" ;;
@@ -162,10 +163,10 @@ d="$WORK/good-arm64"; mkfixture "$d" arm64
 r="$WORK/run-good-arm64"; mkevidence "$r" "$STABLE_ARM64" kver-arm64
 run_case "good server arm64 matrix passes" 0 --arch arm64 --run-dir "$r" --flavour server
 
-# 2b. The extra entry booting is legitimate too (both lines ship).
+# 2b. Booting only the extra entry cannot prove the default boot.
 d="$WORK/extra-entry"; mkfixture "$d" amd64
 r="$WORK/run-extra"; mkevidence "$r" "$STABLE_AMD64" sha
-run_case "extra-entry (stable) boot on desktop is within the matrix" 0 --arch amd64 --run-dir "$r" --flavour desktop
+run_case "an alternate alone cannot prove the default" 1 --arch amd64 --run-dir "$r" --flavour desktop
 
 # 3. FAIL: a foreign/retired kernel booted.
 d="$WORK/foreign"; mkfixture "$d" amd64
@@ -257,7 +258,7 @@ run_case "target-logs evidence is discovered (foreign kernel caught)" 1 --arch a
 r="$WORK/run-options"; mkdir -p "$r/kvm-gate-options/server-standard"
 printf '[    0.000000] Linux version %s (builder@host) #1 SMP\n' "$NEXT_AMD64" > "$r/kvm-gate-options/server-standard/serial.log"
 printf 'install: installer kernel /cdrom/casper/vmlinuz is the pinned build (%s)\n' "$SHA_STABLE" > "$r/kvm-gate-options/server-standard/install.log"
-run_case "kvm-gate-options evidence is discovered (clean matrix passes)" 0 --arch amd64 --run-dir "$r"
+run_case "options and installer evidence alone fail" 1 --arch amd64 --run-dir "$r"
 
 say ""
 say "RESULT: $PASS passed, $FAILED failed"

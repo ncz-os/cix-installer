@@ -21,6 +21,9 @@
 #   - a resolve_btfids failure is explained in the log.
 # Plus: the three copies are identical and every caller treats 3 as fatal.
 set -u
+# These cases depend on make's own exit status and stop rules; do not inherit -i
+# or -k from a `make -i parity` run.
+unset MAKEFLAGS MFLAGS MAKELEVEL
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/test-prepare-pristine.XXXXXX")"

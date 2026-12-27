@@ -577,23 +577,21 @@ ncz_layout_check_rescue() {
         return 0
     fi
     _rescue=0
-    if command -v "${NCZ_BLKID:-blkid}" >/dev/null 2>&1; then
-        # blkid -L NCZRESCUE may list several devices (multiple partitions with
-        # the same label). The loop reads every line and checks each one,
-        # stopping at the first that qualifies.
-        while IFS= read -r _dev; do
-            [ -n "$_dev" ] || continue
-            [ "$_rescue" = 1 ] && break
-            _type=$(${NCZ_BLKID:-blkid} -s TYPE -o value "$_dev" 2>/dev/null || true)
-            _size=$(${NCZ_BLOCKDEV:-blockdev} --getsize64 "$_dev" 2>/dev/null || echo 0)
+    _dev=$(cat "${NCZ_TMP:-/tmp}/ncz-rescue-device" 2>/dev/null || :)
+    case "$_dev" in
+        /dev/?*)
+            # Refresh only the recorded partition after partman formats it.
+            _udev=${NCZ_UDEVADM:-udevadm}
+            "$_udev" trigger --action=change --settle --sysname-match="${_dev##*/}" &&
+                _props=$("$_udev" info -q property -n "$_dev") || _props=
+            _size=$(${NCZ_BLOCKDEV:-blockdev} --getsize64 "$_dev" 2>/dev/null) || _size=0
             case "$_size" in ''|*[!0-9]*) _size=0 ;; esac
-            [ "$_type" = ext4 ] || continue
-            [ "$_size" -ge 4096000000 ] || continue
-            _rescue=1
-        done <<EOF
-$("${NCZ_BLKID:-blkid}" -L NCZRESCUE 2>/dev/null || true)
-EOF
-    fi
+            if [ "$_size" -ge 4096000000 ] &&
+                printf '%s\n' "$_props" | grep -qx ID_FS_TYPE=ext4 &&
+                printf '%s\n' "$_props" | grep -qx ID_FS_LABEL=NCZRESCUE; then
+                _rescue=1
+            fi ;;
+    esac
     if [ "$_rescue" != 1 ]; then
         _ncz_out "rescue partition selected: an ext4 NCZRESCUE partition of at least 4096 MB is required"
     fi
@@ -652,6 +650,70 @@ $(_ncz_mount_records)
 EOF
     return 0
 }
+
+# Read the pending table through partman's parted_server, including
+# partitions that do not have a kernel device or filesystem yet.
+ncz_proposed_layout() (
+    set +u
+    . "${NCZ_PARTMAN_LIB:-/lib/partman/lib/base.sh}" || exit 1
+    tmp=${NCZ_TMP:-/tmp}
+    media=$(cat "$tmp/ncz-media-disk") || exit 1
+    case "$media" in /dev/?*) ;; *) exit 1 ;; esac
+    chosen=$(cat "$tmp/ncz-target-disk" 2>/dev/null || :)
+    LAYOUT_FINDINGS=0
+    seen='|'
+    root= esp= rescue= target=
+    for dir in "${DEVICES:-/var/lib/partman/devices}"/*; do
+        [ -f "$dir/device" ] || continue
+        cd "$dir" || exit 1
+        disk=$(cat device) || exit 1
+        if [ "$disk" = "$media" ] && [ -e commit ]; then _ncz_out "installer medium has pending changes"; fi
+        open_dialog PARTITIONS || exit 1
+        while { read_line num id size type fs path name; [ -n "$id" ]; }; do
+            [ -s "$id/method" ] || continue
+            method=$(cat "$id/method")
+            case "$method" in keep|dont_use) [ -s "$id/mountpoint" ] || continue ;; esac
+            case "$disk" in /dev/?*) ;; *) _ncz_out "unknown disk"; continue ;; esac
+            if [ "$disk" = "$media" ]; then _ncz_out "installer medium cannot be used"; continue; fi
+            mp=$(cat "$id/mountpoint" 2>/dev/null || :)
+            fmt=$(cat "$id/filesystem" 2>/dev/null || cat "$id/acting_filesystem" 2>/dev/null || echo "$fs")
+            label=$(cat "$id/label" 2>/dev/null || :)
+            if [ "$method" = efi ]; then mp=/boot/efi; fmt=vfat; fi
+            if [ -n "$mp" ]; then
+                case "$mp" in /ncz-online|/ncz-online/*) _ncz_out "reserved installer path $mp" ;; /*) ;; *) _ncz_out "invalid mount point $mp" ;; esac
+                case "$seen" in *"|$mp|"*) _ncz_out "duplicate mount point $mp" ;; esac
+                seen="$seen$mp|"
+            fi
+            case "$mp" in
+                /)
+                    [ "$method" = format ] && [ -f "$id/format" ] || _ncz_out "root must be formatted"
+                    case "$fmt" in ext4|btrfs) ;; *) _ncz_out "root requires ext4 or btrfs" ;; esac
+                    root=$path; target=$disk ;;
+                /boot/efi)
+                    [ "$fmt" = vfat ] && [ "$size" -ge 536870912 ] || _ncz_out "invalid EFI System Partition"
+                    esp=$disk ;;
+                '')
+                    [ "$label" = NCZRESCUE ] || continue
+                    [ -z "$rescue" ] && [ "$method" = format ] && [ -f "$id/format" ] &&
+                        [ "$fmt" = ext4 ] && [ "$size" -ge 4096000000 ] || _ncz_out "invalid rescue partition"
+                    rescue=$path; rescue_disk=$disk ;;
+            esac
+        done
+        close_dialog || exit 1
+    done
+    [ -n "$root" ] && [ "${chosen:-$target}" = "$target" ] || _ncz_out "assign / on the target disk"
+    if ncz_layout_need_esp; then [ "$esp" = "$target" ] || _ncz_out "assign an ESP on the target disk"; fi
+    want=0
+    if ncz_layout_want_rescue; then
+        want=1
+        [ -n "$rescue" ] && [ "$rescue_disk" = "$target" ] || _ncz_out "assign NCZRESCUE on the target disk"
+    fi
+    [ "$LAYOUT_FINDINGS" = 0 ] || exit 1
+    printf '%s\n' "$root" > "$tmp/ncz-root-device" &&
+    printf '%s\n' "$target" > "$tmp/ncz-target-disk" &&
+    printf '%s\n' "$rescue" > "$tmp/ncz-rescue-device" &&
+    printf '%s\n' "$want" > "$tmp/ncz-want-rescue-partition"
+)
 
 # ncz_layout_rules TARGET -- run every rule against the current layout. Prints
 # one line per finding. Returns 0 when the layout is acceptable, 1 otherwise;

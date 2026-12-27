@@ -115,7 +115,7 @@ fi
 if command -v systemd-analyze >/dev/null 2>&1; then
     mkdir -p "$TMP/verify"
     printf '%s\n' "$UNIT_BODY" > "$TMP/verify/ncz-usb2-rescan.service"
-    SYSTEMD_LOG_LEVEL=warning systemd-analyze verify \
+    SYSTEMD_LOG_LEVEL=warning systemd-analyze verify --man=no \
         "$TMP/verify/ncz-usb2-rescan.service" >"$TMP/verify/out" 2>&1 || true
     # ExecStart is created at install time; accept only that benign line.
     # verify also reports on unrelated units installed on the test host

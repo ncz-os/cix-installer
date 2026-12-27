@@ -1,0 +1,252 @@
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 23 Dec 2026 17:21:53 -0500
+Subject: [PATCH] fix: keep desktop settings saving after a wallpaper change
+
+GSettings never leaves delay mode: apply() writes the staged values, but
+the object keeps staging every later write. Choosing a wallpaper delayed
+the settings object the whole Desktop page uses, so later changes were
+only written by the next wallpaper click. The panel and dock layout
+editors and the wallpaper indicator had the same problem. Stage grouped
+writes on a separate, short-lived object instead.
+---
+diff --git a/meson.build b/meson.build
+index b3cc59ee8dd56a7daf0c0ea49718119081ab7e38..37e6c8d825e26857872142187c0624d81b3c1b92 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1142,7 +1142,11 @@ settings_safety_test = executable('settings-safety-test',
+   sources: ['src/core/settings_safety.vala', 'tests/settings_safety_test.vala'],
+   dependencies: [dependency('gobject-2.0'), dependency('gio-2.0')],
+ )
+-test('settings-safety', settings_safety_test)
++test('settings-safety', settings_safety_test,
++  depends: wallpaper_test_schema,
++  env: wallpaper_test_env)
++test('settings-batch', find_program('tests/settings_batch_test.sh'),
++  args: [meson.current_source_dir()])
+ 
+ break_reminder_test = executable('break-reminder-test',
+   sources: ['src/core/parental/break_reminder.vala', 'tests/break_reminder_test.vala'],
+diff --git a/src/components/dock/dock.vala b/src/components/dock/dock.vala
+index f02aa919f63233375665c31c5dac8ce0d6878ad1..97ef89a6e7833ebf7a683e5aff836f9711998c59 100644
+--- a/src/components/dock/dock.vala
++++ b/src/components/dock/dock.vala
+@@ -704,20 +704,20 @@ namespace Singularity {
+         private void save_bar_layout() {
+             if (bar_layout == null) return;
+             saving_bar_layout = true;
+-            _settings.delay();
+-            _settings.set_value(
++            var batch = SettingsSafety.begin_batch(_settings);
++            batch.set_value(
+                 "dock-layout-left",
+                 new GLib.Variant.strv(bar_layout.get_items(BarSection.LEFT))
+             );
+-            _settings.set_value(
++            batch.set_value(
+                 "dock-layout-center",
+                 new GLib.Variant.strv(bar_layout.get_items(BarSection.CENTER))
+             );
+-            _settings.set_value(
++            batch.set_value(
+                 "dock-layout-right",
+                 new GLib.Variant.strv(bar_layout.get_items(BarSection.RIGHT))
+             );
+-            _settings.apply();
++            batch.apply();
+             saving_bar_layout = false;
+             apply_bar_layout();
+         }
+diff --git a/src/components/panel/panel.vala b/src/components/panel/panel.vala
+index 1014bc29d8978608d2f16c700019691bfb97929e..111ff06b52bfc6e90fb617ad672525cab9a4fcf5 100644
+--- a/src/components/panel/panel.vala
++++ b/src/components/panel/panel.vala
+@@ -87,12 +87,12 @@ namespace Singularity {
+         private void navigate(string? path) {
+             if (path == null) return;
+             navigation_target = path;
+-            settings.delay();
+-            SettingsSafety.set_string(settings, "background-picture-uri",
++            var batch = SettingsSafety.begin_batch(settings);
++            SettingsSafety.set_string(batch, "background-picture-uri",
+                 File.new_for_path(path).get_uri());
+-            SettingsSafety.set_string(settings, "background-attribution-title", "");
+-            SettingsSafety.set_string(settings, "background-attribution-author", "");
+-            settings.apply();
++            SettingsSafety.set_string(batch, "background-attribution-title", "");
++            SettingsSafety.set_string(batch, "background-attribution-author", "");
++            batch.apply();
+             update_controls();
+         }
+ 
+@@ -1309,20 +1309,20 @@ namespace Singularity {
+         private void save_bar_layout() {
+             if (bar_layout == null) return;
+             saving_bar_layout = true;
+-            _settings.delay();
+-            _settings.set_value(
++            var batch = SettingsSafety.begin_batch(_settings);
++            batch.set_value(
+                 "panel-layout-left",
+                 new GLib.Variant.strv(bar_layout.get_items(BarSection.LEFT))
+             );
+-            _settings.set_value(
++            batch.set_value(
+                 "panel-layout-center",
+                 new GLib.Variant.strv(bar_layout.get_items(BarSection.CENTER))
+             );
+-            _settings.set_value(
++            batch.set_value(
+                 "panel-layout-right",
+                 new GLib.Variant.strv(bar_layout.get_items(BarSection.RIGHT))
+             );
+-            _settings.apply();
++            batch.apply();
+             saving_bar_layout = false;
+             apply_bar_layout();
+         }
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index aba6217720e7d9dc5de86f2208b30352dfcf2a23..2618fe3978479715b1fbcf7eaed4eb8693a0caaf 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -199,11 +199,11 @@ namespace Singularity {
+                 // rendering a visibly flickering sequence of mismatched
+                 // picture/attribution combinations before settling on the
+                 // final, correct state.
+-                settings.delay();
+-                settings.reset("background-picture-uri");
+-                SettingsSafety.set_string(settings, "background-attribution-title", "");
+-                SettingsSafety.set_string(settings, "background-attribution-author", "");
+-                settings.apply();
++                var batch = SettingsSafety.begin_batch(settings);
++                batch.reset("background-picture-uri");
++                SettingsSafety.set_string(batch, "background-attribution-title", "");
++                SettingsSafety.set_string(batch, "background-attribution-author", "");
++                batch.apply();
+                 update_preview();
+             });
+             header.append(reset_btn);
+@@ -2050,11 +2050,11 @@ namespace Singularity {
+             // with a different partially-updated combination, producing a
+             // visibly flickering/incorrect attribution overlay before it
+             // settled on the right text a couple of dconf round-trips later.
+-            settings.delay();
+-            SettingsSafety.set_string(settings, "background-picture-uri", uri);
+-            SettingsSafety.set_string(settings, "background-attribution-title", title);
+-            SettingsSafety.set_string(settings, "background-attribution-author", author);
+-            settings.apply();
++            var batch = SettingsSafety.begin_batch(settings);
++            SettingsSafety.set_string(batch, "background-picture-uri", uri);
++            SettingsSafety.set_string(batch, "background-attribution-title", title);
++            SettingsSafety.set_string(batch, "background-attribution-author", author);
++            batch.apply();
+             add_to_recent(uri);
+             update_preview();
+         }
+@@ -2271,12 +2271,12 @@ namespace Singularity {
+ 
+         private void reset_deleted_background(bool was_active) {
+             if (!was_active) return;
+-            settings.delay();
+-            settings.reset("background-picture-uri");
+-            SettingsSafety.set_string(settings, DynamicWallpaperController.DYNAMIC_KEY, "");
+-            SettingsSafety.set_string(settings, "background-attribution-title", "");
+-            SettingsSafety.set_string(settings, "background-attribution-author", "");
+-            settings.apply();
++            var batch = SettingsSafety.begin_batch(settings);
++            batch.reset("background-picture-uri");
++            SettingsSafety.set_string(batch, DynamicWallpaperController.DYNAMIC_KEY, "");
++            SettingsSafety.set_string(batch, "background-attribution-title", "");
++            SettingsSafety.set_string(batch, "background-attribution-author", "");
++            batch.apply();
+         }
+ 
+         private void delete_pack(WallpaperCollectionInfo collection) {
+diff --git a/src/core/settings_safety.vala b/src/core/settings_safety.vala
+index 9e9ffc863adb7f328660a59bb14b003bd7254522..79b5ebbd5006676ce75795f16ecc8416a0825950 100644
+--- a/src/core/settings_safety.vala
++++ b/src/core/settings_safety.vala
+@@ -20,4 +20,15 @@ namespace Singularity.SettingsSafety {
+     public bool set_strv(GLib.Settings settings, string key, string[] value) {
+         return accepts(settings, key) && settings.set_strv(key, value);
+     }
++
++    // Several keys that must reach the backend as one change are staged on the
++    // returned object and committed with its apply(). GSettings has no way out
++    // of delay mode: apply() writes the staged values but the object keeps
++    // staging every later write. So the caller's own long-lived object must
++    // never be delayed; use this separate, short-lived one instead.
++    public GLib.Settings begin_batch(GLib.Settings settings) {
++        var batch = new GLib.Settings.full(settings.settings_schema, settings.backend, settings.path);
++        batch.delay();
++        return batch;
++    }
+ }
+diff --git a/tests/dev.sinty.desktop.gschema.xml b/tests/dev.sinty.desktop.gschema.xml
+index 0a5dfa5a5c88bb7c0cffe5b7b97dddbfc247b23a..21c99af3287d01eeadcd0085296711375306f598 100644
+--- a/tests/dev.sinty.desktop.gschema.xml
++++ b/tests/dev.sinty.desktop.gschema.xml
+@@ -2,6 +2,10 @@
+ <schemalist>
+   <schema id="dev.sinty.desktop" path="/dev/sinty/desktop/">
+     <key name="wallpaper-favorites" type="as"><default>[]</default></key>
++    <key name="show-desktop-icons" type="b"><default>true</default></key>
++    <key name="background-picture-uri" type="s"><default>'default'</default></key>
++    <key name="background-attribution-title" type="s"><default>''</default></key>
++    <key name="background-attribution-author" type="s"><default>''</default></key>
+     <key name="wallpaper-effect" type="s">
+       <choices>
+         <choice value="none"/>
+diff --git a/tests/settings_batch_test.sh b/tests/settings_batch_test.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..a70bda2da22b213caa1738417ddbd37e421dd4db
+--- /dev/null
++++ b/tests/settings_batch_test.sh
+@@ -0,0 +1,11 @@
++#!/bin/sh
++# GSettings.delay() cannot be undone, so only the short-lived object made by
++# SettingsSafety.begin_batch() may use it.
++set -eu
++src="$1/src"
++found="$(grep -rnE '\.delay *\(\)' "$src" --include='*.vala' | grep -v '/core/settings_safety\.vala:' || true)"
++if [ -n "$found" ]; then
++    echo "use SettingsSafety.begin_batch() instead of delaying a shared settings object:"
++    echo "$found"
++    exit 1
++fi
+diff --git a/tests/settings_safety_test.vala b/tests/settings_safety_test.vala
+index d977e28bff427dfe74107ecb7cf868f3c5dc1eb1..1b2a1807049c96a3c41ab3df2cb6555a8a8460ff 100644
+--- a/tests/settings_safety_test.vala
++++ b/tests/settings_safety_test.vala
+@@ -17,5 +17,32 @@ int main(string[] args) {
+         assert(SettingsSafety.set_string(settings, "color-scheme", "prefer-dark"));
+         assert(settings.get_string("color-scheme") == "prefer-dark");
+     });
++    Test.add_func("/settings-safety/batch-is-one-change", () => {
++        var settings = new Settings("dev.sinty.desktop");
++        settings.reset("background-picture-uri");
++        settings.reset("background-attribution-title");
++        string seen = "";
++        settings.changed["background-picture-uri"].connect(() => {
++            seen = settings.get_string("background-attribution-title");
++        });
++        var batch = SettingsSafety.begin_batch(settings);
++        SettingsSafety.set_string(batch, "background-picture-uri", "file:///a.jpg");
++        SettingsSafety.set_string(batch, "background-attribution-title", "A");
++        assert(settings.get_string("background-picture-uri") == "default");
++        batch.apply();
++        assert(settings.get_string("background-picture-uri") == "file:///a.jpg");
++        assert(seen == "A");
++    });
++    Test.add_func("/settings-safety/batch-leaves-later-writes-immediate", () => {
++        var settings = new Settings("dev.sinty.desktop");
++        var other = new Settings("dev.sinty.desktop");
++        other.set_boolean("show-desktop-icons", true);
++        var batch = SettingsSafety.begin_batch(settings);
++        SettingsSafety.set_string(batch, "background-picture-uri", "file:///b.jpg");
++        batch.apply();
++        assert(!settings.delay_apply);
++        settings.set_boolean("show-desktop-icons", false);
++        assert(!other.get_boolean("show-desktop-icons"));
++    });
+     return Test.run();
+ }

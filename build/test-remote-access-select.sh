@@ -1,8 +1,8 @@
 #!/bin/bash
-# test-remote-access-select.sh -- the installer's Remote access selection (ssh / telnet / failsafe).
+# test-remote-access-select.sh -- the installer's remote access boxes (ssh / telnet / failsafe).
 #
 # Runs the REAL scripts against a file-backed stand-in for cdebconf and a sandboxed /target:
-#   1. preseed/component-selector.sh --prompt   the dialog and its record (REMOTE_ACCESS)
+#   1. preseed/component-selector.sh --prompt   the boxes on the components screen and their record (REMOTE_ACCESS)
 #   2. preseed/late.sh                          cmdline / record / preseed -> /target/etc/ncz/remote-access.conf
 #   3. post-install/35-ssh.sh, 36-telemetry.sh, 37-failsafe-access.sh   each honours on/off
 # Defaults stay all-on; a missing or invalid value means on. NOT a real install and NOT a KVM gate.
@@ -28,7 +28,6 @@ db_fset() { db_exists "$1" || return 10; [ "$2" = seen ] && printf '%s' "$3" > "
 db_settitle() { return 0; }
 db_input() {
     [ -e "$FDB/noinput" ] && return 1
-    [ -e "$FDB/noinput-ra" ] && [ "$2" = ncz/remote-access ] && return 1
     db_exists "$2" || return 10
     [ "$1" = critical ] || return 30
     [ "$(cat "$FDB/s/$(_k "$2")" 2>/dev/null)" = true ] && return 30
@@ -76,43 +75,103 @@ pre()   { printf '%s' "$2" > "$FDB/pre/$1"; }
 asked() { grep -cx "$1" "$FDB/inputs" 2>/dev/null || true; }
 sel()   {
     PATH="$W/bin:$PATH" NCZ_CONFMODULE="$W/confmodule" NCZ_CMDLINE="$W/cmdline.$T" NCZ_TMP="$STMP" NCZ_COMP_STATE="$STATE" \
-        NCZ_TARGET="$TGT" NCZ_LOGGER="$W/bin/logger" NCZ_UNAME_M=x86_64 NCZ_PCI_DEVICES="$W/pci" NCZ_UI_SH=/nonexistent \
+        NCZ_TARGET="$TGT" NCZ_LOGGER="$W/bin/logger" NCZ_UNAME_M=x86_64 NCZ_PCI_DEVICES="$W/pci" NCZ_UI_SH=/nonexistent NCZ_PROFILE_FILE=/nonexistent NCZ_MEDIA_DIR="${MEDIA:-}" \
         sh "$PRE/component-selector.sh" "$@" >> "$W/log.$T" 2>&1
     echo $?
 }
 rec() { tr '\n' ' ' < "$STATE/REMOTE_ACCESS" 2>/dev/null | sed 's/ $//'; }
 
-# ---------------------------------------------------------------- 1. the dialog
-echo "== 1. Remote access dialog"
+# ---------------------------------------------------------------- 1. the boxes
+echo "== 1. three boxes on the components screen, no screen of their own"
+tpl()   { sed -n "s/^$1: //p" "$FDB/tpl/ncz-components.templates" 2>/dev/null; }
+comps() { cat "$STATE/COMPONENTS" 2>/dev/null; }
 newdb a
-sel >/dev/null; check "non-prompt early_command asks nothing" "$(asked ncz/remote-access)" 0
-check "accept defaults: exit 0" "$(sel --prompt)" 0
-check "dialog shown once" "$(asked ncz/remote-access)" 1
-T1="$FDB/tpl/ncz-remote-access.templates"
-grep -q '^Default: ssh, telnet, failsafe$' "$T1" && ok "default = all three ticked (unchanged behaviour)" || bad "default not all-on: $(grep '^Default' "$T1")"
-grep -q '^Choices-C: ssh, telnet, failsafe$' "$T1" && ok "tokens ssh, telnet, failsafe" || bad "Choices-C wrong"
-n=$(grep '^Choices:' "$T1" | sed 's/^Choices: //' | awk -F', ' '{print NF}')
-check "three labels (no stray comma inside a label)" "$n" 3
-grep -qi 'plain.\?text' "$T1" && grep -q 'shared or untrusted networks' "$T1" && ok "dialog says telnet is plaintext and to turn it off on shared networks" || bad "plaintext warning missing"
-check "accepted defaults record all on" "$(rec)" "ssh=on telnet=on failsafe=on"
-check "tmp mirror matches" "$(tr '\n' ' ' < "$STMP/ncz-remote-access" | sed 's/ $//')" "ssh=on telnet=on failsafe=on"
-check "re-run (partman restart) asks nothing more" "$(sel --prompt >/dev/null; asked ncz/remote-access)" 1
+sel >/dev/null; check "non-prompt early_command asks nothing" "$(wc -l < "$FDB/inputs" | tr -d ' ')" 0
+check "desktop, Enter: exit 0" "$(sel --prompt)" 0
+check "desktop: one screen only, the components screen" "$(cat "$FDB/inputs")" "ncz/components"
+check "desktop: boxes offered" "$(tpl Choices-C)" "mgmt-container, rescue-partition, ssh, telnet, failsafe"
+check "desktop: every box ticked by default" "$(tpl Default)" "mgmt-container, rescue-partition, ssh, telnet, failsafe"
+check "one label per box (no stray comma in a label)" "$(tpl Choices | awk -F', ' '{print NF}')" 5
+check "longest label fits an 80-column dialog" "$(tpl Choices | sed 's/, /\n/g' | awk 'length>60' | wc -l | tr -d ' ')" 0
+grep -q 'plain text' "$FDB/tpl/ncz-components.templates" && grep -q 'shared network' "$FDB/tpl/ncz-components.templates" && ok "the screen says telnet and failsafe are plain text" || bad "plain text warning missing"
+# cdebconf newt on a 23-row console (80x24 less the screen status line) shows text and boxes together only when
+# text lines + boxes + 5 <= 18; past that it hides boxes or puts the text on a page of its own. The text wraps at 69.
+fits() {
+    python3 - "$FDB/tpl/ncz-components.templates" "$1" <<PY
+import sys, textwrap
+t = open(sys.argv[1]).read().split("\n")
+boxes = len([x for x in next(l for l in t if l.startswith("Choices: ")).split(": ", 1)[1].split(", ") if x])
+i = next(k for k, l in enumerate(t) if l.startswith("Description: "))
+paras, cur = [], []
+for l in t[i + 1:]:
+    if not l.startswith(" "):
+        break
+    if l.strip() == ".":
+        paras.append(cur); cur = []
+    else:
+        cur.append(l.strip())
+cur = [sys.argv[2]]   # the identity line, at its longest
+paras += [cur, [t[i].split(": ", 1)[1]]]
+n = sum(len(textwrap.wrap(" ".join(p), 69)) for p in paras) + len(paras) - 1
+print("fits" if n + boxes + 5 <= 18 else "too tall: %d text lines, %d boxes" % (n, boxes))
+PY
+}
+check "text and boxes fit one 80x24 console screen" "$(fits "arm64 (Sky1) | build 0123456789 | diagnostics login: root / set by ncz_diag_pw")" fits
+check "desktop, Enter: record all on" "$(rec)" "ssh=on telnet=on failsafe=on"
+check "desktop, Enter: tmp mirror matches" "$(tr '\n' ' ' < "$STMP/ncz-remote-access" | sed 's/ $//')" "ssh=on telnet=on failsafe=on"
+check "the boxes never enter the component record" "$(comps)" "mgmt-container,rescue-partition"
+check "re-run (partman restart) asks nothing more" "$(sel --prompt >/dev/null; wc -l < "$FDB/inputs" | tr -d ' ')" 1
+check "re-run keeps the answer" "$(rec)" "ssh=on telnet=on failsafe=on"
 
-newdb b; sel >/dev/null; ans ncz/remote-access "ssh, failsafe"; sel --prompt >/dev/null
+newdb b; sel >/dev/null; ans ncz/components "mgmt-container, rescue-partition, ssh, failsafe"; sel --prompt >/dev/null
 check "unticking telnet records telnet=off" "$(rec)" "ssh=on telnet=off failsafe=on"
-newdb c; sel >/dev/null; ans ncz/remote-access "telnet"; sel --prompt >/dev/null
-check "ssh and failsafe unticked" "$(rec)" "ssh=off telnet=on failsafe=off"
-newdb d; sel >/dev/null; ans ncz/remote-access ""; sel --prompt >/dev/null
+newdb c; sel >/dev/null; ans ncz/components "telnet"; sel --prompt >/dev/null
+check "only telnet ticked: record" "$(rec)" "ssh=off telnet=on failsafe=off"
+check "only telnet ticked: no component" "$(comps)" "none"
+newdb d; sel >/dev/null; ans ncz/components ""; sel --prompt >/dev/null
 check "everything unticked is a real answer: all off" "$(rec)" "ssh=off telnet=off failsafe=off"
+check "everything unticked: no component" "$(comps)" "none"
 newdb e; sel >/dev/null; pre ncz_telnet off; pre ncz_ssh on; sel --prompt >/dev/null
-grep -q '^Default: ssh, failsafe$' "$FDB/tpl/ncz-remote-access.templates" && ok "a preseeded telnet=off shows unticked by default" || bad "preseed not reflected in dialog default"
-newdb f "priority=critical ncz_telnet=off"; sel >/dev/null; sel --prompt >/dev/null
-check "cmdline ncz_telnet= (unattended): no dialog" "$(asked ncz/remote-access)" 0
-[ -e "$STATE/REMOTE_ACCESS" ] && bad "unattended run wrote a record" || ok "unattended run writes no record"
+check "preseeded telnet=off starts unticked" "$(tpl Default)" "mgmt-container, rescue-partition, ssh, failsafe"
+
+export NCZ_VARIANT=server
+newdb s; sel >/dev/null; sel --prompt >/dev/null
+check "server profile: the same boxes are offered" "$(tpl Choices-C)" "mgmt-container, rescue-partition, ssh, telnet, failsafe"
+check "server profile: failsafe and the container start unticked" "$(tpl Default)" "rescue-partition, ssh, telnet"
+check "server profile, Enter: record" "$(rec)" "ssh=on telnet=on failsafe=off"
+newdb s2; sel >/dev/null; ans ncz/components "rescue-partition, failsafe"; sel --prompt >/dev/null
+check "server profile: failsafe can be ticked" "$(rec)" "ssh=off telnet=off failsafe=on"
+unset NCZ_VARIANT
+
+mkdir -p "$W/srvmedia"; echo server > "$W/srvmedia/MEDIUM_VARIANT"
+newdb m; MEDIA="$W/srvmedia" sel >/dev/null
+check "server-only medium: components fixed before the question" "$(comps)" "rescue-partition"
+check "server-only medium: exit 0" "$(MEDIA="$W/srvmedia" sel --prompt)" 0
+check "server-only medium: only the three boxes" "$(tpl Choices-C)" "ssh, telnet, failsafe"
+check "server-only medium: defaults" "$(tpl Default)" "ssh, telnet"
+check "server-only medium: components unchanged" "$(comps)" "rescue-partition"
+check "server-only medium, Enter: record" "$(rec)" "ssh=on telnet=on failsafe=off"
+
+for kv in "ncz_telnet=off:mgmt-container, rescue-partition, ssh, failsafe" "ncz_remote_access=off:mgmt-container, rescue-partition, telnet, failsafe"; do
+    newdb f "priority=critical ${kv%%:*}"; sel >/dev/null; sel --prompt >/dev/null
+    check "cmdline ${kv%%:*}: the box it decides is not offered" "$(tpl Choices-C)" "${kv#*:}"
+done
+boxes_with() { sel --prompt >/dev/null; tpl Choices-C | grep -q 'ssh' && echo ssh || echo no-ssh; }
+newdb r1; sel >/dev/null; mkdir -p "$STATE"; echo off > "$STATE/INSTALLER_REMOTE_ACCESS"
+check "saved toggle record off: no ssh box (late.sh keeps ssh off)" "$(boxes_with)" no-ssh
+newdb r2; sel >/dev/null; mkdir -p "$STATE"; echo on > "$STATE/INSTALLER_REMOTE_ACCESS"; pre ncz_remote_access off
+check "saved toggle record on beats preseed off, as in late.sh" "$(boxes_with)" ssh
+newdb r3; sel >/dev/null; pre ncz_remote_access false
+check "preseed accepts only on/off, as in late.sh: ssh box stays" "$(boxes_with)" ssh
 newdb g "priority=critical ncz_components=rescue-partition"; sel >/dev/null; sel --prompt >/dev/null
-check "ncz_components= (unattended): no remote dialog" "$(asked ncz/remote-access)" 0
-newdb h; sel >/dev/null; : > "$FDB/noinput-ra"; check "dialog cannot be shown: install is not stopped" "$(sel --prompt)" 0
-[ -e "$STATE/REMOTE_ACCESS" ] && bad "record written though dialog failed" || ok "failed dialog writes no record (defaults all on apply)"
+check "unattended ncz_components=: no screen" "$(wc -l < "$FDB/inputs" | tr -d ' ')" 0
+[ -e "$STATE/REMOTE_ACCESS" ] && bad "unattended ncz_components= wrote a remote access record" || ok "unattended ncz_components= never changes remote access"
+newdb h; sel >/dev/null; : > "$FDB/noinput"; rc=$(sel --prompt)
+[ "$rc" != 0 ] && [ ! -e "$STATE/REMOTE_ACCESS" ] && ok "screen cannot be shown: the install stops, nothing recorded" || bad "screen cannot be shown: rc=$rc"
+newdb w; sel >/dev/null; mkdir -p "$STATE/REMOTE_ACCESS/x"; ans ncz/components "ssh"; mkdir -p "$STATE/REMOTE_ACCESS.new"; rc=$(sel --prompt)
+[ "$rc" = 4 ] && [ ! -e "$STMP/.ncz-components-done" ] && ok "answer cannot be recorded: the install stops" || bad "answer cannot be recorded: rc=$rc"
+grep -rqE '(Template:|db_[a-z]+( +critical)?) +ncz/remote-access' "$PRE" && bad "a separate remote access question is still there" || ok "no separate remote access question"
+grep -q 'remote access=' "$ROOT/build/kvm-installer-ui-check.sh" && bad "the UI check still waits for a separate screen" || ok "the UI check does not wait for a separate screen"
 
 # ---------------------------------------------------------------- 2. late.sh -> remote-access.conf
 echo "== 2. late.sh writes /etc/ncz/remote-access.conf"
@@ -138,6 +197,14 @@ check "invalid record value -> on" "$(late 6 'quiet' $'ssh=yes\ntelnet=off\nfail
 check "d-i preseed value applies without cmdline/record" "$(late 7 'quiet' '' off on off)" "telnet=on ssh=off failsafe=off"
 check "record beats preseed" "$(late 8 'quiet' $'ssh=on\ntelnet=on\nfailsafe=on' off off off)" "telnet=on ssh=on failsafe=on"
 check "invalid preseed -> on" "$(late 9 'quiet' '' 1 x '')" "telnet=on ssh=on failsafe=on"
+marker() { [ -e "$W/target.late$1/etc/cix-installer/FAILSAFE_SELECTED" ] && echo yes || echo no; }
+late m1 quiet $'ssh=on\ntelnet=on\nfailsafe=on' >/dev/null;  check "failsafe ticked: marked for install" "$(marker m1)" yes
+late m2 quiet $'ssh=on\ntelnet=on\nfailsafe=off' >/dev/null; check "failsafe unticked: not marked" "$(marker m2)" no
+late m3 quiet >/dev/null;                                     check "no answer (unattended): not marked" "$(marker m3)" no
+late m4 ncz_failsafe=off $'failsafe=on' >/dev/null;           check "cmdline off beats a ticked box: not marked" "$(marker m4)" no
+late m5 ncz_failsafe=on >/dev/null;                           check "cmdline on: marked for install" "$(marker m5)" yes
+late m6 "ncz_failsafe=on ncz_failsafe=off" >/dev/null;        check "last cmdline value off: not marked" "$(marker m6)" no
+late m7 quiet '' on on on >/dev/null;                         check "preseed on alone (always shipped): not marked" "$(marker m7)" no
 late 10 quiet >/dev/null
 mode=$(ls -l "$W/target.late10/etc/ncz/remote-access.conf" | cut -c1-10)
 check "conf mode 0600" "$mode" "-rw-------"
@@ -205,6 +272,16 @@ check "36-telemetry telnet=off disables the services" "$(grep -c 'disable --now 
 check "36-telemetry telnet=on: installs and enables (stubbed)" "$(h36 'telnet=on' | cut -c1)" 1
 check "36-telemetry no conf = on" "$(h36 '' | cut -c1)" 1
 check "36-telemetry invalid value = on" "$(h36 'telnet=sometimes' | cut -c1)" 1
+
+# run-all: 37 runs with the container, or with the failsafe box alone
+awk '/^if \[ "\$_CMGMT" = 0 \]/{f=1} f{print} f&&/^fi$/{exit}' "$PI/run-all.sh" > "$W/bra.sh"
+[ -s "$W/bra.sh" ] || bad "could not extract the run-all.sh container filter"
+ra() { printf '_tty_skip() { :; }\n_CMGMT=%s\nOPT_HOOKS="36-telemetry.sh 37-failsafe-access.sh"\n%s\n' "$1" "$(grep '^_SKIP_MGMT_RE=' "$PI/run-all.sh")" > "$W/ra.sh"
+    cat "$W/bra.sh" >> "$W/ra.sh"; echo 'echo $OPT_HOOKS' >> "$W/ra.sh"; NCZ_FAILSAFE_SELECTED="$2" bash "$W/ra.sh"; }
+: > "$W/fsmark"
+check "run-all: container off, failsafe ticked: the console is installed" "$(ra 0 "$W/fsmark")" "36-telemetry.sh 37-failsafe-access.sh"
+check "run-all: container off, failsafe not ticked: skipped" "$(ra 0 "$W/none")" "36-telemetry.sh"
+check "run-all: container on: installed as before" "$(ra 1 "$W/none")" "36-telemetry.sh 37-failsafe-access.sh"
 
 # ---------------------------------------------------------------- 4. scope guards
 echo "== 4. scope"

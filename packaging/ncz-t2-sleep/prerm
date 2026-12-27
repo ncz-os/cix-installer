@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -z "${DPKG_ROOT:-}" ]; then
+    /usr/sbin/ncz-t2-sleep remove || true
+fi

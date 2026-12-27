@@ -69,6 +69,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from collections.abc import Collection
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -342,9 +343,8 @@ def _parse_newc_entries(data: bytes):
         raise CpioError("no cpio archive found")
 
 
-def _member_target(name: str, targets: tuple) -> tuple:
-    """Resolve a cpio member name the way the kernel would, for the two paths
-    we care about.
+def _member_target(name: str, targets: Collection[str]) -> tuple:
+    """Resolve a cpio member name against canonical installer paths.
 
     Returns (target, exact). `exact` is False when the name reaches a target
     only through an alias -- absolute, `..`, `.`, or extra path structure --
@@ -658,6 +658,19 @@ def verify_no_braille_initrd(initrd: Path) -> dict:
             f"status package(s) {sorted(set(bad_pkgs))}"
         )
     return {"braille_members": 0, "braille_status_pkgs": 0}
+
+
+def verify_installer_files(initrd, expected):
+    pending = dict(expected)
+    for entry in _parse_newc_entries(_decompress_single_gzip(initrd)):
+        name, exact = _member_target(entry["name"], expected)
+        if name is None:
+            continue
+        if (not exact or name not in pending or entry["mode"] & _S_IFMT != _S_IFREG
+                or entry["payload"] != pending.pop(name).read_bytes()):
+            raise RuntimeError(f"unexpected initrd contents for {name}")
+    if pending:
+        raise RuntimeError(f"missing initrd inputs: {sorted(pending)}")
 
 
 def _verify_node_outputs(
@@ -1103,6 +1116,13 @@ def patch_t2_kernel(
             if row["initrd"] and row["package"] not in fw_debs:
                 fw_debs[row["package"]] = find_pool_deb(firmware_pool, row["package"])
 
+    baked = {f"ncz/{path.name}": path for path in helpers}
+    baked.update({f"ncz/ssh-udebs/{u.name}": u for u in ssh_udebs})
+    if helper_dir:
+        for name in ("ncz-partman-check.sh", "partition-layout-rules.sh"):
+            baked[f"usr/lib/partman/ncz/{name}"] = helper_dir / name
+    if diag_busybox:
+        baked["ncz/busybox"] = diag_busybox
     canonical = canonical_encode(
         {
             "schema_version": "ncz-initrd-t2kernel/v10",  # v10: reproducible overlay cpio
@@ -1121,7 +1141,8 @@ def patch_t2_kernel(
             "diag_busybox": _stat(diag_busybox)
             if diag_busybox is not None
             else {"present": False},
-            "ssh_udebs": sorted(u.name for u in ssh_udebs),
+            "baked": {name: _stat(path) for name, path in baked.items()},
+            "transform": _stat(Path(__file__)),
             "net_firmware_table": (
                 _stat(net_firmware_table) if fw_rows else {"present": False}
             ),
@@ -1149,6 +1170,12 @@ def patch_t2_kernel(
             # the kernel file must exist and the initrd must still carry the
             # exact preseed + hook bytes. receipt.json alone is not proof.
             _verify_node_outputs(node_dir, preseed_cfg)
+            cached = json.loads((node_dir / "receipt.json").read_text())
+            if (cached["node_key"] != node_key
+                    or cached["outputs"]["linux_sha256"] != sha256_file(node_dir / "linux")
+                    or cached["outputs"]["initrd_gz_sha256"] != sha256_file(node_dir / "initrd.gz")):
+                raise RuntimeError("initrd cache digest mismatch")
+            verify_installer_files(node_dir / "initrd.gz", baked)
             log(f"node exists: {node_dir} (verified)")
             return node_dir / "linux", node_dir / "initrd.gz"
         log(f"WARNING: incomplete cache node (no receipt.json): {node_dir} -- rebuilding")
@@ -1519,6 +1546,7 @@ def patch_t2_kernel(
         write_single_member_initrd(base_pruned, overlay_cpio_gz, out_initrd)
         # Read the FINAL cpio back: a missing/mismatched /preseed.cfg or a hook
         # that did not make it in fails the build here, not at KVM.
+        verify_installer_files(out_initrd, baked)
         initrd_verify = verify_baked_preseed(out_initrd, preseed_cfg)
         # Fail closed HERE if a Debian kernel artifact survived the prune
         # (the very failure the r203 provenance gate reported).

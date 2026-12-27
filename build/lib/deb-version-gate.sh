@@ -157,3 +157,13 @@ ncz_policy_deb_lib_check() {
     rm -rf "$d"
     return "$rc"
 }
+
+# Repacked Debian packages that move an installed system past a held upgrade.
+# One exact version each; the name gets no pin, so Debian stays preferred.
+# docs/KERNEL-UPGRADE-PATH.md, "Held Debian packages".
+ncz_deb_transition_ok() {  # name version arch
+    case "$1 $2 $3" in
+        "libcamera0.7 0.7.2-1+ncz1 amd64"|"libcamera0.7 0.7.2-1+ncz1 arm64") return 0 ;;
+    esac
+    return 1
+}

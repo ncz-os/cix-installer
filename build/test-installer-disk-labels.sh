@@ -83,7 +83,7 @@ chmod +x "$W/bin/"*
 STUB="$W/bin"
 cat > "$STUB/list-devices" <<'EOF'
 #!/bin/sh
-[ "$1" = disk ] && printf '%s\n' $(echo "$T_DISKS" | tr ',' ' ')
+[ "$1" = disk ] && printf '%s\n' $(echo "$T_DISKS" | tr ',' ' ') /dev/sdz
 EOF
 chmod +x "$STUB/list-devices"
 
@@ -98,6 +98,8 @@ mksys() { # mksys <name> <size-sectors> <model> [serial]
     [ -n "$3" ] && printf '%s\n' "$3" > "$SYS/block/$1/device/model"
     [ -n "${4:-}" ] && printf '%s\n' "$4" > "$SYS/block/$1/device/serial"
     ln -sfn "../../block/$1" "$SYS/class/block/$1"
+    DISKSEQ=$((${DISKSEQ:-0} + 1))    # the chooser offers no disk it cannot identify
+    echo "$DISKSEQ" > "$SYS/block/$1/diskseq"; echo "259:$DISKSEQ" > "$SYS/block/$1/dev"
 }
 # mkpart <part> <parent-disk> <partnum>: a partition node whose resolved parent is
 # the whole disk, exactly like /sys/class/block/nvme0n1p1 -> .../nvme0n1/nvme0n1p1 .
@@ -122,10 +124,15 @@ import sys, re
 src = open(sys.argv[1]).read().splitlines(True)
 # from the shebang-adjacent decls through the end of the disk-select `else` block.
 start = next(i for i, l in enumerate(src) if l.startswith('set +e'))
-end = next(i for i, l in enumerate(src) if l.startswith('# --- choose the root filesystem'))
+end = next(i for i, l in enumerate(src) if l.startswith('# --- choose the partitioning method and root filesystem'))
 print(''.join(src[start:end]))
 PY
 build_script() {
+    # The chooser refuses to continue unless it can name the install medium, so
+    # every case runs from a USB stick, listed like any disk but never offered.
+    mksys sdz "$(gbsize 16)" "Installer USB" ""; mkpart sdz1 sdz 1
+    mkdir -p "$W/medaddr"
+    printf '%s\n' "/dev/sdz1 $W/medaddr iso9660 ro 0 0" >> "$W/mounts.$TAG"
     python3 "$EXTRACT_PY" "$CHOOSER" \
       | sed -e "s#/sys/block#$SYS/block#g" \
             -e "s#/sys/class/block#$SYS/class/block#g" \

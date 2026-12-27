@@ -178,6 +178,16 @@ for n, c in sid:
 if not bad:
     say("OK", "sid-exceptions", f"{len(sid)} row(s) at the pin")
 
+# --- sid-target-pins --------------------------------------------------------
+bad = count = 0
+for n, c in rows("manifests/vendor-debs.tsv") or []:
+    if len(c) >= 6 and c[3] == "Debian sid" and arch_ok(c[2]):
+        count += 1
+        if f"/archive/debian/{pin}/pool/" not in c[4]:
+            fail("sid-target-pins", f"manifests/vendor-debs.tsv:{n}: {c[0]} {c[1]} {c[2]} is not from the pinned snapshot {pin}; re-review or drop the row"); bad += 1
+if not bad:
+    say("OK", "sid-target-pins", f"{count} row(s) at the pin")
+
 # --- rootfs-inputs ----------------------------------------------------------
 bi = rows("manifests/build-inputs.tsv") or []
 bad = checked = 0

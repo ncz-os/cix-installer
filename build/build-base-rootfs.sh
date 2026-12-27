@@ -225,3 +225,21 @@ CMD
     "$CONTAINER_IMAGE" bash -c "$CONTAINER_CMD"
 
 echo "[base-rootfs] done: $(du -h "$OUT" | cut -f1)"
+
+# Provenance record for the tarball -- which exact archive state this rootfs
+# was built from, attached to the artifact itself (not left in a build log that
+# scrolls away, and not inferred from mtime).  Same one-line shape the offline
+# mirror's NCZ_MIRROR_PROVENANCE.txt uses; consumed by
+# build/check-rootfs-snapshot.sh (ensure_base_tarball_fresh in
+# build-squashfs-layers.sh) so a tarball built from ANOTHER snapshot is never
+# reused after a re-pin (seen 2026-12-21, PR6 amd64: an age-only check reused a
+# 12-20 tarball from the previous snapshot and provenance-gate failed 17 rows
+# as "not in the pinned snapshot (unknown origin)").
+{
+    echo "source=$MIRROR"
+    echo "snapshot=${NCZ_BASE_MIRROR_SNAPSHOT:-none (live mirror)}"
+    echo "suite=$SUITE"
+    echo "arch=$ARCH"
+    echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} > "${OUT}.NCZ_ROOTFS_PROVENANCE.txt"
+echo "[base-rootfs] provenance: ${OUT}.NCZ_ROOTFS_PROVENANCE.txt (snapshot ${NCZ_BASE_MIRROR_SNAPSHOT:-none})"

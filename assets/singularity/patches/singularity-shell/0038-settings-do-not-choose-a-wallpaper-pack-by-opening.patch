@@ -1,0 +1,50 @@
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 23 Dec 2026 20:05:46 -0500
+Subject: [PATCH 38/39] fix: do not choose a wallpaper pack by opening Settings
+
+Filling the gallery stored a pack when none was chosen, so opening the
+Desktop page could change what the rotation uses. The gallery and the
+rotation now use the same default as the Wallpaper Source row.
+
+---
+ src/components/sidebar/pages/desktop_page.vala | 6 +++---
+ src/core/wallpaper_rotator.vala                | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index bb67428..8e5ce85 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -2387,16 +2387,16 @@ namespace Singularity {
+             wallpaper_grid.remove_all();
+             string[] recent = settings.get_strv("recent-wallpapers");
+ 
+-            string selected_id = rotation_state.get_selected_collection("");
++            string selected_id = rotation_state.get_selected_collection("singularity");
+             string? scan_dir = null;
+             foreach (var collection in wallpaper_collections) {
+                 if (collection.id == selected_id) { scan_dir = collection.dir; break; }
+             }
+-            // Persist stale-selection fallback so the UI and saved state agree.
++            // Only show the fallback, like the source row does: filling the
++            // gallery must not choose the pack that the rotation uses.
+             if (scan_dir == null && wallpaper_collections.size > 0) {
+                 selected_id = wallpaper_collections[0].id;
+                 scan_dir = wallpaper_collections[0].dir;
+-                rotation_state.set_selected_collection(selected_id);
+             }
+ 
+             var collection_dirs = new ArrayList<string>();
+diff --git a/src/core/wallpaper_rotator.vala b/src/core/wallpaper_rotator.vala
+index 570a950..c505bdf 100644
+--- a/src/core/wallpaper_rotator.vala
++++ b/src/core/wallpaper_rotator.vala
+@@ -128,7 +128,7 @@ namespace Singularity {
+             var collections = WallpaperCollections.parse(collection_roots);
+             if (collections.size == 0) return null;
+ 
+-            string selected_id = state.get_selected_collection("");
++            string selected_id = state.get_selected_collection("singularity");
+             string? scan_dir = null;
+             foreach (var collection in collections) {
+                 if (collection.id == selected_id) { scan_dir = collection.dir; break; }

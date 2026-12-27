@@ -185,27 +185,45 @@ expect "hostname-suggest.sh carries no hostname dialog (S2-3: the name is automa
 expect "disk-fs-chooser.sh template shows the disk-select prompt"                0 expect_template_phrase "$ROOT/preseed/disk-fs-chooser.sh" "select the TARGET DISK"
 expect "disk-fs-chooser.sh template shows the root-fs prompt"                     0 expect_template_phrase "$ROOT/preseed/disk-fs-chooser.sh" "root (/) filesystem"
 expect "disk-fs-chooser.sh template shows the erase-confirm prompt"              0 expect_template_phrase "$ROOT/preseed/disk-fs-chooser.sh" "ERASE"
-# --- source-level regression: the disk-select prompt is NOT skipped on a single candidate ---
-# The installer flow spec: "if exactly one non-media candidate disk, show it
-# plainly in the filesystem/confirmation step (single explicit confirm is fine);
-# if more than one, the user must choose." A regression that re-introduces an
-# `NDISK==1` auto-pick branch is caught here by scanning for the forbidden
-# pattern in disk-fs-chooser.sh.
+# --- source-level regression: a single candidate disk is never erased without the operator seeing it ---
+# The installer flow spec (docs/converged-image.md): with exactly one non-media candidate, a converged medium
+# leaves out the separate disk dialog because the mandatory erase review names that disk; with more than one the
+# operator must choose. So an `NDISK==1` branch is allowed only when both hold:
+#   * the branch itself is limited to converged media (legacy media always show the disk dialog), and
+#   * the erase review is unconditional on converged media (the review's `if` starts with CONVERGED=1, and the
+#     review aborts unless the answer is true).
 expect_no_silent_autopick() {
-    local file="$1"
-    # Strip comments and heredoc bodies first; we are looking for an executable
-    # branch like `elif [ NDISK -eq 1 ]`, `if [ "$NDISK" -eq 1 ]`, or
-    # `[ NDISK == 1 ]`. Comment text mentioning "the old NDISK==1 branch" is fine.
-    awk '
+    local file="$1" code single
+    # Strip comments and template heredocs: only executable lines are judged.
+    code="$(awk '
         /^[[:space:]]*#/ { next }
-        /^<<-?AUNCH\/.*TPL/,/^[[:space:]]*AUNCH\/.*TPL/ { next }
-        /^<<-?TPL/,/^TPL$/ { next }
+        /<<-?TPL$/ { skip = 1; next }
+        skip && /^TPL$/ { skip = 0; next }
+        skip { next }
         { print }
-    ' "$file" | grep -nE 'NDISK[^A-Za-z0-9_]+-eq[[:space:]]*1|NDISK[^A-Za-z0-9_]+==[[:space:]]*1' >/dev/null 2>&1 \
-        && { echo "$file: a silent auto-pick on NDISK==1 was re-introduced (operator safety requirement)" >&2; return 1; }
+    ' "$file")"
+    single="$(grep -E 'NDISK[^A-Za-z0-9_]+(-eq|==?)[[:space:]]*"?1([^0-9]|$)' <<<"$code")"
+    [ -n "$single" ] || return 0
+    if grep -vE '^[[:space:]]*(el)?if \[ "\$CONVERGED" = 1 \] && \[ "\$NDISK" -eq 1 \]; then$' <<<"$single" >/dev/null; then
+        echo "$file: a silent auto-pick on NDISK==1 was re-introduced (operator safety requirement)" >&2; return 1
+    fi
+    if ! grep -E '^if \[ "\$CONVERGED" = 1 \] \|\| \[ -z "\$OVR_DISK" \] \|\| \[ -z "\$OVR_FS" \]; then$' <<<"$code" >/dev/null \
+        || ! grep -F 'db_input critical ncz/confirm-erase || abort' <<<"$code" >/dev/null \
+        || ! grep -F '[ "$RET" = true ] || abort "the operator did not confirm erasing $CHOSEN_DISK"' <<<"$code" >/dev/null; then
+        echo "$file: the single disk is selected without a mandatory erase review (operator safety requirement)" >&2; return 1
+    fi
     return 0
 }
-expect "disk-fs-chooser.sh never auto-picks on a single candidate" 0 expect_no_silent_autopick "$ROOT/preseed/disk-fs-chooser.sh"
+expect "disk-fs-chooser.sh never erases a single candidate without the erase review" 0 expect_no_silent_autopick "$ROOT/preseed/disk-fs-chooser.sh"
+# The scanner must fire on each way the rule can be broken (sed must change the file, or the check is void).
+autopick_mutant() { # $1 = sed program
+    sed -e "$1" "$ROOT/preseed/disk-fs-chooser.sh" > "$T/chooser-mutant.sh"
+    if cmp -s "$ROOT/preseed/disk-fs-chooser.sh" "$T/chooser-mutant.sh"; then echo "mutation did not apply: $1" >&2; return 0; fi
+    expect_no_silent_autopick "$T/chooser-mutant.sh"
+}
+expect "self-check: an auto-pick on legacy media is refused"          1 autopick_mutant 's/^elif \[ "\$CONVERGED" = 1 \] && \[ "\$NDISK" -eq 1 \]; then$/elif [ "$NDISK" -eq 1 ]; then/'
+expect "self-check: a review that a preset can skip is refused"       1 autopick_mutant 's/^if \[ "\$CONVERGED" = 1 \] || \[ -z "\$OVR_DISK" \]/if [ -z "$OVR_DISK" ]/'
+expect "self-check: a review whose answer is not enforced is refused" 1 autopick_mutant '/^ *\[ "\$RET" = true \] || abort "the operator did not confirm/d'
 # --- source-level regression: boot-progress helper is sourced + 6 ncz_boot_msg calls are present ---
 expect_boot_progress() {
     local cfg="$1"
@@ -297,24 +315,25 @@ expect_rev_banner_not_vt4_only() {
     return 0
 }
 expect "preseed.cfg NCZ-OS INSTALLER banner is visible on /dev/tty1 + /dev/tty3 + /dev/console (NOT VT4-only, operator's invisible-boot regression guard)" 0 expect_rev_banner_not_vt4_only "$ROOT/preseed/preseed.cfg"
-# --- source-level regression: the password-confirm mismatch leaves the password UNSET (operator UX requirement) ---
-# Design rule: "(4) default password with confirm (2x)". The confirm
-# mismatch is logged as a WARNING and the password is left UNSET (the operator
-# can set one from the live system). A regression that silently accepts a
-# mismatched confirm violates this contract.
-expect_password_confirm_mismatch() {
-    local f="$1"
-    grep -qF 'do not match' "$f" || { echo "$f: missing the 'password and confirm do not match' WARNING" >&2; return 1; }
-    # The mismatch branch must clear CHOSEN_PASS (the password is left UNSET)
-    awk '
-        /do not match/ { in_branch=1; next }
-        in_branch && /CHOSEN_PASS=""/ { ok=1; exit }
-        in_branch && /^fi$/           { in_branch=0 }
-        END { exit !ok }
-    ' "$f" >/dev/null 2>&1 || { echo "$f: the password-confirm mismatch branch does not clear CHOSEN_PASS (operator UX regression)" >&2; return 1; }
-    return 0
-}
-expect "user-chooser.sh leaves password UNSET on a confirm mismatch (operator UX guard)" 0 expect_password_confirm_mismatch "$ROOT/preseed/user-chooser.sh"
+# A mismatch must re-enter both prompts before the account can be saved.
+expect_password_confirm_mismatch() (
+    local f="$1" NCZ_TMP CHOSEN_USER=operator RET= tries=0 CHOSEN_PASS=
+    NCZ_TMP=$(mktemp -d)
+    trap 'rm -rf "$NCZ_TMP"' EXIT
+    db_settitle() { :; }
+    db_fset() { :; }
+    db_set() { :; }
+    db_input() { :; }
+    db_go() { :; }
+    log() { :; }
+    db_get() {
+        tries=$((tries + 1))
+        case $tries in 1) RET=first ;; 2) RET=different ;; 3|4) RET=second ;; *) return 1 ;; esac
+    }
+    eval "$(sed -n '/^    while :; do$/,/^    done$/p' "$f")"
+    [ "$tries" = 4 ] && [ "$CHOSEN_PASS" = second ]
+)
+expect "user-chooser.sh retries on a confirmation mismatch" 0 expect_password_confirm_mismatch "$ROOT/preseed/user-chooser.sh"
 # --- source-level regression: disk-fs-chooser.sh verifies the partman pins are byte-identical before wiping ---
 # Safety rule: "keep partman pin byte-compare". The chooser
 # sets partman-auto/disk + partman-auto/expert_recipe + partman-auto/choose_recipe

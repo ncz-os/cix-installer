@@ -1,0 +1,241 @@
+From: Jason Perlow <jperlow@gmail.com>
+Date: Wed, 23 Dec 2026 17:21:53 -0500
+Subject: [PATCH] fix: keep a closed desktop icons window closed
+
+The icons window followed the show-desktop-icons setting itself. Its icon
+gestures keep it alive after destroy(), so turning the icons off and on
+again also showed the old window. That window no longer belongs to the
+application, and its Change Background and Settings entries did nothing.
+The shell already creates and closes the window, so drop the second
+handler and stop the file monitor when the window is closed.
+---
+diff --git a/meson.build b/meson.build
+index 37e6c8d825e26857872142187c0624d81b3c1b92..1c8f2f5442d2c56520d44059bdd8dc84b3565006 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1148,6 +1148,17 @@ test('settings-safety', settings_safety_test,
+ test('settings-batch', find_program('tests/settings_batch_test.sh'),
+   args: [meson.current_source_dir()])
+ 
++desktop_icons_test = executable('desktop-icons-test',
++  sources: ['src/components/desktop/desktop_icons.vala', 'src/core/settings_safety.vala',
++            'src/core/xdg_user_dirs.vala', 'tests/desktop_icons_test.vala'],
++  dependencies: core_deps + [dependency('gtk4-layer-shell-0'), libsingularity_dep, gee_dep, json_dep, cc.find_library('m')],
++)
++test('desktop-icons', find_program('tests/desktop_icons_test.sh'),
++  args: [desktop_icons_test.full_path()],
++  depends: [desktop_icons_test, wallpaper_test_schema],
++  env: wallpaper_test_env,
++  timeout: 90)
++
+ break_reminder_test = executable('break-reminder-test',
+   sources: ['src/core/parental/break_reminder.vala', 'tests/break_reminder_test.vala'],
+   dependencies: [dependency('glib-2.0'), dependency('gobject-2.0')],
+diff --git a/src/components/desktop/desktop_icons.vala b/src/components/desktop/desktop_icons.vala
+index 3c9e7704042e93fa4ed51a9eea0f5a8bff8c98f8..07ffe470869f350b79d899f287dfe23075bc275e 100644
+--- a/src/components/desktop/desktop_icons.vala
++++ b/src/components/desktop/desktop_icons.vala
+@@ -67,12 +67,21 @@ namespace Singularity {
+             load_positions();
+             load_desktop_icons();
+             setup_file_monitor();
+-            settings.changed["show-desktop-icons"].connect(() => {
+-                visible = settings.get_boolean("show-desktop-icons");
+-            });
++            // The shell creates and retires this window when the setting or the
++            // primary monitor changes, so it does not follow the setting itself.
+             visible = settings.get_boolean("show-desktop-icons");
+         }
+ 
++        // Closes the window for good. The icon gestures keep references to the
++        // window, so it can outlive destroy(); nothing in it may act after that.
++        public void retire() {
++            if (monitor != null) {
++                monitor.cancel();
++                monitor = null;
++            }
++            destroy();
++        }
++
+         protected override void dispose() {
+             if (monitor != null) {
+                 monitor.cancel();
+diff --git a/src/core/main.vala b/src/core/main.vala
+index fa52bb567982f0424c87a00f27dca1c9e6f12ca6..f00f651ad7866e9a27f2595390ae4e2be467e2b8 100644
+--- a/src/core/main.vala
++++ b/src/core/main.vala
+@@ -699,13 +699,13 @@ public class SingularityApp : Singularity.ShellApplication, Singularity.Shell.Sh
+             // Recreate so the surface re-anchors to the current primary monitor;
+             // this also brings the icons back after a monitor is toggled (#56).
+             if (desktop_icons != null) {
+-                desktop_icons.destroy();
++                desktop_icons.retire();
+                 desktop_icons = null;
+             }
+             desktop_icons = new Singularity.DesktopIcons(this,
+                 Singularity.Panel.find_primary_monitor());
+         } else if (desktop_icons != null) {
+-            desktop_icons.destroy();
++            desktop_icons.retire();
+             desktop_icons = null;
+         }
+     }
+diff --git a/tests/desktop_icons_test.sh b/tests/desktop_icons_test.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..42c57376cfc3df6caee194b54d01696c8a3cabb5
+--- /dev/null
++++ b/tests/desktop_icons_test.sh
+@@ -0,0 +1,30 @@
++#!/bin/sh
++# Runs the desktop icons test inside a headless compositor, because the icons
++# window is a layer-shell surface. Skips when labwc is not installed.
++set -eu
++test_bin="$1"
++command -v labwc >/dev/null 2>&1 || { echo "SKIP: labwc not found"; exit 77; }
++
++work="$(mktemp -d)"
++trap 'rm -rf "$work"' EXIT INT TERM
++mkdir -p "$work/home/Desktop" "$work/config" "$work/run"
++chmod 700 "$work/run"
++echo note > "$work/home/Desktop/note.txt"
++
++cat > "$work/session.sh" <<EOF
++#!/bin/sh
++rc=0
++GDK_BACKEND=wayland timeout 40 "$test_bin" || rc=\$?
++echo "\$rc" > "$work/rc"
++kill "\$LABWC_PID"
++EOF
++chmod +x "$work/session.sh"
++
++env -u DISPLAY -u WAYLAND_DISPLAY \
++    HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_RUNTIME_DIR="$work/run" \
++    WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
++    GSK_RENDERER=cairo \
++    timeout 60 labwc -s "$work/session.sh" || true
++
++[ -s "$work/rc" ] || { echo "the compositor did not run the test"; exit 1; }
++exit "$(cat "$work/rc")"
+diff --git a/tests/desktop_icons_test.vala b/tests/desktop_icons_test.vala
+new file mode 100644
+index 0000000000000000000000000000000000000000..88a6a4dfc216d467904b51b5e2858cb443c8c519
+--- /dev/null
++++ b/tests/desktop_icons_test.vala
+@@ -0,0 +1,117 @@
++using Gtk;
++
++// The desktop icons window is built with the two shell types it talks to
++// replaced by these recorders.
++public class SingularityApp : Gtk.Application {
++    public class Preview : Object {
++        public void show_preview(string uri) throws Error {}
++    }
++    public Preview preview_manager = new Preview();
++    public GenericArray<string> opened = new GenericArray<string>();
++
++    public SingularityApp() {
++        Object(application_id: "dev.sinty.DesktopIconsTest", flags: ApplicationFlags.NON_UNIQUE);
++    }
++
++    public void open_settings_page(string page) {
++        opened.add(page);
++    }
++}
++
++namespace Singularity {
++    public class ParentalEnforcer : Object {
++        private static ParentalEnforcer? instance;
++        public static ParentalEnforcer get_default() {
++            if (instance == null) instance = new ParentalEnforcer();
++            return instance;
++        }
++        public bool allows(AppInfo app) { return true; }
++    }
++}
++
++int failures = 0;
++
++void check(bool ok, string what) {
++    print("%s - %s\n", ok ? "ok" : "not ok", what);
++    if (!ok) failures++;
++}
++
++void settle() {
++    var loop = new MainLoop();
++    Timeout.add(300, () => { loop.quit(); return Source.REMOVE; });
++    loop.run();
++}
++
++void collect_rows(Widget root, GenericArray<Widget> rows) {
++    for (Widget? c = root.get_first_child(); c != null; c = c.get_next_sibling()) {
++        if (c is Singularity.Widgets.MenuRow) rows.add(c);
++        else collect_rows(c, rows);
++    }
++}
++
++// Right-clicks the empty desktop and activates the first two menu rows,
++// "Change Background" and "Settings".
++void use_background_menu(Singularity.DesktopIcons window) {
++    var area = window.get_child();
++    var controllers = area.observe_controllers();
++    for (uint i = 0; i < controllers.get_n_items(); i++) {
++        var click = controllers.get_item(i) as GestureClick;
++        if (click != null && click.button == Gdk.BUTTON_SECONDARY)
++            Signal.emit_by_name(click, "pressed", 1, 400.0, 400.0);
++    }
++    var rows = new GenericArray<Widget>();
++    collect_rows(area, rows);
++    check(rows.length >= 2, "the desktop menu has its rows");
++    if (rows.length < 2) return;
++    Signal.emit_by_name(rows[0], "clicked");
++    Signal.emit_by_name(rows[1], "clicked");
++}
++
++void run(SingularityApp app) {
++    var settings = new GLib.Settings("dev.sinty.desktop");
++    settings.set_boolean("show-desktop-icons", true);
++    var first = new Singularity.DesktopIcons(app);
++    settle();
++    check(first.get_mapped(), "the icons window is shown at start");
++
++    settings.set_boolean("show-desktop-icons", false);
++    first.retire();
++    settle();
++    check(!first.get_mapped(), "turning the icons off closes the window");
++
++    settings.set_boolean("show-desktop-icons", true);
++    var second = new Singularity.DesktopIcons(app);
++    settle();
++    check(second.get_mapped(), "turning the icons on again shows a window");
++    check(!first.get_mapped() && !first.visible, "the closed window stays closed");
++
++    // Whatever the user can see must have a working menu.
++    int used = 0;
++    foreach (var window in new Singularity.DesktopIcons[] { first, second }) {
++        if (!window.get_mapped()) continue;
++        int before = app.opened.length;
++        use_background_menu(window);
++        used++;
++        check(app.opened.length == before + 2
++            && app.opened[before] == "background" && app.opened[before + 1] == "home",
++            "Change Background and Settings open their pages");
++    }
++    check(used == 1, "one icons window is on screen");
++    second.retire();
++}
++
++int main(string[] args) {
++    if (!Gtk.init_check() || !GtkLayerShell.is_supported()) {
++        print("no layer-shell compositor\n");
++        return 77;
++    }
++    var app = new SingularityApp();
++    app.activate.connect(() => {
++        app.hold();
++        run(app);
++        app.release();
++        app.quit();
++    });
++    int status = app.run(args);
++    return status != 0 ? status : (failures == 0 ? 0 : 1);
++}

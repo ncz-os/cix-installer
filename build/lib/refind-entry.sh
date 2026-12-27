@@ -3,31 +3,56 @@
 # targets a given kernel? Sourced by verify-installed-target.sh and
 # kvm-install-gate-gpt.sh so both judge the menu the same way.
 #
-# ncz_refind_entry_ok MENU KVER [ESP_LISTING]
+# ncz_refind_entry_ok MENU KVER [ESP_LISTING [alternate|rescue]]
+#   With a boot label, emit only the matching entry for the test copy.
 #   An entry targets KVER when its loader points at that kernel's payload:
 #   either the legacy /boot/vmlinuz-<kver>, or the ncz-boot-refresh layout
 #   /ncz/<kver>-<sha256>-<sha256>/vmlinuz with an initrd in the same directory.
 #   For the hashed layout ESP_LISTING (mdir -/ -b ::/ncz output) is required and
 #   both files must be listed, so the entry provably points at files on the ESP.
 ncz_refind_entry_ok() {
-    awk -v k="$2" -v lst="${3:-}" '
+    awk -v k="$2" -v lst="${3:-}" -v label="${4:-}" '
         BEGIN {
             pre = "/ncz/" k "-"
-            while ((getline l < lst) > 0) { l = tolower(l); sub(/^::/, "", l); have[l] = 1 }
+            if (lst != "") while ((getline l < lst) > 0) {
+                l = tolower(l); sub(/^::/, "", l); have[l] = 1
+            }
         }
-        $1 == "loader" && $2 ~ ("vmlinuz-" k "$") { legacy = 1 }
-        $1 == "loader" || $1 == "initrd" {
-            p = $2
-            if (index(p, pre) != 1) next
-            rest = substr(p, length(pre) + 1)
-            if (split(rest, a, "/") != 2 || length(a[1]) != 129 || a[1] !~ /^[0-9a-f]+-[0-9a-f]+$/) next
-            d = substr(p, 1, length(p) - length(a[2]) - 1)
-            if ($1 == "loader" && a[2] == "vmlinuz") L[d] = 1
-            if ($1 == "initrd" && a[2] == "initrd") I[d] = 1
+        function matches(    rest, a, d) {
+            if (loader == "/boot/vmlinuz-" k || loader == "/vmlinuz-" k) return 1
+            if (index(loader, pre) != 1) return 0
+            rest = substr(loader, length(pre) + 1)
+            if (split(rest, a, "/") != 2 || a[2] != "vmlinuz" ||
+                length(a[1]) != 129 || index(a[1], "-") != 65 ||
+                a[1] !~ /^[0-9a-f]+-[0-9a-f]+$/) return 0
+            d = pre a[1]
+            return initrd == d "/initrd" && (tolower(loader) in have) && (tolower(initrd) in have)
         }
-        END {
-            if (legacy) exit 0
-            for (d in L) if (I[d] && (tolower(d "/vmlinuz") in have) && (tolower(d "/initrd") in have)) ok = 1
-            exit !ok
-        }' "$1"
+        $1 == "menuentry" {
+            active = (label == "" ||
+                      (label == "alternate" && $0 !~ /Rescue|Previous/) ||
+                      (label == "rescue" && /Rescue Partition/))
+            depth = 0
+            entry = $0
+            loader = initrd = ""
+            next
+        }
+        active {
+            entry = entry ORS $0
+            if ($1 == "submenuentry") {depth++; next}
+            if (depth) {
+                if ($1 == "}") depth--
+                next
+            }
+            if ($1 == "disabled") active = 0
+            if ($1 == "loader") loader = $2
+            if ($1 == "initrd") initrd = $2
+            if ($1 != "}") next
+            active = 0
+            if (!matches()) next
+            if (label != "") print "timeout 1\nscanfor manual" ORS entry
+            found = 1
+            exit
+        }
+        END {exit !found}' "$1"
 }

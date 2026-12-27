@@ -38,6 +38,8 @@ n=0
 for name in $found; do
     n=$((n + 1))
     case "$name" in
+        # The pinned T2 package and service use this literal group.
+        ncz-t2-fancontrol) reserved "$name" && ok "the T2 service group is reserved" || no "the T2 service group is available as a login name" ;;
         _*) ok "created name '$name' is a system-account name (leading underscore: adduser's NAME_REGEX can never produce it)" ;;
         *) no "a hook creates '$name': system users/groups must start with an underscore so they can never collide with a login name" ;;
     esac

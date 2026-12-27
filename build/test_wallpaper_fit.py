@@ -555,7 +555,7 @@ class DebPackaging(unittest.TestCase):
                     tree / "usr/share/ncz-wallpapers/aspect/16x10/cygnus-2610"
                 ).iterdir()
             )
-            self.assertEqual(len(originals), 12)
+            self.assertEqual(len(originals), 18)
             self.assertEqual(originals, variants)
             self.assertFalse(
                 (tree / "usr/share/backgrounds/ncz/cygnus-2610/16x10").exists(),
@@ -628,7 +628,7 @@ class CygnusAssets(unittest.TestCase):
 
     def test_every_image_has_a_variant(self):
         names = [p.name for p in self.originals()]
-        self.assertEqual(len(names), 12)
+        self.assertEqual(len(names), 18)
         self.assertEqual(names, sorted(p.name for p in VARIANTS.glob("*.jpg")))
 
     def test_variant_ratio_16x10(self):

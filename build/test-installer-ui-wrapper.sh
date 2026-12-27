@@ -123,7 +123,8 @@ erase = [
      "  Components:        %s" % (
          "no" if mode in ("text_lost_rescue", "amd_lost_rescue") else "yes",
          "no optional components" if mode in ("text_swapped_choices", "amd_swapped_choices")
-         else "Full Singularity desktop + management container + rescue partition")
+         else "Full Singularity desktop + management container + rescue partition" if mode == "amd_legacy_review"
+         else "management container + rescue partition")
      + ("" if mode == "amd_no_disk_label" else "\n  CONTINUING ERASES EVERYTHING ON unknown model 32 GB /dev/vda. This cannot be undone.")),
 ]
 if mode in ("text_swapped_choices", "amd_swapped_choices"):
@@ -230,6 +231,8 @@ run_case amd_missing_disk amd64 amd_missing_disk 1 "never matched" || fail=1
 run_case amd_swapped_choices amd64 amd_swapped_choices 1 "Choices/Choices-C swapped" || fail=1
 # the component defaults are lost at the erase review
 run_case amd_lost_rescue amd64 amd_lost_rescue 1 "default rescue partition was lost" || fail=1
+# the desktop is the installation profile, not a component: a review that lists it comes from the wrong chooser path
+run_case amd_legacy_review amd64 amd_legacy_review 1 "did not keep the defaults" || fail=1
 run_case amd_no_disk_label amd64 amd_no_disk_label 1 "does not name the target disk" || fail=1
 # wrong prompt order is caught on amd64 too
 run_case amd_wrong_order amd64 amd_wrong_order 1 "never matched" || fail=1

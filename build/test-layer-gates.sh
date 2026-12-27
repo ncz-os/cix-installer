@@ -399,7 +399,7 @@ echo "== 11. overlay manifest: user.overlay.opaque directories =="
 # so today's manifests are byte-identical.
 L="$ROOT/build/build-squashfs-layers.sh"
 GEN="$T/gen-manifest.py"
-sed -n "/<<'PYOVERLAY'\$/,/^PYOVERLAY\$/p" "$L" | sed '1d;$d' > "$GEN"
+sed -n "/<<'PYOVERLAY'/,/^PYOVERLAY\$/p" "$L" | sed '1d;$d' > "$GEN"
 [ -s "$GEN" ] && ok "overlay manifest generator extracted" || bad "could not extract the PYOVERLAY generator"
 M="$T/opq"; U11="$M/up"; L11="$M/lower"
 mkdir -p "$U11/etc/new" "$U11/etc/shared" "$U11/usr/plain" "$L11/etc/shared" "$L11/usr/plain"

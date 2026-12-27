@@ -107,8 +107,8 @@ def parse_ssplugin_lock(path):
 # (The manifest's own comment: the installer's user-setup step runs
 # `apt-get install sudo` in the target; finish-install/pkgsel reach for
 # installation-report and popularity-contest.)
-INSTALL_EXTRA_DEBIAN = {"sudo", "installation-report", "popularity-contest"}
-INSTALL_EXTRA_REQUIRED = {"sudo"}
+INSTALL_EXTRA_DEBIAN = {"sudo", "installation-report", "popularity-contest", "libtext-iconv-perl"}
+INSTALL_EXTRA_REQUIRED = {"sudo", "libtext-iconv-perl"}
 
 # Manifest basename -> (arch, variant union). install-extra is arch-neutral
 # and feeds the offline INSTALL mirror, so it spans all five variants.
@@ -122,6 +122,7 @@ MANIFEST_ARCH_VARIANT = {
     "mgmt.pkgs": ("arm64", "mgmt"),
     "firmware.pkgs": ("all", "desktop,installer,mgmt,rescue,server"),
     "install-extra.pkgs": ("all", "desktop,installer,mgmt,rescue,server"),
+    "install-extra-amd64.pkgs": ("amd64", "desktop,installer,server"),
 }
 
 
@@ -226,23 +227,23 @@ def parse_dkms_conf(path):
 
 # T1 (2026-10-05, post-install/56-t2-dkms.sh). required is the
 # install policy, not "the source tree exists":
-#   t2smc, t2gmux   default DKMS set on T2 hardware
-#   t2thunderbolt   opt-in only (NCZ_T2_DKMS_EXTRA); blacklisted otherwise
+#   t2smc, t2gmux   required on T2 hardware, with a per-kernel DKMS fallback
+#   t2thunderbolt   loading is opt-in (NCZ_T2_DKMS_EXTRA); blacklisted otherwise
 #   t2smp           dropped: in-kernel patch 9001 owns CPU-hotplug ordering;
 #                   the hook always blacklists it, dkms-removes it, and
 #                   deletes /usr/src/t2smp-*. The vendored tree stays for review.
 T2_DKMS_POLICY = {
     "t2smc": (
         "yes",
-        "Default T2 DKMS module (thermal/SMC). Built per-kernel on T2 hardware.",
+        "Required on T2 hardware for thermal/SMC. The kernel supplies it under kernel/drivers/staging/t2-apple, with a per-kernel DKMS fallback.",
     ),
     "t2gmux": (
         "yes",
-        "Default T2 DKMS module (APP000B gmux). Built per-kernel on T2 hardware; apple_gmux blacklisted.",
+        "Required on T2 hardware for APP000B gmux. The kernel supplies it under kernel/drivers/staging/t2-apple, with a per-kernel DKMS fallback. apple_gmux is blacklisted.",
     ),
     "t2thunderbolt": (
         "conditional:NCZ_T2_DKMS_EXTRA=t2thunderbolt",
-        "Opt-in only (2026-10-05). Blacklisted and dkms-removed unless NCZ_T2_DKMS_EXTRA=t2thunderbolt.",
+        "Supplied by the kernel under kernel/drivers/staging/t2-apple or built via DKMS. Loading is blacklisted unless NCZ_T2_DKMS_EXTRA=t2thunderbolt.",
     ),
     "t2smp": (
         "no",
@@ -284,7 +285,11 @@ def parse_t2_dkms_modules(kernel_root):
             "variant": "desktop,installer,mgmt,rescue,server",
             "required": required,
             "version_floor": ver or "",
-            "installed_by": "post-install/56-t2-dkms.sh (dkms build/install)",
+            "installed_by": (
+                "post-install/56-t2-dkms.sh (dkms build/install)"
+                if d == "t2smp" else
+                "post-install/56-t2-dkms.sh (in-tree kernel module or DKMS fallback)"
+            ),
             "verified_by": "build/verify-dkms-modules.sh",
             "provenance": provenance,
             "notes": policy_note,
@@ -855,6 +860,36 @@ def main(argv=None):
             continue
         pkgs = parse_pkgs(path)
         for pkg in pkgs:
+            if fname == "install-extra-amd64.pkgs" and pkg == "ncz-t2-fancontrol":
+                all_rows.append({
+                    "name": pkg,
+                    "kind": "staged-deb",
+                    "source": "staged:build/ncz-t2-fancontrol-debs/ncz-t2-fancontrol_*_amd64.deb",
+                    "arch": arch,
+                    "variant": variant,
+                    "required": "yes",
+                    "version_floor": (root / "packaging/ncz-t2-fancontrol/version").read_text().strip(),
+                    "installed_by": "post-install/56-t2-dkms.sh",
+                    "verified_by": "build/verify-offline-mirror-seeds.sh",
+                    "provenance": f"manifests/{fname}; build/build-ncz-t2-fancontrol-deb.sh; packaging/ncz-t2-fancontrol/",
+                    "notes": "Required in the amd64 media pool; installed and enabled on Apple T2 hardware only.",
+                })
+                continue
+            if fname == "install-extra-amd64.pkgs" and pkg == "ncz-t2-sleep":
+                all_rows.append({
+                    "name": pkg,
+                    "kind": "staged-deb",
+                    "source": "staged:build/ncz-t2-sleep-deb/ncz-t2-sleep_*_amd64.deb",
+                    "arch": arch,
+                    "variant": variant,
+                    "required": "yes",
+                    "version_floor": (root / "packaging/ncz-t2-sleep/version").read_text().strip(),
+                    "installed_by": "post-install/70-bootloader.sh",
+                    "verified_by": "build/verify-offline-mirror-seeds.sh,build/verify-installed-target.sh",
+                    "provenance": f"manifests/{fname}; build/build-ncz-t2-sleep-deb.sh; packaging/ncz-t2-sleep/",
+                    "notes": "Required in the amd64 media pool; changes sleep settings on Apple T2 hardware only.",
+                })
+                continue
             ncz = is_ncz_name(pkg)
             if not ncz and pkg in ncz_deb_names:
                 # libdrm-*: the NCZ_LOCAL_DEBS staged pool is the resolution

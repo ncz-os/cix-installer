@@ -201,14 +201,26 @@ class ClosureTest(unittest.TestCase):
         manifests = self.root / "manifests"
         manifests.mkdir()
         (manifests / "installer-base-amd64.pkgs").write_text("common\nlibpam-systemd\n")
+        (manifests / "installer-base.pkgs").write_text("common\n")
         (manifests / "firmware.pkgs").write_text("common\n")
         (manifests / "install-extra.pkgs").write_text("extra\n")
+        (manifests / "install-extra-amd64.pkgs").write_text("ncz-t2-fancontrol\n")
         seeds = closure.server_seeds(self.root, "amd64")
         self.assertEqual(
             seeds["common"], ["firmware.pkgs", "installer-base-amd64.pkgs"]
         )
         self.assertEqual(seeds["libpam-systemd"], ["hook", "installer-base-amd64.pkgs"])
         self.assertEqual(seeds["initramfs-tools"], ["hook"])
+        self.assertEqual(seeds["ncz-t2-fancontrol"], ["install-extra-amd64.pkgs"])
+        self.assertNotIn("ncz-t2-fancontrol", closure.server_seeds(self.root, "arm64"))
+
+    def test_server_pool_must_carry_text_iconv(self):
+        # The debootstrap stub installs it from this pool. "hook" seeds may be absent, so it must not be one.
+        for arch in ("amd64", "arm64"):
+            self.assertEqual(
+                closure.server_seeds(ROOT, arch)["libtext-iconv-perl"],
+                ["install-extra.pkgs"],
+            )
 
     def test_cli_report_records_external_list(self):
         self.add("server", Depends="apple-t2-audio-config")
@@ -396,6 +408,7 @@ class ClosureTest(unittest.TestCase):
         for directory in (payload, medium, work):
             directory.mkdir()
         with (
+            mock.patch.object(writer, "expanded_bytes", return_value=4096),
             mock.patch.object(writer, "_desktop_payload_mode", return_value="medium"),
             mock.patch.object(
                 writer, "build_server_archives", side_effect=RuntimeError("stop")
@@ -418,6 +431,7 @@ class ClosureTest(unittest.TestCase):
         for name in ("ncz-assets-amd64.tar.gz", "ncz-pool-amd64.tar.gz"):
             (server / name).write_bytes(name.encode())
         with (
+            mock.patch.object(writer, "expanded_bytes", return_value=4096),
             mock.patch.object(writer, "_desktop_payload_mode", return_value="medium"),
             mock.patch.object(writer, "stage_fetch_aria2c"),
             mock.patch.dict(os.environ, {}, clear=True),

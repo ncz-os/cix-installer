@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:01:55 -0500
+Subject: [PATCH] settings: change only the theme keys in the GTK settings
+ files
+
+Choosing a theme, turning the Singularity GTK theme on or off and switching
+dark mode replaced settings.ini with two or three lines, dropping the button
+layout and everything else, and turning the switch off left the theme set.
+Keys are now merged, and the replaced values are restored on switch-off.
+---
+ meson.build                                   |   7 +
+ .../sidebar/pages/desktop_page.vala           |  47 ++-----
+ src/core/gtk_theme_settings.vala              | 125 ++++++++++++++++++
+ src/core/main.vala                            |  11 +-
+ tests/gtk_theme_settings_test.vala            |  74 +++++++++++
+ 5 files changed, 221 insertions(+), 43 deletions(-)
+ create mode 100644 src/core/gtk_theme_settings.vala
+ create mode 100644 tests/gtk_theme_settings_test.vala
+
+diff --git a/meson.build b/meson.build
+index c5ebb8a..0b57a4d 100644
+--- a/meson.build
++++ b/meson.build
+@@ -429,6 +429,7 @@ singularity_core_sources = files(
+     'src/core/preview_cache.vala',
+     'src/core/extreme_mode_manager.vala',
+     'src/core/wallpaper_manager.vala',
++    'src/core/gtk_theme_settings.vala',
+     'src/core/dynamic_wallpaper.vala',
+     'src/core/dynamic_wallpaper_heic.vala',
+     'src/core/heic_decoder.c',
+@@ -1292,3 +1293,9 @@ test('proc-stat', proc_stat_test)
+ # tests/ux/desktop_settings_drill.py, needs a disposable session and is run by hand.
+ test('desktop-settings-contract', find_program('python3'),
+   args: [files('tests/desktop_settings_contract_test.py')])
++
++gtk_theme_settings_test = executable('gtk-theme-settings-test',
++  sources: ['src/core/gtk_theme_settings.vala', 'tests/gtk_theme_settings_test.vala'],
++  dependencies: [dependency('gobject-2.0'), dependency('glib-2.0')],
++)
++test('gtk-theme-settings', gtk_theme_settings_test)
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index e01408a..e89b411 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -1043,17 +1043,8 @@ namespace Singularity {
+                 } catch (Error e) {
+                     warning("desktop: failed to set gtk-theme: %s", e.message);
+                 }
+-                try {
+-                    string gtk3_dir = GLib.Path.build_filename(GLib.Environment.get_home_dir(), ".config", "gtk-3.0");
+-                    GLib.DirUtils.create_with_parents(gtk3_dir, 0755);
+-                    string ini_path = GLib.Path.build_filename(gtk3_dir, "settings.ini");
+-                    bool dark = settings.get_boolean("dark-mode");
+-                    string prefer = dark ? "1" : "0";
+-                    GLib.FileUtils.set_contents(ini_path,
+-                        "[Settings]\ngtk-application-prefer-dark-theme=%s\ngtk-theme-name=%s\n".printf(prefer, val));
+-                } catch (Error e) {
+-                    warning("desktop: failed to write gtk-3.0/settings.ini: %s", e.message);
+-                }
++                new Singularity.GtkThemeSettings().set_theme("gtk-3.0", val,
++                    settings.get_boolean("dark-mode"));
+             });
+             tuning_row.add_row(gtk3_row);
+ 
+@@ -1073,40 +1064,29 @@ namespace Singularity {
+             } catch (Error e) {}
+             var gtk4_row = new SelectionRow(_("GTK4 Theme"), gtk4_themes.to_array(), current_gtk4_theme);
+             gtk4_row.selected.connect((val) => {
+-                try {
+-                    string gtk4_dir = GLib.Path.build_filename(GLib.Environment.get_home_dir(), ".config", "gtk-4.0");
+-                    GLib.DirUtils.create_with_parents(gtk4_dir, 0755);
+-                    bool dark = settings.get_boolean("dark-mode");
+-                    string prefer = dark ? "1" : "0";
+-                    GLib.FileUtils.set_contents(GLib.Path.build_filename(gtk4_dir, "settings.ini"),
+-                        "[Settings]\ngtk-application-prefer-dark-theme=%s\ngtk-theme-name=%s\n".printf(prefer, val));
+-                } catch (Error e) {
+-                    warning("desktop: failed to write gtk-4.0/settings.ini: %s", e.message);
+-                }
++                new Singularity.GtkThemeSettings().set_theme("gtk-4.0", val,
++                    settings.get_boolean("dark-mode"));
+             });
+             tuning_row.add_row(gtk4_row);
+ 
+             // Wire the Singularity-theme toggle: apply the theme + dark
+             // preference and lock the manual GTK selectors while it is on.
+             void apply_singularity_gtk_theme() {
+-                bool dark = settings.get_boolean("dark-mode");
+-                string prefer = dark ? "1" : "0";
+                 try {
+                     var iface = new GLib.Settings("org.gnome.desktop.interface");
++                    new Singularity.GtkThemeSettings().apply_managed(
++                        iface.get_string("gtk-theme"), settings.get_boolean("dark-mode"));
+                     iface.set_string("gtk-theme", "Singularity");
+                 } catch (Error e) {
+                     warning("desktop: failed to set Singularity gtk-theme: %s", e.message);
+                 }
+-                foreach (string ver in new string[]{"gtk-3.0", "gtk-4.0"}) {
+-                    try {
+-                        string vdir = GLib.Path.build_filename(GLib.Environment.get_home_dir(), ".config", ver);
+-                        GLib.DirUtils.create_with_parents(vdir, 0755);
+-                        GLib.FileUtils.set_contents(GLib.Path.build_filename(vdir, "settings.ini"),
+-                            "[Settings]\ngtk-application-prefer-dark-theme=%s\ngtk-theme-name=Singularity\n".printf(prefer));
+-                    } catch (Error e) {
+-                        warning("desktop: failed to write %s/settings.ini: %s", ver, e.message);
+-                    }
+-                }
++            }
++            void restore_gtk_theme() {
++                var iface = new GLib.Settings("org.gnome.desktop.interface");
++                string? theme = new Singularity.GtkThemeSettings().restore_managed();
++                if (theme != null) iface.set_string("gtk-theme", theme);
++                else if (iface.get_string("gtk-theme") == "Singularity") iface.reset("gtk-theme");
++                gtk3_row.current_value = iface.get_string("gtk-theme");
+             }
+             void update_singularity_theme_lock() {
+                 bool on = settings.get_boolean("auto-gtk-theming");
+@@ -1118,6 +1098,7 @@ namespace Singularity {
+                 settings.set_boolean("auto-gtk-theming", auto_gtk_row.switch_btn.active);
+                 update_singularity_theme_lock();
+                 if (auto_gtk_row.switch_btn.active) apply_singularity_gtk_theme();
++                else restore_gtk_theme();
+             });
+             settings.changed["dark-mode"].connect(() => {
+                 if (settings.get_boolean("auto-gtk-theming")) apply_singularity_gtk_theme();
+diff --git a/src/core/gtk_theme_settings.vala b/src/core/gtk_theme_settings.vala
+new file mode 100644
+index 0000000..8f74665
+--- /dev/null
++++ b/src/core/gtk_theme_settings.vala
+@@ -0,0 +1,125 @@
++using GLib;
++
++namespace Singularity {
++
++    // Edits single keys of the per-user GTK settings.ini files. Everything else
++    // in them stays. While the Singularity theme switch is on, the values it
++    // replaces are kept so that switching it off puts them back.
++    public class GtkThemeSettings : Object {
++        private const string GROUP = "Settings";
++        private const string DARK = "gtk-application-prefer-dark-theme";
++        private const string THEME = "gtk-theme-name";
++        private const string SAVED_THEME = "Singularity";
++        private const string[] VERSIONS = { "gtk-3.0", "gtk-4.0" };
++
++        private string config_dir;
++
++        public GtkThemeSettings(string? config_dir = null) {
++            this.config_dir = config_dir ?? Environment.get_user_config_dir();
++        }
++
++        private string ini_path(string version) {
++            return Path.build_filename(config_dir, version, "settings.ini");
++        }
++
++        private string backup_path() {
++            return Path.build_filename(config_dir, "singularity", "gtk-theme-backup.ini");
++        }
++
++        // A file that exists but does not parse is left alone.
++        private KeyFile? load(string path) {
++            var kf = new KeyFile();
++            if (!FileUtils.test(path, FileTest.EXISTS)) return kf;
++            try {
++                kf.load_from_file(path, KeyFileFlags.KEEP_COMMENTS | KeyFileFlags.KEEP_TRANSLATIONS);
++            } catch (Error e) {
++                warning("not changing %s: %s", path, e.message);
++                return null;
++            }
++            return kf;
++        }
++
++        private void save(string path, KeyFile kf) {
++            DirUtils.create_with_parents(Path.get_dirname(path), 0755);
++            try {
++                FileUtils.set_contents(path, kf.to_data());
++            } catch (Error e) {
++                warning("cannot write %s: %s", path, e.message);
++            }
++        }
++
++        private static string? value_of(KeyFile kf, string group, string key) {
++            try {
++                return kf.get_value(group, key);
++            } catch (KeyFileError e) {
++                return null;
++            }
++        }
++
++        private void set_values(string version, string? prefer_dark, string? theme) {
++            var kf = load(ini_path(version));
++            if (kf == null) return;
++            if (prefer_dark != null) kf.set_value(GROUP, DARK, prefer_dark);
++            if (theme != null) kf.set_value(GROUP, THEME, theme);
++            save(ini_path(version), kf);
++        }
++
++        public void set_prefer_dark(string version, bool dark) {
++            set_values(version, dark ? "1" : "0", null);
++        }
++
++        public void set_theme(string version, string theme, bool dark) {
++            set_values(version, dark ? "1" : "0", theme);
++        }
++
++        // gsettings_theme is the current org.gnome.desktop.interface value.
++        public void apply_managed(string gsettings_theme, bool dark) {
++            if (!FileUtils.test(backup_path(), FileTest.EXISTS)) {
++                var backup = new KeyFile();
++                if (gsettings_theme != SAVED_THEME)
++                    backup.set_value("gsettings", THEME, gsettings_theme);
++                foreach (string version in VERSIONS) {
++                    backup.set_boolean(version, "existed", FileUtils.test(ini_path(version), FileTest.EXISTS));
++                    var kf = load(ini_path(version));
++                    if (kf == null) continue;
++                    string? theme = value_of(kf, GROUP, THEME);
++                    if (theme == SAVED_THEME) continue;
++                    if (theme != null) backup.set_value(version, THEME, theme);
++                    string? prefer = value_of(kf, GROUP, DARK);
++                    if (prefer != null) backup.set_value(version, DARK, prefer);
++                }
++                save(backup_path(), backup);
++            }
++            foreach (string version in VERSIONS)
++                set_theme(version, SAVED_THEME, dark);
++        }
++
++        // Returns the gsettings theme to restore, or null to reset it.
++        public string? restore_managed() {
++            var backup = load(backup_path()) ?? new KeyFile();
++            foreach (string version in VERSIONS) {
++                var kf = load(ini_path(version));
++                if (kf == null) continue;
++                foreach (string key in new string[] { THEME, DARK }) {
++                    string? old = value_of(backup, version, key);
++                    if (old != null) {
++                        kf.set_value(GROUP, key, old);
++                    } else if (key == DARK || value_of(kf, GROUP, key) == SAVED_THEME) {
++                        try { kf.remove_key(GROUP, key); } catch (KeyFileError e) {}
++                    }
++                }
++                bool existed = true;
++                try { existed = backup.get_boolean(version, "existed"); } catch (KeyFileError e) {}
++                bool empty = true;
++                try { empty = kf.get_keys(GROUP).length == 0; } catch (KeyFileError e) {}
++                if (!existed && empty)
++                    FileUtils.unlink(ini_path(version));
++                else if (FileUtils.test(ini_path(version), FileTest.EXISTS))
++                    save(ini_path(version), kf);
++            }
++            string? theme = value_of(backup, "gsettings", THEME);
++            FileUtils.unlink(backup_path());
++            return theme;
++        }
++    }
++}
+diff --git a/src/core/main.vala b/src/core/main.vala
+index 1d46d93..0e1df32 100644
+--- a/src/core/main.vala
++++ b/src/core/main.vala
+@@ -1582,16 +1582,7 @@ public class SingularityApp : Singularity.ShellApplication, Singularity.Shell.Sh
+         }
+         // GTK3 has no portal appearance backend, so write its settings.ini for
+         // dark mode. GTK4 apps already follow color-scheme through the portal.
+-        string prefer = app_dark ? "1" : "0";
+-        try {
+-            string gtk3_dir = GLib.Path.build_filename(GLib.Environment.get_home_dir(), ".config", "gtk-3.0");
+-            GLib.DirUtils.create_with_parents(gtk3_dir, 0755);
+-            GLib.FileUtils.set_contents(
+-                GLib.Path.build_filename(gtk3_dir, "settings.ini"),
+-                "[Settings]\ngtk-application-prefer-dark-theme=%s\n".printf(prefer));
+-        } catch (GLib.Error e) {
+-            warning("Failed to write gtk-3.0/settings.ini: %s", e.message);
+-        }
++        new Singularity.GtkThemeSettings().set_prefer_dark("gtk-3.0", app_dark);
+         // labwc themerc is refreshed by update_accent_color() above (called via
+         // the accent re-apply), so no separate call is needed here.
+     }
+diff --git a/tests/gtk_theme_settings_test.vala b/tests/gtk_theme_settings_test.vala
+new file mode 100644
+index 0000000..62e5145
+--- /dev/null
++++ b/tests/gtk_theme_settings_test.vala
+@@ -0,0 +1,74 @@
++using GLib;
++using Singularity;
++
++private string config() {
++    try {
++        return DirUtils.make_tmp("gtktheme-XXXXXX");
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++}
++
++private void write_ini(string dir, string version, string body) {
++    DirUtils.create_with_parents(Path.build_filename(dir, version), 0755);
++    try {
++        FileUtils.set_contents(Path.build_filename(dir, version, "settings.ini"), body);
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++}
++
++private string read_ini(string dir, string version) {
++    string body = "";
++    try {
++        FileUtils.get_contents(Path.build_filename(dir, version, "settings.ini"), out body);
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++    return body;
++}
++
++private void test_other_keys_survive() {
++    string dir = config();
++    write_ini(dir, "gtk-3.0", "[Settings]\ngtk-decoration-layout=close:\ngtk-theme-name=Cygnus\n");
++    var gtk = new GtkThemeSettings(dir);
++    gtk.set_theme("gtk-3.0", "Adwaita", true);
++    gtk.set_prefer_dark("gtk-3.0", false);
++    string body = read_ini(dir, "gtk-3.0");
++    assert(body.contains("gtk-decoration-layout=close:"));
++    assert(body.contains("gtk-theme-name=Adwaita"));
++    assert(body.contains("gtk-application-prefer-dark-theme=0"));
++}
++
++private void test_switch_off_restores() {
++    string dir = config();
++    write_ini(dir, "gtk-3.0", "[Settings]\ngtk-decoration-layout=close:\ngtk-theme-name=Cygnus\n");
++    var gtk = new GtkThemeSettings(dir);
++    gtk.apply_managed("Cygnus", true);
++    gtk.apply_managed("Singularity", false);
++    assert(read_ini(dir, "gtk-3.0").contains("gtk-theme-name=Singularity"));
++    assert(gtk.restore_managed() == "Cygnus");
++    string body = read_ini(dir, "gtk-3.0");
++    assert(body.contains("gtk-decoration-layout=close:"));
++    assert(body.contains("gtk-theme-name=Cygnus"));
++    assert(!body.contains("prefer-dark"));
++    // the gtk-4.0 file did not exist before
++    assert(!FileUtils.test(Path.build_filename(dir, "gtk-4.0", "settings.ini"), FileTest.EXISTS));
++}
++
++private void test_switch_off_without_backup() {
++    string dir = config();
++    write_ini(dir, "gtk-4.0", "[Settings]\ngtk-decoration-layout=close:\ngtk-theme-name=Singularity\n");
++    assert(new GtkThemeSettings(dir).restore_managed() == null);
++    string body = read_ini(dir, "gtk-4.0");
++    assert(body.contains("gtk-decoration-layout=close:"));
++    assert(!body.contains("gtk-theme-name"));
++}
++
++int main(string[] args) {
++    Test.init(ref args);
++    Test.add_func("/gtk-theme/other-keys-survive", test_other_keys_survive);
++    Test.add_func("/gtk-theme/switch-off-restores", test_switch_off_restores);
++    Test.add_func("/gtk-theme/switch-off-without-backup", test_switch_off_without_backup);
++    return Test.run();
++}

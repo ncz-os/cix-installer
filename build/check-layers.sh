@@ -116,9 +116,13 @@ _cache_key() { printf '%s' "$1" | md5sum 2>/dev/null | awk '{print $1}'; }
 _cached() {  # <kind> <layer> <producer...>
     local kind="$1" l="$2"; shift 2
     [ -n "$_CACHE" ] || { "$@"; return; }
-    local f="$_CACHE/$(printf '%s' "$l" | md5sum | awk '{print $1}').$kind"
-    [ -s "$f" ] && { cat "$f"; return; }
-    "$@" | tee "$f"
+    local f key
+    key=$(_cache_key "$l") || return 1
+    f="$_CACHE/$key.$kind"
+    if [ ! -s "$f" ]; then
+        "$@" > "$f.$BASHPID" && mv "$f.$BASHPID" "$f" || return 1
+    fi
+    cat "$f"
 }
 _listing_raw() {  # normalized member paths, one per line (no leading ./ or squashfs-root/)
     local l="$1" k; k="$(_layer_kind "$l")"
@@ -164,20 +168,32 @@ _meta_raw() {  # mode<TAB>owner/group<TAB>size<TAB>path<TAB>mtime  (best effort)
 }
 _listing() { _cached listing "$1" _listing_raw "$1"; }
 _meta()    { _cached meta    "$1" _meta_raw    "$1"; }
-_has() { local l="$1" p="$2"; _listing "$l" | grep >/dev/null -x "$p"; }
+_has() { local l="$1" p="$2"; _listing "$l" | grep >/dev/null -Fx -- "$p"; }
 # An overlay delta (desktop, desktop-hotfix) carries only what it changed; an
 # unchanged file lives in a lower layer (--lower, nearest first).
-_has_stack() {  # layer path
-    local l="$1" p="$2" lw
-    _has "$l" "$p" && return 0
-    for lw in "${LOWERS[@]}"; do [ -e "$lw" ] && _has "$lw" "$p" && return 0; done
+_stack_source() {
+    local l="$1" p="$2" lw manifest barrier
+    for lw in "$l" "${LOWERS[@]}"; do
+        [ -e "$lw" ] || return 1
+        manifest="${lw%.squashfs}.overlay-manifest"
+        barrier=""
+        if [ -f "$manifest" ]; then
+            barrier=$(awk -F '\t' -v p="$p" '
+                $1=="whiteout" && (p==$2 || index(p,$2"/")==1) {print "removed"; exit}
+                $1=="opaque" && index(p,$2"/")==1 {opaque=1}
+                END {if (opaque) print "opaque"}' "$manifest") || return 1
+            [[ "$barrier" != removed* ]] || return 1
+        fi
+        if _has "$lw" "$p"; then echo "$lw"; return 0; fi
+        [ -z "$barrier" ] || return 1
+    done
     return 1
 }
-_cat_stack() {  # layer path -> the member from the nearest layer that has it
-    local l="$1" p="$2" lw
-    _has "$l" "$p" && { _cat "$l" "$p"; return; }
-    for lw in "${LOWERS[@]}"; do [ -e "$lw" ] && _has "$lw" "$p" && { _cat "$lw" "$p"; return; }; done
-    return 1
+_has_stack() { _stack_source "$@" >/dev/null; }
+_cat_stack() {
+    local src
+    src=$(_stack_source "$@") || return 1
+    _cat "$src" "$2"
 }
 _cat() {  # cat a member (best effort)
     local l="$1" p="$2" k; k="$(_layer_kind "$l")"
@@ -201,7 +217,9 @@ chk_integrity() {  # LAYER, label
         _rec "$lbl" sqfs-integrity FAIL "unsquashfs -s rejected $l (corrupt/truncated)"
         return
     fi
-    local n; n="$(_listing "$l" | wc -l | tr -d ' ')"
+    local n; n="$(_listing "$l" | wc -l | tr -d ' ')" || {
+        _rec "$lbl" sqfs-integrity FAIL "cannot list squashfs members"; return
+    }
     if [ "${n:-0}" -lt 10 ]; then
         _rec "$lbl" sqfs-integrity FAIL "squashfs member count suspiciously low ($n)"
         return
@@ -296,11 +314,14 @@ chk_leftovers() {  # LAYER, label
 
 chk_dpkg_status() {  # LAYER, label
     local l="$1" lbl="$2"
-    if ! _has "$l" "var/lib/dpkg/status"; then
+    if ! _has_stack "$l" "var/lib/dpkg/status"; then
         _rec "$lbl" dpkg-status SKIP "no var/lib/dpkg/status (partial/overlay layer)"
         return
     fi
-    local st; st="$(_cat "$l" var/lib/dpkg/status 2>/dev/null)"
+    local st
+    st="$(_cat_stack "$l" var/lib/dpkg/status 2>/dev/null)" || {
+        _rec "$lbl" dpkg-status FAIL "cannot read package status"; return
+    }
     local bad
     bad="$(printf '%s' "$st" | awk '/^Status:/{s=$0; sub(/^Status:[ \t]*/,"",s); if (s ~ /(half-installed|half-configured|unpacked|half-)/) print s}' | sort -u | head -10)"
     if [ -n "$bad" ]; then
@@ -325,7 +346,7 @@ chk_dpkg_status() {  # LAYER, label
 chk_manifest() {  # LAYER, label, manifest
     local l="$1" lbl="$2" mf="$3"
     [ -n "$mf" ] && [ -f "$mf" ] || { _rec "$lbl" pkg-set-manifest SKIP "no --manifest given"; return; }
-    if ! _has "$l" "var/lib/dpkg/status"; then _rec "$lbl" pkg-set-manifest SKIP "no dpkg status"; return; fi
+    if ! _has_stack "$l" "var/lib/dpkg/status"; then _rec "$lbl" pkg-set-manifest SKIP "no dpkg status"; return; fi
     # The manifests/ *.pkgs files are SEED lists (package names, no versions):
     # the layer's closure installs far more than the seeds.  So: every seeded
     # package must be present (subset), and the full set+version equality is
@@ -334,8 +355,10 @@ chk_manifest() {  # LAYER, label, manifest
     local want_names have have_names missing with_ver
     want_names="$(grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$mf" | awk '{print $1}' | sort -u)"
     with_ver="$(grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$mf" | awk 'NF>=2{c++} END{print c+0}')"
-    have="$(_cat "$l" var/lib/dpkg/status 2>/dev/null | awk '
-        /^Package:/{p=$2} /^Version:/{v=$2; if(p!=""){print p"\t"v; p=""}}' | sort -u)"
+    have="$(_cat_stack "$l" var/lib/dpkg/status 2>/dev/null | awk '
+        /^Package:/{p=$2} /^Version:/{v=$2; if(p!=""){print p"\t"v; p=""}}' | sort -u)" || {
+        _rec "$lbl" pkg-set-manifest FAIL "cannot read package inventory"; return
+    }
     have_names="$(printf '%s\n' "$have" | awk -F'\t' 'NF{print $1}' | sort -u)"
     missing="$(comm -23 <(printf '%s\n' "$want_names") <(printf '%s\n' "$have_names") | head -20)"
     if [ -n "$missing" ]; then
@@ -358,8 +381,16 @@ chk_manifest() {  # LAYER, label, manifest
 
 chk_no_ubuntu() {  # LAYER, label
     local l="$1" lbl="$2"
-    _has "$l" "var/lib/dpkg/status" || { _rec "$lbl" no-ubuntu SKIP "no dpkg status"; return; }
-    local st hit; st="$(_cat "$l" var/lib/dpkg/status 2>/dev/null)"
+    _has_stack "$l" "var/lib/dpkg/status" || { _rec "$lbl" no-ubuntu SKIP "no dpkg status"; return; }
+    local st hit sources=""
+    st="$(_cat_stack "$l" var/lib/dpkg/status 2>/dev/null)" || {
+        _rec "$lbl" no-ubuntu FAIL "cannot read dpkg status"; return
+    }
+    if _has_stack "$l" etc/apt/sources.list; then
+        sources="$(_cat_stack "$l" etc/apt/sources.list 2>/dev/null)" || {
+            _rec "$lbl" no-ubuntu FAIL "cannot read etc/apt/sources.list"; return
+        }
+    fi
     # An Ubuntu build shows as Origin: Ubuntu/Canonical, the Ubuntu Developers or
     # Canonical maintainer, or an Ubuntu version suffix (0ubuntu1, 3build1). A
     # Debian package whose Debian maintainer has an ubuntu.com address
@@ -369,10 +400,12 @@ chk_no_ubuntu() {  # LAYER, label
         /^Package:/ { p = $2 }
         /^Origin:[[:space:]]*(Ubuntu|Canonical)/ { print p; next }
         /^Maintainer:[[:space:]]*(Ubuntu (Core )?Developers|Canonical)/ { print p; next }
-        /^Version:.*[0-9](ubuntu|build)[0-9]+/ { print p }' | sort -u | tr '\n' ' ')"
+        /^Version:.*[0-9](ubuntu|build)[0-9]+/ { print p }' | sort -u | tr '\n' ' ')" || {
+        _rec "$lbl" no-ubuntu FAIL "cannot check package origins"; return
+    }
     if [ -n "${hit// /}" ]; then
         _rec "$lbl" no-ubuntu FAIL "Ubuntu-built package(s): $hit"
-    elif _has "$l" "etc/apt/sources.list" && _cat "$l" etc/apt/sources.list 2>/dev/null | grep >/dev/null -i ubuntu; then
+    elif grep -qi ubuntu <<< "$sources"; then
         _rec "$lbl" no-ubuntu FAIL "etc/apt/sources.list references ubuntu"
     else
         _rec "$lbl" no-ubuntu PASS "no Ubuntu/Canonical evidence in dpkg status or apt sources"
@@ -540,31 +573,33 @@ chk_content_assertions() {  # LAYER, label
     local -a need=(
         "opt/singularity/bin/singularity-desktop:synthetic desktop binary"
     )
-    if _has "$l" "opt/singularity/bin/singularity-desktop"; then
+    if _has_stack "$l" "opt/singularity/bin/singularity-desktop"; then
         checks=$((checks+1))
         # the session the greeter offers; post-install/20-desktop.sh writes both.
         # (singularity-labwc-session.desktop, checked before, was never written.)
-        { _has "$l" "usr/share/wayland-sessions/singularity.desktop" && _has "$l" "usr/local/bin/ncz-singularity"; } \
+        { _has_stack "$l" "usr/share/wayland-sessions/singularity.desktop" && _has_stack "$l" "usr/local/bin/ncz-singularity"; } \
             || fails="$fails greeter-session-desktop"
     fi
     # greeter / gpu switcher / modprobe blacklists are base+desktop facts
-    if _has "$l" "etc/modprobe.d" || _has "$l" "opt/singularity/bin/labwc"; then
+    if _has_stack "$l" "etc/modprobe.d" || _has_stack "$l" "opt/singularity/bin/labwc"; then
         checks=$((checks+1))
         # both drivers blacklisted (design) is asserted only when the tree exists
-        if _has "$l" "etc/modprobe.d/ncz-gpu.conf"; then
-            local c; c="$(_cat "$l" etc/modprobe.d/ncz-gpu.conf 2>/dev/null)"
+        if _has_stack "$l" "etc/modprobe.d/ncz-gpu.conf"; then
+            local c; c="$(_cat_stack "$l" etc/modprobe.d/ncz-gpu.conf 2>/dev/null)" || fails="$fails gpu-config-read"
             printf '%s' "$c" | grep >/dev/null -i 'blacklist.*mali' || fails="$fails mali-blacklist"
             printf '%s' "$c" | grep >/dev/null -i 'blacklist.*panthor' || fails="$fails panthor-blacklist"
         fi
     fi
     # rEFInd default Mali entry (base layer)
-    if _has "$l" "boot/efi/EFI/BOOT/refind.conf" || _has "$l" "EFI/BOOT/refind.conf"; then
+    if _has_stack "$l" "boot/efi/EFI/BOOT/refind.conf" || _has_stack "$l" "EFI/BOOT/refind.conf"; then
         checks=$((checks+1))
-        local rc; rc="$(_cat "$l" boot/efi/EFI/BOOT/refind.conf 2>/dev/null || _cat "$l" EFI/BOOT/refind.conf 2>/dev/null)"
+        local rc menu=boot/efi/EFI/BOOT/refind.conf
+        _has_stack "$l" "$menu" || menu=EFI/BOOT/refind.conf
+        rc="$(_cat_stack "$l" "$menu" 2>/dev/null)" || fails="$fails refind-read"
         printf '%s' "$rc" | grep >/dev/null -iE 'default_selection.*(mali|sky1)' || fails="$fails refind-default-mali"
     fi
     # apt policy + forky-only rule
-    if _has "$l" "etc/apt/apt.conf.d" || _has "$l" "etc/apt/sources.list.d"; then
+    if _has_stack "$l" "etc/apt/apt.conf.d" || _has_stack "$l" "etc/apt/sources.list.d"; then
         checks=$((checks+1))
         # usr/bin/ncz-apt-policy and etc/apt/apt.conf.d/99ncz-policy, checked
         # before, are produced by nothing in the tree. What ships:
@@ -576,7 +611,11 @@ chk_content_assertions() {  # LAYER, label
         #   * the base layer also carries the Debian kernel-purity pin.
         # In an overlay delta the files may sit unchanged in a lower layer.
         local _ip="usr/local/lib/cix-installer"
-        if _cat "$l" var/lib/dpkg/status 2>/dev/null | awk '/^Package:/{p=$2} /^Status:/{ if (p=="ncz-apt-policy" && $0 ~ /install ok installed/) f=1 } END{exit !f}'; then
+        local status=""
+        if _has_stack "$l" var/lib/dpkg/status; then
+            status="$(_cat_stack "$l" var/lib/dpkg/status 2>/dev/null)" || fails="$fails dpkg-status-read"
+        fi
+        if awk '/^Package:/{p=$2} /^Status:/{ if (p=="ncz-apt-policy" && $0 ~ /install ok installed/) f=1 } END{exit !f}' <<< "$status"; then
             { _has_stack "$l" "usr/sbin/ncz-apt-source" && _has_stack "$l" "usr/share/ncz-apt-policy/apt-separation.sh" \
               && _has_stack "$l" "etc/apt/preferences.d/10-ncz-origin-separation.pref"; } || fails="$fails ncz-apt-policy(package-files)"
         elif _has_stack "$l" "$_ip/post-install/24-apt-sources.sh" || _has_stack "$l" "$_ip/post-install/lib/apt-separation.sh"; then
@@ -587,7 +626,7 @@ chk_content_assertions() {  # LAYER, label
             fails="$fails ncz-apt-policy(absent)"
         fi
         if [ "$lbl" = base ]; then
-            _has "$l" "etc/apt/preferences.d/00-ncz-kernel-purity.pref" || fails="$fails ncz-kernel-purity-pin"
+            _has_stack "$l" "etc/apt/preferences.d/00-ncz-kernel-purity.pref" || fails="$fails ncz-kernel-purity-pin"
         fi
     fi
     if [ "$checks" = 0 ]; then _rec "$lbl" content-assertions SKIP "layer carries none of the checked desktop/base facts"; return; fi
@@ -677,9 +716,23 @@ chk_ownership() {  # LAYER, label
 
 chk_services() {  # LAYER, label
     local l="$1" lbl="$2"
-    _has "$l" "etc/systemd/system" || { _rec "$lbl" systemd-services SKIP "no /etc/systemd/system (partial layer)"; return; }
-    local enabled; enabled="$(_listing "$l" | grep -E '^etc/systemd/system/[^/]+\.(service|socket|target)$' | head -50)"
-    _rec "$lbl" systemd-services PASS "$(printf '%s\n' "$enabled" | grep -c . ) enabled unit file(s) present"
+    if ! _has "$l" "etc/systemd/system" && [ "$lbl" != base ]; then
+        _rec "$lbl" systemd-services SKIP "partial layer without unit inventory"
+        return
+    fi
+    local enabled
+    enabled=$(_listing "$l" | awk '/^etc\/systemd\/system\/[^/]+\.target\.(wants|requires)\/[^/]+\.(service|socket|target)$/') || {
+        _rec "$lbl" systemd-services FAIL "cannot list service inventory"; return
+    }
+    if [ -z "$enabled" ]; then
+        if [ "$lbl" = base ] || [ "${#LOWERS[@]}" = 0 ]; then
+            _rec "$lbl" systemd-services FAIL "no units enabled by a system target"
+        else
+            _rec "$lbl" systemd-services SKIP "delta contains no new target links"
+        fi
+        return
+    fi
+    _rec "$lbl" systemd-services PASS "$(grep -c . <<<"$enabled") target unit links present"
 }
 
 chk_firstboot_exec() {  # LAYER, label
@@ -705,8 +758,8 @@ chk_chain() {  # LAYER, label, chain_file, expect_parent
     [ -n "$sha" ] || { _rec "$lbl" layer-chain SKIP "layer has no whole-file sha (dir layer)"; return; }
     if [ -n "$expect" ]; then
         local want_sha="${expect##*:}"
-        if [ "$sha" != "$want_sha" ]; then
-            _rec "$lbl" layer-chain FAIL "layer sha $sha != expected parent $expect"
+        if [ "${#LOWERS[@]}" = 0 ] || [ "$(_sha_file "${LOWERS[0]}")" != "$want_sha" ]; then
+            _rec "$lbl" layer-chain FAIL "lower layer does not match expected parent $expect"
             return
         fi
     fi

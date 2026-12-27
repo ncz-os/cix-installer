@@ -18,6 +18,12 @@
 #   kvm             /dev/kvm is usable by the build user.  Required only when
 #                   this run executes the kvm gate (the default), because
 #                   without it the gate falls back to TCG (slow) or fails.
+#                   A host with no /dev/kvm passes when the site declares
+#                   that its qemu-system-<arch> is a launcher with its own
+#                   accelerator (NCZ_GATE_QEMU_ACCEL or
+#                   ~/.config/ncz/gate-qemu-accel, e.g. "hvf" for a Linux VM
+#                   whose launcher runs QEMU on the macOS host) and that
+#                   launcher is on the path the gate runs with.
 #   root-owned      a uid-0 file under the clone is REPORTED ONLY.  The
 #                   ownership audit and the chown-back belong to M10
 #                   (docs/BUILD-STABILITY.md M10), so this check must not
@@ -74,6 +80,8 @@
 #   --df-fixture FILE a `df -Pk` output used for the disk check (tests)
 #   --fs-fixture FILE "<path><TAB><fstype>" lines used for the tmpfs check
 #   --kvm PATH        the KVM device (default: /dev/kvm)
+#   --gate-path DIRS  the PATH the kvm gate runs with, used to find the
+#                     declared QEMU launcher (default: the sudo command path)
 #   --tools "A B C"   the required tool list (default: the five above)
 #   --container-image TAG  the build container image (default: $NCZ_IMAGEBUILD_TAG)
 #   --no-container    this run does not use the container (skips the check)
@@ -95,6 +103,8 @@ STAGING_DIR=""
 DF_FIXTURE=""
 FS_FIXTURE=""
 KVM_DEV="/dev/kvm"
+# The gate runs through sudo, so its PATH is sudo's command path, not the build user's.
+GATE_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 REQUIRED_TOOLS="xorriso cpio zstd unsquashfs mmdebstrap"
 SUBSTRATE_CACHE=""
 CONTAINER_IMAGE=""
@@ -102,7 +112,7 @@ USE_CONTAINER=1
 STDOUT_FD=1
 
 usage() {
-    sed -n '2,81p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,89p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -117,6 +127,7 @@ while [ "$#" -gt 0 ]; do
         --df-fixture)  DF_FIXTURE="${2:-}"; shift 2 ;;
         --fs-fixture)  FS_FIXTURE="${2:-}"; shift 2 ;;
         --kvm)         KVM_DEV="${2:-}"; shift 2 ;;
+        --gate-path)   GATE_PATH="${2:-}"; shift 2 ;;
         --tools)       REQUIRED_TOOLS="${2:-}"; shift 2 ;;
         --substrate-cache) SUBSTRATE_CACHE="${2:-}"; shift 2 ;;
         --container-image) CONTAINER_IMAGE="${2:-}"; shift 2 ;;
@@ -216,7 +227,33 @@ check_kvm() {
         esac
     fi
     if [ ! -e "$KVM_DEV" ]; then
-        _bad kvm "$KVM_DEV is absent; the kvm gate needs hardware acceleration (build the image on a host with /dev/kvm, or run without the kvm gate)"
+        # No KVM device.  The gate still runs accelerated on a host whose
+        # qemu-system-<arch> is a launcher that brings its own accelerator
+        # (a Linux VM on a macOS host: the launcher runs QEMU on the host
+        # with HVF).  Nothing here can measure that, so the site declares it,
+        # and the declared launcher must exist on the gate's PATH.
+        local accel="" qemu="qemu-system-x86_64" qbin=""
+        [ "$ARCH" = arm64 ] && qemu="qemu-system-aarch64"
+        if declare -F ncz_site_value >/dev/null 2>&1; then
+            accel="$(ncz_site_value NCZ_GATE_QEMU_ACCEL gate-qemu-accel)"
+        else
+            accel="${NCZ_GATE_QEMU_ACCEL:-}"
+        fi
+        if [ -z "$accel" ]; then
+            _bad kvm "$KVM_DEV is absent; the kvm gate needs hardware acceleration (build the image on a host with /dev/kvm, or run without the kvm gate; a host whose $qemu launcher has its own accelerator declares it in NCZ_GATE_QEMU_ACCEL or ~/.config/ncz/gate-qemu-accel)"
+            return
+        fi
+        case "$accel" in
+            tcg|kvm|*[!a-z0-9]*)
+                _bad kvm "$KVM_DEV is absent and the declared launcher accelerator '$accel' is not valid (NCZ_GATE_QEMU_ACCEL or ~/.config/ncz/gate-qemu-accel names the accelerator the $qemu launcher uses, e.g. hvf)"
+                return ;;
+        esac
+        qbin="$(PATH="$GATE_PATH" command -v "$qemu" 2>/dev/null || true)"
+        if [ -z "$qbin" ] || [ ! -x "$qbin" ]; then
+            _bad kvm "$KVM_DEV is absent and the declared $accel launcher $qemu is not on the gate's PATH ($GATE_PATH); install or link it there"
+            return
+        fi
+        _ok kvm "$KVM_DEV is absent; the kvm gate runs $qbin, declared as a launcher with its own accelerator ($accel)"
         return
     fi
     if [ ! -r "$KVM_DEV" ] || [ ! -w "$KVM_DEV" ]; then

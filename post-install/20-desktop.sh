@@ -99,7 +99,7 @@ CORE_DESKTOP="greetd glycin-loaders \
     libdbusmenu-glib4 libsodium26 upower \
     foot xsettingsd seatd libseat1 libliftoff0 libinput10 \
     libxcb-composite0 libxcb-ewmh2 libxcb-icccm4 libxcb-res0 libxcb-errors0 \
-    swaybg grim slurp fuzzel \
+    swaybg grim slurp fuzzel hyprpicker \
     xwayland \
     polkitd rtkit \
     mesa-utils vulkan-tools libglu1-mesa vainfo \

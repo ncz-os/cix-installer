@@ -1,6 +1,6 @@
 #!/bin/bash
 # build/test-kernel-lines.sh -- tests for assets/kernel/KERNEL-LINES and build/lib/kernel-lines.sh.
-# Checks the operator matrix (Desktop default 7.4 + Stable 7.3.8 on amd64 / 7.3.7 on arm64,
+# Checks the operator matrix (Desktop default 7.4 + Stable 7.3 line on amd64 / 7.3 line on arm64,
 # Server default stable + Edge 7.4, installer and recovery follow the stable line on every
 # image), the strict PENDING refusal and that the
 # validator really fires on each class of defect (every negative case runs against a temp copy).

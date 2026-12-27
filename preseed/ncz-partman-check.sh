@@ -98,10 +98,7 @@ fi
 . "$_rules"
 
 # The partitioner's view: what the table says now, before anything is mounted.
-NCZ_LAYOUT_SOURCE=partitions
-export NCZ_LAYOUT_SOURCE
-
-_findings=$(ncz_layout_rules /target 2>/dev/null)
+_findings=$(ncz_proposed_layout)
 _rc=$?
 if [ "$_rc" -eq 0 ] && [ -z "$_findings" ]; then
     exit 0

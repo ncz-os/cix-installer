@@ -1,0 +1,6 @@
+# Additional amd64 media pool seeds. The T2 DKMS hook selects the hardware.
+ncz-t2-fancontrol
+
+# Sleep policy for Apple T2 Macs. It changes no other computer.
+# post-install/70-bootloader.sh installs it with the kernel metapackages.
+ncz-t2-sleep

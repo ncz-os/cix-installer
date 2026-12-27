@@ -46,8 +46,11 @@ expected=$(awk '$1=="ncz-usb-recovery" && $2=="1.3" {print $4}' "$root/manifests
 target="$work/target"
 mkdir -p "$target/var/lib/dpkg"
 touch "$target/var/lib/dpkg/status"
+# A user namespace does the same job where fakeroot is not installed: these
+# packages hold root-owned files only.
+as_root=(fakeroot); command -v fakeroot >/dev/null 2>&1 || as_root=(unshare --user --map-root-user)
 dpkg_at() {
-    NEEDRESTART_SUSPEND=1 FAKEROOTDONTTRYCHOWN=1 fakeroot dpkg --log="$work/dpkg.log" --root="$target" --force-not-root --force-script-chrootless "$@"
+    PATH="$PATH:/usr/sbin:/sbin" NEEDRESTART_SUSPEND=1 FAKEROOTDONTTRYCHOWN=1 "${as_root[@]}" dpkg --log="$work/dpkg.log" --root="$target" --force-not-root --force-script-chrootless "$@"
 }
 dpkg_at --add-architecture arm64
 dpkg_at --unpack "$legacy"

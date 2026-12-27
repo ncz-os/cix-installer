@@ -71,7 +71,7 @@ verify_unit() {
     vdir="$(mktemp -d)"
     mkdir -p "$vdir/etc/systemd/system"
     printf '%s\n' "$body" > "$vdir/etc/systemd/system/$name"
-    out="$(SYSTEMD_LOG_LEVEL=warning systemd-analyze verify \
+    out="$(SYSTEMD_LOG_LEVEL=warning systemd-analyze verify --man=no \
         "$vdir/etc/systemd/system/$name" 2>&1 \
         | grep -E "$name|$vdir" \
         | grep -vE 'is not executable|No such file or directory' || true)"

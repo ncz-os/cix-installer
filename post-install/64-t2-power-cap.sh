@@ -113,6 +113,87 @@ if [ "${NCZ_T2_POWER_CAP_ASSUME_T2:-0}" != 1 ]; then
     echo "[64] T2 hardware: detected ($(t2_hardware_detail 2>/dev/null || echo unknown))"
 fi
 
+# --- suspend means S3 only -------------------------------------------------
+# Written on every T2 Mac, also when /etc/ncz/t2-allow-sleep keeps sleep
+# available: that is the case it is for. systemd's default is
+# SuspendState=mem standby freeze, so when a suspend to RAM ("deep") fails or
+# is refused, systemd-sleep tries "freeze" next, which is suspend-to-idle. On
+# these Macs suspend-to-idle does not come back: the panel GPU is not
+# re-initialized on that path and the firmware does not support it (measured on
+# MacBookPro16,1, 2026-12-22; the machine had to be powered off). With this
+# drop-in a failed suspend is reported as failed and the machine stays up.
+#   SuspendState=mem       only "mem" is ever written to /sys/power/state
+#   MemorySleepMode=deep   and "mem" means S3, never s2idle
+# The file name sorts after 10-ncz-t2-no-sleep.conf and sets different keys, so
+# the two do not interact; this one stays when sleep is allowed again.
+if mkdir -p "$ROOT/etc/systemd/sleep.conf.d" &&
+   cat > "$ROOT/etc/systemd/sleep.conf.d/20-ncz-t2-deep-only.conf" <<'DEEPONLYEOF'
+# Apple T2 Macs: a suspend is S3 ("deep") or it fails. Never fall back to
+# suspend-to-idle, which does not resume on this hardware.
+# post-install/64-t2-power-cap.sh
+[Sleep]
+SuspendState=mem
+MemorySleepMode=deep
+DEEPONLYEOF
+then
+    echo "[64] suspend: S3 only, no fallback to suspend-to-idle (sleep.conf.d/20-ncz-t2-deep-only.conf)"
+else
+    echo "[64] ERROR: could not write the S3-only suspend setting on this T2 Mac" >&2
+    exit 1
+fi
+
+# --- system sleep off ----------------------------------------------------
+# Reached only on amd64 (platform guard above) and only on an Apple T2 Mac (the
+# T2 gate above exits 0 on anything else).
+# Suspend to RAM does not come back on these Macs with the shipped kernels:
+# measured on MacBookPro16,1 with 7.3.10-t2-ncz (2026-12-22), the machine never
+# resumed and had to be powered off. Until resume is proven, an installed T2
+# Mac does not sleep: not from the lid, the suspend key, the power menu or an
+# idle timer. Three settings, each enough for the paths it covers:
+#   * sleep.conf.d   logind reports CanSuspend/CanHibernate = no, so desktop
+#                    menus do not offer the actions;
+#   * logind.conf.d  the lid locks the session instead, the keys do nothing;
+#   * masked targets `systemctl suspend` and any other caller cannot start one.
+# To allow sleep again on one machine, create /etc/ncz/t2-allow-sleep (kept
+# across a rerun of this hook) and remove the two 10-ncz-t2-no-sleep.conf files
+# and the five masks under /etc/systemd/system.
+if [ -e "$ROOT/etc/ncz/t2-allow-sleep" ]; then
+    echo "[64] system sleep: $ROOT/etc/ncz/t2-allow-sleep present; left as it is"
+else
+    _sleep_ok=1
+    mkdir -p "$ROOT/etc/systemd/sleep.conf.d" "$ROOT/etc/systemd/logind.conf.d" \
+             "$ROOT/etc/systemd/system" || _sleep_ok=0
+    cat > "$ROOT/etc/systemd/sleep.conf.d/10-ncz-t2-no-sleep.conf" <<'NOSLEEPEOF' || _sleep_ok=0
+# Apple T2 Macs: resume from suspend is not reliable with the shipped kernels.
+# post-install/64-t2-power-cap.sh
+[Sleep]
+AllowSuspend=no
+AllowHibernation=no
+AllowSuspendThenHibernate=no
+AllowHybridSleep=no
+NOSLEEPEOF
+    cat > "$ROOT/etc/systemd/logind.conf.d/10-ncz-t2-no-sleep.conf" <<'NOSLEEPEOF' || _sleep_ok=0
+# Apple T2 Macs: closing the lid locks the session instead of suspending.
+# post-install/64-t2-power-cap.sh
+[Login]
+HandleLidSwitch=lock
+HandleLidSwitchExternalPower=lock
+HandleLidSwitchDocked=ignore
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+IdleAction=ignore
+NOSLEEPEOF
+    for _u in sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target; do
+        ln -sfn /dev/null "$ROOT/etc/systemd/system/$_u" || _sleep_ok=0
+    done
+    if [ "$_sleep_ok" = 1 ]; then
+        echo "[64] system sleep: off (sleep.conf.d, logind.conf.d, masked sleep targets)"
+    else
+        echo "[64] ERROR: could not turn system sleep off on this T2 Mac" >&2
+        exit 1
+    fi
+fi
+
 # --- lock-screen saver thermal cap ---------------------------------------
 # The lock-hosted saver renderer (ncz-screensavers src/ncz_feed_render.c)
 # pauses and holds the last frame when the hottest trusted hwmon sensor

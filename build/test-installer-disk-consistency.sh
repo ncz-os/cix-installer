@@ -51,7 +51,8 @@ mksys() { # NAME SECTORS MODEL [SERIAL]
     [ -n "$3" ] && printf '%s\n' "$3" > "$SYS/block/$1/device/model"
     [ -n "${4:-}" ] && printf '%s\n' "$4" > "$SYS/block/$1/device/serial"
     ln -sfn "../../block/$1" "$SYS/class/block/$1"
-    printf '259:%s\n' $(( RANDOM % 500 + 2 )) > "$SYS/block/$1/dev" 2>/dev/null
+    DISKSEQ=$((${DISKSEQ:-0} + 1))    # the chooser offers no disk it cannot identify
+    echo "$DISKSEQ" > "$SYS/block/$1/diskseq"; echo "259:$DISKSEQ" > "$SYS/block/$1/dev"
 }
 gbsize() { printf '%s' $(( 1000000000 * $1 / 512 )); }
 
@@ -132,12 +133,18 @@ exit 0
 EOF
 cat > "$W/bin/list-devices" <<'EOF'
 #!/bin/sh
-[ "$1" = disk ] && printf '/dev/nvme0n1\n/dev/nvme1n1\n'
+[ "$1" = disk ] && printf '/dev/nvme0n1\n/dev/nvme1n1\n/dev/sdz\n'
 EOF
 chmod +x "$W/bin/"*
 
 printf '%s\n' "quiet" > "$W/cmdline"
-: > "$W/mounts"
+# The chooser refuses to continue unless it can name the install medium: a USB
+# stick, listed like any disk but never offered.
+mksys sdz "$(gbsize 16)" "Installer USB" ""
+mkdir -p "$SYS/block/sdz/sdz1" "$W/media"
+echo 1 > "$SYS/block/sdz/sdz1/partition"
+ln -sfn ../../block/sdz/sdz1 "$SYS/class/block/sdz1"
+printf '%s\n' "/dev/sdz1 $W/media iso9660 ro 0 0" > "$W/mounts"
 : > "$W/nonusb"
 : > "$W/components"
 : > "$W/mountinfo"
@@ -169,11 +176,22 @@ sed -i -e "s#/sys/block#$SYS/block#g" \
        -e "s#/tmp/ncz-components#$W/components#g" \
        "$W/full.sh"
 python3 - "$W/full.sh" "$W/run.sh" <<'PY'
-import sys
+import re, sys
 src = open(sys.argv[1]).read()
-idx = src.find('log "chooser complete')
-if idx < 0: idx = src.find('# stash the choices for later hooks')
-if idx > 0: src = src[:idx]
+# Stop after the erase templates, before swapoff, umount and dd: those name real
+# /dev nodes, and as root this suite would erase the disk of the host it runs on.
+marker = '\nncz_step 0 "ERASING '
+if src.count(marker) != 1:
+    sys.exit('the start of the erase step was not found exactly once; refusing to run the chooser')
+src = src[:src.index(marker) + 1]
+CHANGES_DISK = re.compile(
+    r'^(?!\s*#).*(?<![\w-])(dd|swapoff|umount|blockdev|blkdiscard|mkfs[.\w]*|mkswap|wipefs|parted|sgdisk|sfdisk)(?![\w-])', re.M)
+for planted in ('dd if=/dev/zero of="$D"', '    [ -n "${d#x}" ] && dd of="$D" if=/dev/zero', '\tumount "$mp"', 'x=1; mkfs.ext4 "$D"'):
+    if not CHANGES_DISK.search('true\n' + planted + '\n') or CHANGES_DISK.search('  # ' + planted + '\n'):
+        sys.exit('the disk-command check does not work; refusing to run the chooser: ' + planted)
+hit = CHANGES_DISK.search(src)
+if hit:
+    sys.exit('a disk-changing command comes before the erase step; refusing to run the chooser: ' + hit[0])
 src += '''
 echo "CHOSEN_LABEL=[$CHOSEN_DISK_LABEL]"
 cat "$W/dbtpl/ncz-disk.tpl" 2>/dev/null > "$W/out.disk.tpl"
@@ -183,13 +201,14 @@ exit 0
 '''
 open(sys.argv[2], "w").write(src)
 PY
+[ -s "$W/run.sh" ] || { echo 'FAIL the chooser could not be cut before its erase step'; exit 2; }
 
 run_variant() { # VARIANT
     rm -f "$W/dbtpl/"* "$W/out."*.tpl "$W/state" "$W/done" "$W/dbv/"* "$W/dbseen/"* \
           "$W/ncz-target-disk" "$W/ncz-root-fs" "$W/ncz-want-rescue-partition" 2>/dev/null
     NCZ_UI_SH="$UI" NCZ_SYSFS_ROOT="$SYS" NCZ_UI_VARIANT="$1" \
         PATH="$W/bin:$PATH" NCZ_CONFMODULE="$W/confmodule" NCZ_TMP="$W" \
-        NCZ_MEDIA_DIR="$W/nonexist" "$SHX" "$W/run.sh" 2>"$W/err" > "$W/out"
+        NCZ_MEDIA_DIR="$W/media" "$SHX" "$W/run.sh" 2>"$W/err" > "$W/out"
     return $?
 }
 
@@ -232,11 +251,11 @@ done
 [ -r "$W/out.erase.tpl" ] || { bad "erase template was not generated"; }
 checkgrep "erase disk template names the SAME label" "$W/out.erase.tpl" "Erasing $LBL0"
 checkgrep "erase title template is present" "$W/out.erase.tpl" "Template: ncz/erase-title"
-# the progress lines are emitted via ncz_step with the label: verify the real
-# run script that was extracted carries them
-checkgrep "progress step 0 uses the SAME label" "$W/run.sh" 'ERASING ${CHOSEN_DISK_LABEL}: stopping swap and unmounting'
-checkgrep "progress step 1 uses the SAME label" "$W/run.sh" 'ERASING ${CHOSEN_DISK_LABEL}: clearing old filesystem signatures and the partition table'
-checkgrep "progress done step uses the SAME label" "$W/run.sh" '${CHOSEN_DISK_LABEL} erased; the installer continues'
+# the progress lines are emitted via ncz_step with the label: verify them in the
+# chooser text (the erase step itself is never run here)
+checkgrep "progress step 0 uses the SAME label" "$W/full.sh" 'ERASING ${CHOSEN_DISK_LABEL}: stopping swap and unmounting'
+checkgrep "progress step 1 uses the SAME label" "$W/full.sh" 'ERASING ${CHOSEN_DISK_LABEL}: clearing old filesystem signatures and the partition table'
+checkgrep "progress done step uses the SAME label" "$W/full.sh" '${CHOSEN_DISK_LABEL} erased; the installer continues'
 checkgrep "TARGET DISK log line carries the SAME label" "$W/run.sh" 'TARGET DISK = $CHOSEN_DISK (${CHOSEN_DISK_LABEL})'
 
 # ------------------------------------------------------------------ width /

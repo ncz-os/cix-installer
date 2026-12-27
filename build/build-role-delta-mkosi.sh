@@ -102,6 +102,16 @@ else
     exit 1
 fi
 : "${NCZ_BASE_CODENAME:?release.conf did not define NCZ_BASE_CODENAME}"
+# shellcheck source=lib/ncz-container.sh
+if [ -r "$ROOT/build/lib/ncz-container.sh" ]; then
+    . "$ROOT/build/lib/ncz-container.sh"
+else
+    echo "ERROR: $ROOT/build/lib/ncz-container.sh not readable -- refusing to run containers without lifecycle" >&2
+    exit 1
+fi
+# Reap this store's (rootful, like the runs below) stale build containers
+# from dead builds before starting new ones.
+ncz_container_reap_stale sudo podman
 
 # Same suite/components/mirror-dir convention as build-squashfs-layers.sh,
 # duplicated rather than sourced (that script is a giant function library, not

@@ -44,9 +44,36 @@ fi
 
 # The approved export is kept byte-for-byte, so the label-band contrast the
 # operator approved cannot silently change with a re-render.
-APPROVED_SHA=2b088ba8bfabbbef99187e5aa91959b367fad2e75bf9f5d676173b77bc2ca6df
+APPROVED_SHA=653b3f0fd326dd778ec9966ca14f7cedd526b5303fcda3ff1410366531aa1a13
 [ "$(sha256sum "$A/background-1920x1080.png" | cut -d' ' -f1)" = "$APPROVED_SHA" ] \
     && ok "approved 1080p background blob unchanged" || bad "1080p background blob changed"
+
+# White menu text must stay readable where rEFInd draws it at 1920x1080: the icon
+# row (six entries), the entry label and the key hints. 4.5:1 is the WCAG AA
+# minimum, measured against the 99th percentile luminance of each area.
+# Like the size check above, this needs python3 with Pillow.
+contrast_rc=0
+contrast="$(python3 - "$A/background-1920x1080.png" <<'EOF_PY'
+import sys
+from PIL import Image
+
+image = Image.open(sys.argv[1]).convert("RGB")
+linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in range(256))]
+low = []
+for name, box in (("icons", (510, 470, 1410, 610)), ("label", (600, 705, 1320, 725)), ("hints", (700, 1036, 1220, 1066))):
+    data = image.crop(box).tobytes()
+    lum = sorted(0.2126 * linear[r] + 0.7152 * linear[g] + 0.0722 * linear[b]
+                 for r, g, b in zip(data[0::3], data[1::3], data[2::3]))
+    ratio = 1.05 / (lum[len(lum) * 99 // 100] + 0.05)
+    print(f"{name} {ratio:.1f}:1", end=" ")
+    if ratio < 4.5:
+        low.append(name)
+sys.exit(bool(low))
+EOF_PY
+)" || contrast_rc=$?
+if [ -z "$contrast" ]; then bad "menu text contrast not measured (python3 with Pillow is required)"
+elif [ "$contrast_rc" = 0 ]; then ok "menu text contrast: $contrast"
+else bad "menu text contrast below 4.5:1: $contrast"; fi
 
 # ---- the QEMU proof exercises the required modes
 grep -q 'RESOLUTIONS:-1920x1080 2560x1440 1280x800 1920x1200' "$ROOT/branding/cygnus/tests/test-refind-theme.sh" \

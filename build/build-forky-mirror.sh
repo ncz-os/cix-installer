@@ -50,6 +50,9 @@ if [ -e "$OUT" ] && [ -n "$(find "$OUT" -mindepth 1 -maxdepth 1 -print -quit)" ]
     echo "       choose a new OUT directory or audit and remove that exact prior mirror first." >&2
     exit 1
 fi
+if [ "$ARCH" = amd64 ]; then
+    t2_fan_deb=$(bash "$REPO/build/verify-ncz-t2-fancontrol-deb.sh" "$REPO/build/ncz-t2-fancontrol-debs")
+fi
 
 echo "== build-$SUITE-mirror =="
 echo "   suite=$SUITE arch=$ARCH source=$MIRROR_URL"
@@ -97,6 +100,9 @@ EXTRA_SEED="${EXTRA_SEED:-$REPO/manifests/install-extra.pkgs}"
 {
     grep -hvE '^[[:space:]]*(#|$)' "$BASE_SEED" "$DESKTOP_SEED" "$FIRMWARE_SEED" | awk '{print $1}'
     { [ -s "$EXTRA_SEED" ] && sed 's/#.*//' "$EXTRA_SEED" | awk 'NF {print $1}'; } || true
+    if [ -s "$REPO/manifests/install-extra-$ARCH.pkgs" ]; then
+        sed 's/#.*//' "$REPO/manifests/install-extra-$ARCH.pkgs" | awk 'NF {print $1}'
+    fi
 } | sort -u > "$SEED"
 echo "  explicit seed: $(wc -l < "$SEED") packages"
 
@@ -106,8 +112,20 @@ NCZ_BOOT_REFRESH_OUT="$fix_debs" bash "$REPO/build/build-ncz-boot-refresh-debs.s
 if [ "$ARCH" = arm64 ]; then
     NCZ_USB_RECOVERY_OUT="$fix_debs" bash "$REPO/build/build-usb-recovery-deb.sh"
 fi
+if [ "$ARCH" = amd64 ]; then
+    cp "$t2_fan_deb" "$fix_debs/"
+fi
+# The kernel metapackages depend on kernel packages that the base layer already
+# has. The amd64 kernels are not in any mirror, so these packages join the pool
+# without a part in the closure below. server-pool-closure.py resolves their
+# dependencies against the packages of the base layer.
+base_debs="$TMP/base-debs"
+NCZ_KERNEL_META_OUT="$base_debs" bash "$REPO/build/build-ncz-kernel-meta-debs.sh" "$ARCH"
+if [ "$ARCH" = amd64 ]; then
+    NCZ_T2_SLEEP_OUT="$fix_debs" bash "$REPO/build/build-ncz-t2-sleep-deb.sh"
+fi
 local_names="$TMP/local-names"
-for deb in "$fix_debs"/*.deb; do dpkg-deb -f "$deb" Package; done | sort > "$local_names"
+for deb in "$fix_debs"/*.deb "$base_debs"/*.deb; do dpkg-deb -f "$deb" Package; done | sort > "$local_names"
 comm -23 "$SEED" "$local_names" > "$SEED.remote"
 
 SIMLOG="$TMP/sim.log"
@@ -146,7 +164,7 @@ done < <(apt-get "${APTOPTS[@]}" indextargets \
     echo "ERROR: could not preserve local $SUITE/$ARCH publication indices" >&2
     exit 1
 }
-cp "$fix_debs"/*.deb "$OUT/pool/main/"
+cp "$fix_debs"/*.deb "$base_debs"/*.deb "$OUT/pool/main/"
 comm -23 "$CLOSURE" "$local_names" > "$CLOSURE.remote"
 echo "  downloading exact closure"
 if ! (cd "$OUT/pool/main" && xargs -r apt-get "${APTOPTS[@]}" download < "$CLOSURE.remote"); then

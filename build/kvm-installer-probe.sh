@@ -30,7 +30,7 @@
 # The password is the documented diagnostics login (override: NCZ_GATE_DIAG_PW).
 # Needs OpenSSH >= 8.4 (SSH_ASKPASS_REQUIRE).
 set -uo pipefail
-MODE="${1:?usage: kvm-installer-probe.sh sample PORT OUT [INTERVAL] | judge OUT}"
+MODE="${1:?usage: kvm-installer-probe.sh sample PORT OUT [INTERVAL] | slow-udev PORT OUT DISK | judge OUT}"
 
 remote_sample='
 echo "uptime $(cut -d" " -f1 /proc/uptime)"
@@ -48,6 +48,8 @@ for d in /sys/bus/usb/devices/*; do
     [ -f "$d/idVendor" ] && echo "usb $(basename "$d") $(cat "$d/idVendor"):$(cat "$d/idProduct") $(cat "$d/product" 2>/dev/null)"
 done
 grep -i -E "brltty|braille" /var/log/syslog 2>/dev/null | head -5 | sed "s/^/syslog /"
+grep -F "[ncz chooser]" /var/log/syslog 2>/dev/null | tail -20 | sed "s/^/chooser /"
+[ -s /tmp/slow-udev.log ] && echo "slow_probe $(wc -l < /tmp/slow-udev.log)"
 dmesg 2>/dev/null | grep -i -E "usb [0-9]|braille|brltty" | head -40 | sed "s/^/dmesg /"
 '
 
@@ -78,6 +80,43 @@ sample)
         fi
         sleep "$INTERVAL"
     done
+    ;;
+slow-udev)
+    # Test aid for the reinstall gate: hold each partition of DISK open for a
+    # second whenever udev probes it, until the disk chooser has finished.
+    PORT="${2:?port}"; OUT="${3:?out}"; DISK_DEV="${4:?disk}"
+    case "$DISK_DEV" in /dev/nvme[0-9]n[0-9]) ;; *) echo "probe: slow-udev needs an NVMe disk" >&2; exit 2 ;; esac
+    export NCZ_PROBE_PW="${NCZ_GATE_DIAG_PW:-rescue}"
+    askpass="$(dirname "$OUT")/.slow-udev-askpass"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$NCZ_PROBE_PW"\n' > "$askpass" && chmod 700 "$askpass" || exit 2
+    trap 'rm -f "$askpass"' EXIT
+    export SSH_ASKPASS="$askpass" SSH_ASKPASS_REQUIRE=force DISPLAY="${DISPLAY:-:0}"
+    remote_slow="set -e; DISK=${DISK_DEV#/dev/}"'
+cat > /tmp/slow-udev.sh <<"S"
+#!/bin/sh
+[ ! -e /tmp/ncz-target-disk ] || exit 0
+exec 3< "$1"
+echo "$1" >> /tmp/slow-udev.log
+sleep 1
+S
+chmod 755 /tmp/slow-udev.sh
+mkdir -p /run/udev/rules.d
+cat > /run/udev/rules.d/61-slow.rules <<R
+SUBSYSTEM=="block", KERNEL=="${DISK}p*", ACTION!="remove", PROGRAM=="/tmp/slow-udev.sh /dev/%k"
+R
+udevadm control --reload
+udevadm trigger -c change "/sys/class/block/${DISK}p1"
+udevadm settle --timeout=30
+[ -s /tmp/slow-udev.log ]
+'
+    for _n in 1 2 3; do
+        timeout 60 setsid ssh -p "$PORT" -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10 \
+            -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive \
+            -o NumberOfPasswordPrompts=1 root@127.0.0.1 "$remote_slow" < /dev/null >> "$OUT" 2>&1 && exit 0
+        sleep 3
+    done
+    exit 1
     ;;
 judge)
     OUT="${2:?out}"

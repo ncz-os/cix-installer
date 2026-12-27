@@ -1,0 +1,225 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:01:55 -0500
+Subject: [PATCH] wallpapers: one Singularity source, readable labels, mark
+ aspect variants
+
+A packaged "singularity" pack was replaced by the built-in entry. The source
+value column wrapped character by character. A wallpaper shown from a 16:10
+variant directory lost its mark in the gallery.
+---
+ .../sidebar/pages/desktop_page.vala           | 20 +++---
+ src/core/wallpaper_collections.vala           | 62 ++++++++++++++-----
+ tests/wallpaper_collections_test.vala         | 35 +++++++++++
+ 3 files changed, 96 insertions(+), 21 deletions(-)
+
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index e89b411..05fa354 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -2184,21 +2184,22 @@ namespace Singularity {
+         private void refresh_wallpaper_sources() {
+             wallpaper_collections = WallpaperCollections.parse(wallpaper_collection_roots);
+             var options = new Gee.ArrayList<Singularity.Core.AppSettingOption>();
++            var details = new Gee.HashMap<string, string>();
+             foreach (var collection in wallpaper_collections) {
+-                string label = (collection.artist != "" && collection.artist != collection.name)
+-                    ? _("%s - by %s").printf(collection.name, collection.artist) : collection.name;
+                 string kind = collection.id == "singularity" ? _("Built-in")
+                     : (collection.theme_pack ? _("Theme pack") : _("Wallpaper pack"));
+-                label = "%s - %s".printf(label, kind);
+-                options.add(new Singularity.Core.AppSettingOption() { id = collection.id, label = label });
++                details[collection.id] = (collection.artist != "" && collection.artist != collection.name)
++                    ? _("%s - by %s").printf(kind, collection.artist) : kind;
++                options.add(new Singularity.Core.AppSettingOption() { id = collection.id, label = collection.name });
+             }
+             string selected = rotation_state.get_selected_collection("singularity");
+             bool found = false;
+             foreach (var option in options) if (option.id == selected) found = true;
+             if (!found && options.size > 0) selected = options[0].id;
+             var row = new SelectionRow.with_options(_("Wallpaper Source"), options, selected);
+-            row.subtitle = _("Choose the collection shown below");
++            row.subtitle = details.has_key(selected) ? details[selected] : _("Choose the collection shown below");
+             row.selected.connect((id) => {
++                if (details.has_key(id)) row.subtitle = details[id];
+                 rotation_state.set_selected_collection(id);
+                 refresh_wallpaper_sources();
+                 populate_grid();
+@@ -2421,6 +2422,11 @@ namespace Singularity {
+             }
+         }
+ 
++        private bool is_current_wallpaper(string uri, string current_uri) {
++            var collection = find_owning_collection(uri);
++            return collection != null ? collection.is_same_picture(uri, current_uri) : uri == current_uri;
++        }
++
+         private void update_wallpaper_selection() {
+             string current_uri = DynamicWallpaperController.get_default().selected_uri();
+             if (current_uri == "") current_uri = settings.get_string("background-picture-uri");
+@@ -2429,7 +2435,7 @@ namespace Singularity {
+                 var fb_child = child as FlowBoxChild;
+                 if (fb_child != null) {
+                     var card = fb_child.get_child() as WallpaperCard;
+-                    if (card != null) card.set_selected(card.uri == current_uri);
++                    if (card != null) card.set_selected(is_current_wallpaper(card.uri, current_uri));
+                 }
+                 child = child.get_next_sibling();
+             }
+@@ -2441,7 +2447,7 @@ namespace Singularity {
+             var card = new WallpaperCard(uri, is_recent, can_delete);
+             string selected_uri = DynamicWallpaperController.get_default().selected_uri();
+             if (selected_uri == "") selected_uri = settings.get_string("background-picture-uri");
+-            card.set_selected(uri == selected_uri);
++            card.set_selected(is_current_wallpaper(uri, selected_uri));
+             card.clicked.connect(() => set_wallpaper(uri));
+             if (can_delete) {
+                 card.delete_clicked.connect(() => confirm_delete_image(collection, uri));
+diff --git a/src/core/wallpaper_collections.vala b/src/core/wallpaper_collections.vala
+index 7ddae99..fb8f877 100644
+--- a/src/core/wallpaper_collections.vala
++++ b/src/core/wallpaper_collections.vala
+@@ -14,6 +14,8 @@ namespace Singularity {
+         public string registry_path;
+         public bool theme_pack;
+         public bool deletable;
++        // Directories from [Variants]: other aspect ratios of the same files.
++        public string[] variant_dirs = {};
+         private string deletion_home;
+ 
+         public WallpaperCollectionInfo(string id, string name, string artist, string dir, string type,
+@@ -44,6 +46,27 @@ namespace Singularity {
+             return path != null && path_is_within(path, dir);
+         }
+ 
++        // Same picture: the same file, or a file of the same name in one of
++        // this collection's aspect variant directories.
++        public bool is_same_picture(string uri, string other_uri) {
++            if (uri == other_uri) return true;
++            var file = File.new_for_uri(uri);
++            var other = File.new_for_uri(other_uri);
++            string? name = file.get_basename();
++            if (name == null || name != other.get_basename()) return false;
++            return is_copy_dir(file) && is_copy_dir(other);
++        }
++
++        private bool is_copy_dir(File file) {
++            var parent = file.get_parent();
++            string? path = parent != null ? parent.get_path() : null;
++            if (path == null) return false;
++            if (path == dir) return true;
++            foreach (unowned string variant in variant_dirs)
++                if (path == variant) return true;
++            return false;
++        }
++
+         public bool can_delete_now() {
+             return origin.strip() != "" && registry_path != "" &&
+                 path_is_within(dir, deletion_home) && path_is_within(registry_path, deletion_home);
+@@ -155,8 +178,15 @@ namespace Singularity {
+                         try { origin = kf.get_string("Collection", "Origin").strip(); }
+                         catch (Error e) { origin = ""; }
+ 
+-                        results.add(new WallpaperCollectionInfo(id, name, artist, collection_dir, type,
+-                            origin, GLib.Path.build_filename(root, filename)));
++                        var info_entry = new WallpaperCollectionInfo(id, name, artist, collection_dir, type,
++                            origin, GLib.Path.build_filename(root, filename));
++                        try {
++                            string[] variants = {};
++                            foreach (string key in kf.get_keys("Variants"))
++                                variants += kf.get_string("Variants", key).strip();
++                            info_entry.variant_dirs = variants;
++                        } catch (Error e) {}
++                        results.add(info_entry);
+                     }
+                 } catch (Error e) {
+                     continue;
+@@ -164,20 +194,24 @@ namespace Singularity {
+             }
+             if (!use_builtin_fallback) return results;
+ 
+-            string? builtin_dir = builtin_directory();
+-            int builtin_index = -1;
+-            for (int i = 0; i < results.size; i++) {
+-                if (results[i].id == "singularity") {
+-                    builtin_index = i;
+-                    break;
+-                }
++            // A packaged "singularity" pack, or any collection that already shows
++            // the built-in directory, replaces the built-in entry.
++            // Earlier NCZ images also list the built-in pictures on their own.
++            foreach (var collection in results) {
++                if (collection.id != "singularity") continue;
++                for (int i = results.size - 1; i >= 0; i--)
++                    if (results[i].id == "singularity-default") results.remove_at(i);
++                break;
+             }
+-            if (builtin_dir != null) {
+-                var builtin = new WallpaperCollectionInfo(
+-                    "singularity", "Singularity", "Singularity", builtin_dir, "static");
+-                if (builtin_index >= 0) results[builtin_index] = builtin;
+-                else results.insert(0, builtin);
++            string? builtin_dir = builtin_directory();
++            if (builtin_dir == null) return results;
++            string real_builtin = Posix.realpath(builtin_dir, null) ?? builtin_dir;
++            foreach (var collection in results) {
++                if (collection.id == "singularity") return results;
++                if ((Posix.realpath(collection.dir, null) ?? collection.dir) == real_builtin) return results;
+             }
++            results.insert(0, new WallpaperCollectionInfo(
++                "singularity", "Singularity", "Singularity", builtin_dir, "static"));
+             return results;
+         }
+ 
+diff --git a/tests/wallpaper_collections_test.vala b/tests/wallpaper_collections_test.vala
+index 288b123..e545970 100644
+--- a/tests/wallpaper_collections_test.vala
++++ b/tests/wallpaper_collections_test.vala
+@@ -299,6 +299,39 @@ private void test_delete_dynamic_refuses_protected_collection() {
+     remove_tree(root);
+ }
+ 
++private void test_aspect_variant_is_the_same_picture() {
++    var pack = new WallpaperCollectionInfo("p", "P", "", "/art/p", "static");
++    pack.variant_dirs = { "/aspect/16x10/p" };
++    assert(pack.is_same_picture("file:///art/p/a.jpg", "file:///aspect/16x10/p/a.jpg"));
++    assert(pack.is_same_picture("file:///art/p/a.jpg", "file:///art/p/a.jpg"));
++    assert(!pack.is_same_picture("file:///art/p/a.jpg", "file:///aspect/16x10/p/b.jpg"));
++    assert(!pack.is_same_picture("file:///art/p/a.jpg", "file:///other/a.jpg"));
++}
++
++private void test_variants_and_packaged_singularity() {
++    try {
++        string root = DirUtils.make_tmp("wpid-XXXXXX");
++        FileUtils.set_contents(Path.build_filename(root, "singularity.collection"),
++            "[Collection]\nId=singularity\nName=Packaged\nDir=" + root + "\n[Variants]\n16x10=/v\n");
++        FileUtils.set_contents(Path.build_filename(root, "singularity-default.collection"),
++            "[Collection]\nId=singularity-default\nName=Twice\nDir=" + root + "\n");
++        // The default roots switch the built-in entry on.
++        string[] roots = { root };
++        foreach (string r in WallpaperCollections.default_search_roots()) roots += r;
++        int found = 0;
++        foreach (var c in WallpaperCollections.parse(roots)) {
++            assert(c.id != "singularity-default");
++            if (c.id != "singularity") continue;
++            found++;
++            assert(c.name == "Packaged");
++            assert(c.variant_dirs.length == 1 && c.variant_dirs[0] == "/v");
++        }
++        assert(found == 1);
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++}
++
+ public int main(string[] args) {
+     Test.init(ref args);
+     Test.add_func("/wallpaper-collections/parses-id-name-artist-dir", test_parses_id_name_artist_dir);
+@@ -315,5 +348,7 @@ public int main(string[] args) {
+     Test.add_func("/wallpaper-collections/delete-last-dynamic-removes-folder-and-pack", test_delete_last_dynamic_removes_folder_and_pack);
+     Test.add_func("/wallpaper-collections/delete-dynamic-keeps-unknown-files", test_delete_dynamic_keeps_unknown_files);
+     Test.add_func("/wallpaper-collections/delete-dynamic-refuses-protected-collection", test_delete_dynamic_refuses_protected_collection);
++    Test.add_func("/wallpaper-collections/aspect-variant", test_aspect_variant_is_the_same_picture);
++    Test.add_func("/wallpaper-collections/packaged-singularity", test_variants_and_packaged_singularity);
+     return Test.run();
+ }

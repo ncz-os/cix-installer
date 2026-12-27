@@ -25,11 +25,10 @@ Both are generated from `branding/cygnus/tokens.json` by
    token change flows through with no hex literal in the script.
 
 The accent and the cyan focus rings / selection tint work on a stock
-libsingularity. The violet-black surfaces need the NCZ overlay patch
-`assets/singularity/patches/libsingularity/0002-user-theme-loads-above-base.patch`,
-which raises the user theme provider above the base palette. The same change
-is proposed upstream to Mirko Brombin (the maintainer) but is **not filed** by
-this task; see `singularity/UPSTREAM-NOTE.md`.
+libsingularity. The violet-black surfaces need a libsingularity that loads user
+themes above the base palette. Upstream does so from commit `e8c3310` on, so
+the NCZ patch `0002-user-theme-loads-above-base.patch` was retired; a pin
+without that commit needs the patch again. See `singularity/UPSTREAM-NOTE.md`.
 
 ## Verification
 
@@ -38,5 +37,6 @@ this task; see `singularity/UPSTREAM-NOTE.md`.
   contrast gate, the `20-desktop.sh` override == token-derived values, a
   `glib-compile-schemas --strict --dry-run` compile of the combined override
   against the real `dev.sinty.desktop` schema, theme install-path and
-  named-color/selector checks, and `git apply --check` of the overlay patch.
+  named-color/selector checks, and the user theme priority at the pinned
+  libsingularity commit (`NCZ_LIBSINGULARITY=<clone>` reads the source).
 - `branding/cygnus/tests/test_cygnus_singularity.py` is the integration gate.

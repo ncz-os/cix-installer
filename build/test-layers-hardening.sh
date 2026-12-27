@@ -125,10 +125,11 @@ chain="$T/chain.tsv"; : > "$chain"
 chainlayer="$T/chainlayer"; mkdir -p "$chainlayer"; printf 'x' > "$chainlayer/one"
 # dir layers have no whole-file sha -> chain SKIP (documented); use a file layer
 printf 'layer-bytes' > "$T/test.squashfs"   # not a real squashfs, but _sha_file works on files
-goodsha="$(sha256sum "$T/test.squashfs" | awk '{print $1}')"
-tsv="$(lc "$T/test.squashfs" --chain "$chain" --expect-parent "base:$goodsha")"
+printf 'parent-bytes' > "$T/base.squashfs"
+goodsha="$(sha256sum "$T/base.squashfs" | awk '{print $1}')"
+tsv="$(lc "$T/test.squashfs" --chain "$chain" --lower "$T/base.squashfs" --expect-parent "base:$goodsha")"
 assert_check "$tsv" layer-chain PASS "layer chain: matching parent sha PASS"
-tsv="$(lc "$T/test.squashfs" --chain "$chain" --expect-parent "base:deadbeef")"
+tsv="$(lc "$T/test.squashfs" --chain "$chain" --lower "$T/base.squashfs" --expect-parent "base:deadbeef")"
 assert_check "$tsv" layer-chain FAIL "layer chain: mismatched parent sha FAIL"
 
 # stale reuse stamp / determinism member-list: prev differs -> WARN
@@ -161,7 +162,7 @@ a_miss="$(mk_kl a-miss "$KNEXT")"
 assert_check "$(lc_arch arm64 "$a_miss")" one-kernel FAIL "arm64 missing the stable line: FAIL"
 a_rc="$(mk_kl a-rc "$KSTABLE" 7.4.0-rc3-sky1-ncz)"
 assert_check "$(lc_arch arm64 "$a_rc")" one-kernel FAIL "arm64 stale rc instead of the next line: FAIL"
-printf '%s' "$(lc_arch arm64 "$a_third")" | grep -q "unexpected: 7.2.7-sky1-ncz" \
+grep -q "unexpected: 7.2.7-sky1-ncz" <<< "$(lc_arch arm64 "$a_third")" \
     && ok "arm64 failure names the unexpected tree" || bad "arm64 failure does not name the unexpected tree"
 # amd64: one or both contract lines pass, a third or stale tree fails
 m_one="$(mk_kl m-one "$AMD_STABLE")"
@@ -183,7 +184,7 @@ h_ok="$T/hl-ok"; cp -a "$good" "$h_ok"; mkdir -p "$h_ok/$META/post-install/lib" 
 for a in amd64 arm64; do assert_check "$(lc_arch $a "$h_ok")" hook-libs PASS "$a layer with hooks + helper + KERNEL-LINES: hook-libs PASS"; done
 h_nolib="$T/hl-nolib"; cp -a "$good" "$h_nolib"; mkdir -p "$h_nolib/$META/post-install"; : > "$h_nolib/$META/post-install/10-our-kernel.sh"
 for a in amd64 arm64; do assert_check "$(lc_arch $a "$h_nolib")" hook-libs FAIL "$a layer with hooks but no helper: hook-libs FAIL"; done
-printf '%s' "$(lc_arch arm64 "$h_nolib")" | grep -q "kernel-lines.sh" && ok "hook-libs failure names the missing helper" || bad "hook-libs failure does not name the helper"
+grep -q "kernel-lines.sh" <<< "$(lc_arch arm64 "$h_nolib")" && ok "hook-libs failure names the missing helper" || bad "hook-libs failure does not name the helper"
 h_nopi="$T/hl-nopi"; cp -a "$h_ok" "$h_nopi"; rm -f "$h_nopi/$META/post-install/lib/kernel-lines.sh"
 assert_check "$(lc_arch arm64 "$h_nopi")" hook-libs FAIL "helper only under build/lib, not post-install/lib (the 56-t2-dkms lookup): hook-libs FAIL"
 h_nokl="$T/hl-nokl"; cp -a "$h_ok" "$h_nokl"; rm -f "$h_nokl/$META/assets/kernel/KERNEL-LINES"
@@ -191,6 +192,10 @@ assert_check "$(lc_arch arm64 "$h_nokl")" hook-libs FAIL "helper without KERNEL-
 assert_check "$(lc_arch arm64 "$good")" hook-libs SKIP "layer without post-install hooks: hook-libs SKIP"
 h_delta="$T/hl-delta"; cp -a "$good" "$h_delta"; mkdir -p "$h_delta/$META/post-install"; : > "$h_delta/$META/post-install/58-screensaver-shader.sh"
 assert_check "$(lc_arch arm64 "$h_delta" --lower "$h_ok")" hook-libs PASS "overlay delta finds the helper in its lower layer"
+
+mkdir -p "$T/desktop-hotfix/opt/singularity/bin"
+touch "$T/desktop-hotfix/opt/singularity/bin/singularity-desktop"
+assert_check "$(lc "$T/desktop-hotfix" --lower "$h_ok")" content-assertions SKIP "payload-only hotfix does not inherit /usr for desktop checks"
 
 echo "== check-layers.sh: amd64 base carries both kernel lines' staged debs =="
 KS="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_kver stable amd64)"; PS="$(. "$ROOT/build/lib/kernel-lines.sh" && ncz_kl_pkg stable amd64)"
@@ -206,7 +211,7 @@ ka_ok="$(mk_ka ka-ok)"
 assert_check "$(lc_arch amd64 "$ka_ok")" amd64-kernel-assets PASS "amd64 layer with both lines (image+headers): PASS"
 ka_nonext="$(mk_ka ka-nonext)"; rm -rf "$ka_nonext/$META/assets/kernel/amd64-next"
 assert_check "$(lc_arch amd64 "$ka_nonext")" amd64-kernel-assets FAIL "amd64 base without amd64-next: FAIL"
-printf '%s' "$(lc_arch amd64 "$ka_nonext")" | grep -q "amd64-next/linux-image-" && ok "failure names the missing amd64-next image deb" || bad "failure does not name the missing deb"
+grep -q "amd64-next/linux-image-" <<< "$(lc_arch amd64 "$ka_nonext")" && ok "failure names the missing amd64-next image deb" || bad "failure does not name the missing deb"
 ka_nohdr="$(mk_ka ka-nohdr)"; rm -f "$ka_nohdr/$META/assets/kernel/amd64-stable/linux-headers-${KS}_${PS}_amd64.deb"
 assert_check "$(lc_arch amd64 "$ka_nohdr")" amd64-kernel-assets FAIL "amd64 base without the stable headers deb: FAIL"
 ka_wrongpkg="$(mk_ka ka-wrong)"; mv "$ka_wrongpkg/$META/assets/kernel/amd64-next/linux-image-${KN}_${PN}_amd64.deb" "$ka_wrongpkg/$META/assets/kernel/amd64-next/linux-image-${KN}_0.0-1_amd64.deb"

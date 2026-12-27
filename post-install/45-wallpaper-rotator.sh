@@ -307,21 +307,10 @@ Provider=bing
 Dir=/var/cache/ncz-wallpapers/bing/consolidated
 EOF
 
-# The Singularity Desktop project's own default wallpaper set ships inside
-# the /opt/singularity payload (subprojects/singularity-wallpapers,
-# installed to share/backgrounds/singularity by the desktop's own meson
-# build) -- not a separate NCZ .deb, since it is already installed the
-# moment ncz-singularity-desktop is. Just describe it as its own source,
-# distinct from NCZ's own cosmic art, in the Wallpaper Source selector.
-cat > /opt/singularity/share/singularity/wallpaper-collections/singularity-default.collection <<'EOF'
-[Collection]
-Id=singularity-default
-Name=Singularity Default
-Comment=The default wallpaper set that ships with Singularity Desktop
-Artist=Singularity
-Type=static
-Dir=/opt/singularity/share/backgrounds/singularity
-EOF
+# The pictures that ship inside the desktop payload are listed once, by the
+# "singularity" wallpaper pack or the shell's built-in entry. Earlier images
+# listed them a second time as "singularity-default".
+rm -f /opt/singularity/share/singularity/wallpaper-collections/singularity-default.collection
 
 # Artist Packs, packaged as .debs by build/build-wallpaper-contrib-deb.sh and
 # staged at build time into assets/wallpaper-debs/ (gitignored blobs, like
@@ -356,10 +345,24 @@ else
     echo "[45] no contributed Artist Pack debs staged in $WALLPAPER_DEBS -- shipping NCZ + Bing + Singularity Default only"
 fi
 
-# Default = the Cygnus 26.10 hero (edge-on), from the Cygnus Artist Pack. The
+# The "singularity" pack can be older than the picture set inside the desktop
+# payload, and it replaces the built-in entry in Settings. Link the pictures it
+# does not carry so they stay selectable.
+# >>> payload-pictures
+PAYLOAD_PICS="${PAYLOAD_PICS:-/opt/singularity/share/backgrounds/singularity}"
+PACK_PICS="${PACK_PICS:-/usr/share/backgrounds/ncz/singularity}"
+if [ -d "$PACK_PICS" ]; then
+    for _pic in "$PAYLOAD_PICS"/*; do
+        [ -f "$_pic" ] || continue
+        [ -e "$PACK_PICS/${_pic##*/}" ] || ln -sfn "$_pic" "$PACK_PICS/${_pic##*/}"
+    done
+fi
+# <<< payload-pictures
+
+# Default = the Cygnus 26.10 hero (TON 618), from the Cygnus Artist Pack. The
 # pointer is set after the packs install the image it names, and a missing
 # image fails loudly: a 26.10 desktop without its release wallpaper is a defect.
-CYGNUS_DEFAULT=cygnus-2610/cygnus-hero-edge-on.jpg
+CYGNUS_DEFAULT=cygnus-2610/cygnus-hero-ton618.jpg
 if [ ! -f "/usr/share/backgrounds/ncz/$CYGNUS_DEFAULT" ]; then
     echo "[45] ERROR: Cygnus default wallpaper /usr/share/backgrounds/ncz/$CYGNUS_DEFAULT missing -- ncz-wallpapers-cygnus-2610_*.deb not staged/installed" >&2
     echo "[45]        rebuild it: build/build-wallpaper-contrib-deb.sh cygnus-2610" >&2
@@ -739,6 +742,13 @@ while true; do
 done
 DAEMON
 chmod 0755 /usr/local/bin/ncz-wallpaper-daemon
+
+# ONE TIMER. This daemon owns rotation; the shell has its own timer and reads
+# this file to leave it off. The content is the collection used before the user
+# chooses one (the same default ncz-wallpaper-rotate applies).
+install -d -m0755 /etc/singularity/wallpaper-rotation
+echo cygnus-2610 > /etc/singularity/wallpaper-rotation/external-scheduler
+chmod 0644 /etc/singularity/wallpaper-rotation/external-scheduler
 
 # HOW THINGS ACTUALLY START IN THIS SESSION.
 #

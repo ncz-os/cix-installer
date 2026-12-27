@@ -34,7 +34,34 @@ it, the patch stays (the pinned build still needs it) and the script says so. A 
 still fine — the script only ever removes, never re-adds — but the nightly
 run means a merged PR's patch won't sit stale for days between manual passes.
 
+## xdg-desktop-portal-singularity — active
+
+**Not yet filed upstream** (2026-12-24):
+
+- `0001-portal-find-bundled-programs-in-the-prefix-bindir.patch`: the portal is in `libexec`, the file picker and the
+  screenshot tools are in `bin`, and it only looked next to itself, in `/opt/local/bin` and on PATH. The session
+  imports its PATH into the user manager after the portal has started, so every file chooser request (Settings,
+  Desktop, Select Picture, and any application's Open dialog) failed without a window.
+
 ## singularity-shell — active
+
+**Not yet filed upstream** (2026-12-23), applied after `0033`:
+
+- `0034-settings-keep-saving-after-a-grouped-write.patch`: choosing a wallpaper put the Desktop settings page's
+  settings object into delay mode for good, so later changes were only written by the next wallpaper click. Grouped
+  writes in the Desktop page, the panel and the dock now go through a separate, short-lived settings object.
+- `0035-desktop-keep-a-closed-icons-window-closed.patch`: turning Show Desktop Icons off and on brought back the old,
+  closed icons window, whose Change Background and Settings menu entries did nothing.
+- `0036-settings-open-the-wallpaper-page-from-the-desktop-menu.patch`: Set Background and Change Background asked for
+  a page that does not exist and got the Settings list. They now open Desktop, Wallpapers.
+- `0037-sidebar-stay-open-when-workspaces-per-display-changes.patch`: labwc moves the focus when that switch changes, and
+  the Settings panel took it for a click outside and closed.
+- `0038-settings-do-not-choose-a-wallpaper-pack-by-opening.patch`: opening the Desktop page stored a wallpaper pack when
+  none was chosen, which could change what the rotation uses.
+- `0039-tests-cover-the-desktop-settings-pages.patch`: source contracts, and a click drill for a disposable session.
+
+Source commits: singularity-shell branch `fix/desktop-settings-save-20261223` (from the pin `da25158e0`), with tests
+`settings-safety`, `settings-batch`, `desktop-icons` and `desktop-settings-contract`. Upstream still has both defects in its `legacy/` tree.
 
 **Carried from upstream, retire with the pin bump** (2026-12-01). `0033-dock-launcher-and-settings-icon-motion.patch`
 is the union of upstream singularity-shell `cf4a0cd` (animate dock and Settings icons and preview Iride files) and
@@ -399,6 +426,17 @@ now draws distro logo artwork through a `Picture` with `ContentFit.CONTAIN`
 in a 96x96 box, preserving its aspect ratio instead of squeezing it into a
 square. The generic symbolic fallback remains an accent-coloured `Image`.
 
+`singularity-shell` `0040`-`0047`: settings menu defects found on a release
+candidate. `0040` a wheel turn over a slider scrolls the page. `0041` the theme
+and dark-mode writers change only their own keys in the GTK `settings.ini`
+files, and the theme switch restores what it replaced. `0042` one built-in
+wallpaper source, readable labels, and a mark on per-aspect copies. `0043` only
+a picture that decodes becomes the wallpaper. `0044` the shell leaves its timer
+off when the image ships one (`/etc/singularity/wallpaper-rotation/external-scheduler`).
+`0045` the fused clock shows the time at once and a plugin row opens its page.
+`0046` the panel stays open while a screensaver preview is on screen.
+`0047` a color choice is drawn before it is applied, once per change.
+
 ## singularity-leafs — carried, not filed
 
 Patch `0001-window-keep-the-toolbar-in-classic-titlebar-and-ssd-modes.patch`: Leafs hid
@@ -480,7 +518,7 @@ inferred from PR state:
 * PR [#37](https://github.com/singularityos-lab/singularity-shell/pull/37),
   patch `0006-dock-launch-feedback-owned-timer-captures.patch`: all 6 added
   lines are present - `stretch_dot()` already holds an owned
-  `Gtk.Widget wrapper_ref` and `MotionBin bin_ref`. The object-lifetime fix is
+  `Gtk.Widget wrapper_ref` and `MotionBin bin_ref`. The widget lifetime fix is
   upstream; only our explanatory comment is not, which ships no behaviour.
 
 ## singularity-shell — retired (date unclear, inherited from `master`'s `59b48a7`)
@@ -515,7 +553,7 @@ Patch `0001-guard-cairo-surfaces.patch`.
 The native KMS boot splash creates two Cairo surfaces and never checks their
 status: the firmware-framebuffer surface in `create_fb()` and the loop surface on
 the DRM-fallback path. A nil surface (allocation failure, or a 0-sized mode)
-reaches `cairo_create` and the draw dereferences through it -- a Dell test laptop's 7.3.1
+reaches `cairo_create()` and the draw dereferences through it -- DELL's 7.3.1
 boot logged a SIGSEGV in libcairo while the unit still reported
 "deactivated successfully". The patch guards all four sites: surface status in
 `create_fb()`, a NULL/status guard in `render()`, status plus `munmap` cleanup on

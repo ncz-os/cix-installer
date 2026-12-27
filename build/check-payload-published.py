@@ -6,20 +6,20 @@ base URL at install time. If that payload is not uploaded, the install fails at
 the base fetch even though every local gate passed. This check is the
 precondition of the KVM gate: every regular file in the staged payload
 directory must answer 200 at <base-url>/<name> with a Content-Length equal to
-the local size, and each small .sha256 sidecar must be byte-identical to the
-local one.
+the local size. Every response body must match the staged SHA-256 digest.
 
 usage: check-payload-published.py --payload-dir DIR --base-url URL [--timeout S]
 exit 0 = all live, 1 = something missing or wrong, 2 = bad usage.
 """
 
 import argparse
+import hashlib
+import http.client
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-SIDECAR_SUFFIX = ".sha256"
 # Cloudflare answers 403 to the default Python-urllib agent; send a plain one.
 HEADERS = {"User-Agent": "ncz-payload-check/1"}
 
@@ -34,12 +34,6 @@ def head(url: str, timeout: float) -> tuple[int, int | None]:
         return error.code, None
     except (urllib.error.URLError, OSError, ValueError) as error:
         raise RuntimeError(f"{url}: {error}") from error
-
-
-def fetch(url: str, timeout: float) -> bytes:
-    request = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
 
 
 def check(payload_dir: Path, base_url: str, timeout: float = 60.0) -> list[str]:
@@ -65,14 +59,16 @@ def check(payload_dir: Path, base_url: str, timeout: float = 60.0) -> list[str]:
             problems.append(f"{path.name}: HTTP {status} at {url}")
         elif got != want:
             problems.append(f"{path.name}: size {got} published, {want} staged")
-        elif path.name.endswith(SIDECAR_SUFFIX):
+        else:
             try:
-                if fetch(url, timeout) != path.read_bytes():
-                    problems.append(
-                        f"{path.name}: published sidecar differs from the staged one"
-                    )
-            except OSError as error:
-                problems.append(f"{path.name}: sidecar fetch failed ({error})")
+                request = urllib.request.Request(url, headers=HEADERS)
+                with urllib.request.urlopen(request, timeout=timeout) as response, path.open("rb") as staged:
+                    if (response.status != 200 or hashlib.file_digest(response, "sha256").digest()
+                            != hashlib.file_digest(staged, "sha256").digest()):
+                        kind = "sidecar differs" if path.name.endswith(".sha256") else "published bytes differ"
+                        problems.append(f"{path.name}: {kind} from staged payload")
+            except (OSError, http.client.HTTPException) as error:
+                problems.append(f"{path.name}: fetch failed ({error})")
     return problems
 
 

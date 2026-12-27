@@ -298,7 +298,10 @@ for _a in $(arch_list); do
         printf 'FAIL payload-deb-patches(%s): %s\n' "$_a" "$(grep -E 'FAIL' "$T/patches-$_a.log" | head -3 | sed 's/^/    /' | tr '\n' ' ')"
         FAILED_NAMES+=("payload-deb-patches($_a)"); FAIL=$((FAIL + 1)); TOTAL=$((TOTAL + 1))
     fi
-    if dpkg-deb -c "$_deb" 2>/dev/null | grep -q 'singularity-boot-splash'; then
+    # List to a file first: under pipefail an early-exiting grep -q kills dpkg-deb
+    # with SIGPIPE and reports a present file as missing.
+    if dpkg-deb -c "$_deb" >"$T/contents-$_a.log" 2>/dev/null &&
+       grep -q 'singularity-boot-splash' "$T/contents-$_a.log"; then
         printf 'PASS payload-deb-boot-splash(%s)\n' "$_a"; PASS=$((PASS + 1)); TOTAL=$((TOTAL + 1))
     else
         printf 'FAIL payload-deb-boot-splash(%s): %s does not contain singularity-boot-splash\n' "$_a" "$(basename "$_deb")"

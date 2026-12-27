@@ -20,8 +20,12 @@ cat > "$T/bin/chroot" <<'STUB'
 root=$1; shift
 echo "$*" >> "$CHROOT_LOG"
 case "$1" in
-    useradd) for last; do :; done; echo "$last:x:1000:100::/home/$last:/bin/bash" >> "$root/etc/passwd" ;;
-    chpasswd) cat > "$CHROOT_STDIN" ;;
+    useradd) for last; do :; done; echo "$last:x:1000:100::/home/$last:/bin/bash" >> "$root/etc/passwd"; sed -i "s/^sudo:x:27:$/sudo:x:27:$last/" "$root/etc/group" ;;
+    usermod) [ "$*" = "usermod -aG sudo ops" ] || exit 1
+        [ -z "${NO_UPDATE:-}" ] || exit 0
+        sed -i 's/^sudo:x:27:$/sudo:x:27:ops/' "$root/etc/group" ;;
+    passwd) printf '%s:!:0:\n' "$3" > "$root/etc/shadow" ;;
+    chpasswd) cat > "$CHROOT_STDIN"; printf '%s:$test:0:\n' "$(cut -d: -f1 "$CHROOT_STDIN")" > "$root/etc/shadow" ;;
 esac
 STUB
 chmod +x "$T/bin/chroot"
@@ -38,17 +42,25 @@ grep -q 'Pa55' "$T/log" && no "the password appeared on a command line" || ok "t
 out="$(newt; printf 'ncz\nPa55 w0rd!\n' > "$T/stash"; ncz_ensure_user "$T/t" "$T/stash" 2>&1)"
 printf '%s' "$out" | grep -q 'Pa55' && no "the password was logged" || ok "the password is never logged"
 
-newt; printf 'ops\nsecret\n' > "$T/stash"; echo 'ops:x:1000:100::/home/ops:/bin/bash' >> "$T/t/etc/passwd"
+newt; sed -i "s/^sudo:x:27:$/sudo:x:27:ops/" "$T/t/etc/group"; printf 'ops\nsecret\n' > "$T/stash"; echo 'ops:x:1000:100::/home/ops:/bin/bash' >> "$T/t/etc/passwd"
 ncz_ensure_user "$T/t" "$T/stash" >/dev/null
-[ ! -s "$T/log" ] && ok "an existing regular account: nothing is done" || no "touched the target although an account exists"
-
+grep -qx chpasswd "$T/log" && ok "existing account receives confirmed password" || no "password not applied"
+newt; echo 'ops:x:1000:100::/home/ops:/bin/bash' >> "$T/t/etc/passwd"
+if NO_UPDATE=1 ncz_ensure_user "$T/t" "$T/stash" || [ -s "$T/stdin" ]; then
+    no "unverified sudo membership"
+else ok "sudo membership required before applying password"; fi
+ncz_ensure_user "$T/t" "$T/stash" && grep -qx 'sudo:x:27:ops' "$T/t/etc/group" && grep -qx chpasswd "$T/log" \
+    && ok "completed partial user setup" || no "missing sudo membership not repaired"
+newt; echo 'ops:x:999:100::/home/ops:/bin/bash' >> "$T/t/etc/passwd"
+if ncz_ensure_user "$T/t" "$T/stash" || [ -s "$T/log" ]; then no "changed system account"; else ok "system account untouched"; fi
 newt; printf 'ops\n\n' > "$T/stash"
-ncz_ensure_user "$T/t" "$T/stash" >/dev/null
-grep -q '^useradd' "$T/log" && [ ! -s "$T/stdin" ] && ok "no password chosen: account created locked, chpasswd not run" || no "empty password handling"
-
+if ncz_ensure_user "$T/t" "$T/stash"; then no "unapproved locked account"; else ok "empty password rejected"; fi
 newt; rm -f "$T/stash"
-ncz_ensure_user "$T/t" "$T/stash" >/dev/null
-[ ! -s "$T/log" ] && ok "no stash file: nothing is done" || no "acted without a stash"
+if ncz_ensure_user "$T/t" "$T/stash"; then no "missing stash accepted"; else ok "missing stash rejected"; fi
+newt; printf 'ops\n\nlocked' > "$T/stash"
+ncz_ensure_user "$T/t" "$T/stash" && grep -qx 'passwd -l ops' "$T/log" && ok "locked final line" || no "locked final line"
+newt; printf 'ops\n  pass  ' > "$T/stash"
+ncz_ensure_user "$T/t" "$T/stash" && grep -qx 'ops:  pass  ' "$T/stdin" && ok "legacy final line" || no "legacy final line"
 
 newt; printf 'ops\nx\n' > "$T/stash"; sed -i.bak 's/1000:100/1/' "$T/t/etc/passwd" 2>/dev/null
 echo 'svc:x:999:999::/var/lib/svc:/bin/bash' >> "$T/t/etc/passwd"

@@ -27,7 +27,8 @@ The tool reads the two-line contract from `assets/kernel/KERNEL-LINES`
 (desktop when absent). The default entry follows the flavour default: desktop
 boots the `next` line and offers the stable line as an extra `Stable` entry;
 server boots `stable` and offers the next line as an extra `Edge` entry. An
-image without the contract kernel keeps the highest installed release as its
+image without the contract kernel keeps the highest installed release of its
+current default's series (or the highest installed release) as its
 default, sorting Linux release candidates before the corresponding final
 release. It uses dpkg's installed file records and the versioned images and
 initramfs files under `/boot`. It does not read kernel version sidecars. A
@@ -60,7 +61,10 @@ change. A new install with only one pair uses that pair for Previous and Rescue.
 If a second verified installed pair outside the two contract lines is available
 at setup, the writer uses that pair for Previous and Rescue. The first installed
 pair is a rescue baseline until a supervised boot confirms it. Later refreshes
-copy existing Rescue and Rescue Partition stanzas verbatim and keep their payloads. On
+copy existing Rescue and Rescue Partition stanzas verbatim and keep their payloads. A
+Rescue entry on another release moves to the recovery kernel. The Rescue Partition entry
+stays on the release recorded in the partition's readiness marker, whose modules it
+holds; see [kernel upgrades](KERNEL-UPGRADE-PATH.md). On
 setup the writer finds the optional partition by the `NCZRESCUE` label on the
 ESP disk. Complete operator-staged rescue pairs are carried forward.
 Top-level directives are preserved from the entire active menu, including an

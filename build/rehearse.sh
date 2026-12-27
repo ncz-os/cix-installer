@@ -77,8 +77,11 @@ if [ -x build/stage-build-inputs.sh ]; then
   fi
 fi
 
-# 4. the M8 unit test (cheap, fixtures only)
+# 4. the M8 unit tests (cheap, fixtures only)
 [ -f build/test-rootfs-snapshot-binding.sh ] && run_gate "test-rootfs-snapshot-binding.sh" bash build/test-rootfs-snapshot-binding.sh
+# 5. the cached-base-rootfs reuse guard: an age-fresh tarball whose provenance
+#    is missing or names a different snapshot is regenerated, not reused.
+[ -f build/test-rootfs-snapshot.sh ] && run_gate "test-rootfs-snapshot.sh" bash build/test-rootfs-snapshot.sh
 
 echo
 if [ $fail -eq 0 ]; then

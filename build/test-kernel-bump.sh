@@ -14,6 +14,36 @@ cp "$ROOT/build/lib/kernel-bump.py" "$D/build/lib/"
 cp "$ROOT/build/build-kernel-debs.sh" "$D/build/"
 cp "$ROOT/assets/kernel/KERNEL-LINES" "$ROOT/assets/kernel/default-kernel.json" "$ROOT/assets/kernel/mainline.release" "$ROOT/assets/kernel/stable.release" "$D/assets/kernel/"
 cp "$ROOT/packaging/ncz-boot-refresh/KERNEL-LINES" "$D/packaging/ncz-boot-refresh/"
+# The cases below exercise the rc7 -> final transition and the legacy amd64 revision form, so
+# each fixture tree is frozen at the 7.4.0-rc7 pin (T2 7.4.0-rc7-1, Sky1 +r321, boot r322)
+# instead of following the live pin, which has since moved to 7.4.0 final.
+freeze_rc7() {
+    local kl
+    for kl in "$1/assets/kernel/KERNEL-LINES" "$1/packaging/ncz-boot-refresh/KERNEL-LINES"; do
+        sed -i -e 's/^KVER_next_amd64=.*/KVER_next_amd64=7.4.0-rc7-t2-ncz/' -e 's/^PKG_next_amd64=.*/PKG_next_amd64=7.4.0-rc7-1/' \
+            -e 's/^KVER_next_arm64=.*/KVER_next_arm64=7.4.0-rc7-sky1-ncz/' -e 's/^PKG_next_arm64=.*/PKG_next_arm64=7.4.0-rc7-sky1-ncz+r321/' \
+            -e 's/^BOOT_REV_arm64=.*/BOOT_REV_arm64=r322/' "$kl"
+    done
+    python3 - "$1/assets/kernel/default-kernel.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+pins = {"7.4.0-t2-ncz": ("7.4.0-rc7-t2-ncz", "7.4.0-rc7-1"), "7.4.0-sky1-ncz": ("7.4.0-rc7-sky1-ncz", "7.4.0-rc7-sky1-ncz+r321")}
+def walk(o):
+    if isinstance(o, dict):
+        if o.get("kver") in pins:
+            o["kver"], o["pkgversion"] = pins[o["kver"]]
+        for v in o.values():
+            walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            walk(v)
+walk(d)
+open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+    printf 'r321-7.4.0-rc7-sky1-ncz-20261215\n' > "$1/assets/kernel/mainline.release"
+}
+freeze_rc7 "$D"
 OLDREV="$(sed -n 's/^PKG_next_arm64=.*+\(r[0-9]*\)$/\1/p' "$D/assets/kernel/KERNEL-LINES")"
 printf '%s\n' "$OLDREV" > "$D/assets/kernel/mainline.deb-revision"
 KVER="$(sed -n 's/^KVER_next_arm64=//p' "$D/assets/kernel/KERNEL-LINES")"
@@ -76,19 +106,20 @@ cp "$ROOT/build/lib/kernel-bump.py" "$F/build/lib/"
 cp "$ROOT/manifests/base.pin" "$F/manifests/"
 cp "$ROOT/assets/kernel/KERNEL-LINES" "$ROOT/assets/kernel/default-kernel.json" "$ROOT/assets/kernel/mainline.release" "$ROOT/assets/kernel/stable.release" "$F/assets/kernel/"
 cp "$ROOT/packaging/ncz-boot-refresh/KERNEL-LINES" "$F/packaging/ncz-boot-refresh/"
+freeze_rc7 "$F"
 FK=7.4.0-sky1-ncz
 for item in mali/mali_kbase mali/memory_group_manager mali/protected_memory_allocator npu/aipu vpu/amvx; do
     mkdir -p "$F/assets/kernel/${item%%/*}/$FK"; printf 'fixture\n' > "$F/assets/kernel/${item%%/*}/$FK/${item#*/}.ko"
 done
-for rev in r1 r2 r322; do mkdir -p "$T/$rev-$FK-20261216"; printf '%s\n' "$FK" > "$T/$rev-$FK-20261216/KVER"; done
+for rev in r1 r2 r323; do mkdir -p "$T/$rev-$FK-20261216"; printf '%s\n' "$FK" > "$T/$rev-$FK-20261216/KVER"; done
 fbump() { local rev="$1"; shift; bash "$F/build/kernel-bump.sh" --line next --arch arm64 --kver "$FK" --rev "$rev" --staging "$T/$rev-$FK-20261216" "$@"; }
-if ! fbump r322 --check > /dev/null 2>&1 && fbump r322 --legacy-revision --check > /dev/null 2>&1; then ok 'final legacy global revision requires explicit flag'; else bad 'final legacy flag'; fi
-printf 'cixmini-boot\t1.9+r322\tarm64\tfixture\n' > "$F/manifests/ncz-packages.tsv"
+if ! fbump r323 --check > /dev/null 2>&1 && fbump r323 --legacy-revision --check > /dev/null 2>&1; then ok 'final legacy global revision requires explicit flag'; else bad 'final legacy flag'; fi
+printf 'cixmini-boot\t1.9+r323\tarm64\tfixture\n' > "$F/manifests/ncz-packages.tsv"
 if ! fbump r1 --check > "$T/boot-old.log" 2>&1 && grep -q 'older than a recorded boot package' "$T/boot-old.log"; then ok 'boot pin behind ledger is refused'; else bad 'stale boot pin accepted'; fi
 rm "$F/manifests/ncz-packages.tsv"
-if fbump r1 --apply > "$T/final-arm.log" 2>&1 && grep -q '^PKG_next_arm64=7.4.0-sky1-ncz+r1$' "$F/assets/kernel/KERNEL-LINES" && grep -q '^BOOT_REV_arm64=r322$' "$F/assets/kernel/KERNEL-LINES"; then ok 'rc7 r321 to final r1 advances boot to r322'; else bad 'arm64 final transition'; cat "$T/final-arm.log"; fi
-if fbump r1 --apply > /dev/null 2>&1 && grep -q '^BOOT_REV_arm64=r322$' "$F/assets/kernel/KERNEL-LINES"; then ok 'final apply is idempotent'; else bad 'final idempotence'; fi
-if fbump r2 --apply > /dev/null 2>&1 && grep -q '^BOOT_REV_arm64=r323$' "$F/assets/kernel/KERNEL-LINES" && ! fbump r1 --check > /dev/null 2>&1; then ok 'final r1 to r2 and downgrade refusal'; else bad 'final revision increment'; fi
+if fbump r1 --apply > "$T/final-arm.log" 2>&1 && grep -q '^PKG_next_arm64=7.4.0-sky1-ncz+r1$' "$F/assets/kernel/KERNEL-LINES" && grep -q '^BOOT_REV_arm64=r323$' "$F/assets/kernel/KERNEL-LINES"; then ok 'rc7 r321 to final r1 advances boot to r323'; else bad 'arm64 final transition'; cat "$T/final-arm.log"; fi
+if fbump r1 --apply > /dev/null 2>&1 && grep -q '^BOOT_REV_arm64=r323$' "$F/assets/kernel/KERNEL-LINES"; then ok 'final apply is idempotent'; else bad 'final idempotence'; fi
+if fbump r2 --apply > /dev/null 2>&1 && grep -q '^BOOT_REV_arm64=r324$' "$F/assets/kernel/KERNEL-LINES" && ! fbump r1 --check > /dev/null 2>&1; then ok 'final r1 to r2 and downgrade refusal'; else bad 'final revision increment'; fi
 if command -v dpkg >/dev/null && dpkg --compare-versions "$FK+r2" gt "$FK+r1"; then ok 'dpkg orders same-package r2 above r1'; else bad 'dpkg same-package ordering'; fi
 # AMD64 uses the explicit sidecar convention; it must not alter Sky1 release or epoch.
 AKVER="$(sed -n 's/^KVER_next_amd64=//p' "$D/assets/kernel/KERNEL-LINES")"

@@ -262,7 +262,7 @@ FAKE
 chmod +x "$W/fake-dpkg-fail"
 R4="$W/fb-needed-fails"; mk_root "$R4" unpacked; mk_retry "$R4"; mk_pci "$R4/pci"
 run_fbg "$R4" 1 NCZ_FBG_DPKG="$W/fake-dpkg-fail"; rc=$?
-check "needed but the build fails: helper still exits 0 (first boot continues to the login screen)" test "$rc" = 0
+check "needed but the build fails: helper propagates the failure" test "$rc" = 1
 check "needed but the build fails: failure line with the compiler error and who retries it" \
     grep -q "NCZ-OS: GPU driver build failed for this kernel (nvidia 615.71.09): nv.c:10: error: unknown type name 'foo_t'. The desktop uses the open-source driver for now; ncz-cuda-setup retries it automatically once the kernel or the driver changes (status: ncz-cuda-setup status)." "$R4/console"
 check "needed but the build fails: never claims 'ready'" sh -c '! grep -q "GPU drivers ready" "$1"' _ "$R4/console"
@@ -306,8 +306,10 @@ unit_body() { awk '/<<.FBU.$/{f=1;next} /^FBU$/{f=0} f' "$1"; }
 helper_block() { fb_body "$1" | awk '/^_fbg=/{f=1} f{print} f && /^fi$/{exit}'; }
 for t in "$EXT" "$STUB"; do
     b=$(basename "$t")
-    check "$b: ncz-firstboot runs lib/firstboot-gpu.sh configure, bare dpkg --configure -a as fallback" \
-        sh -c 'printf "%s\n" "$1" | grep >/dev/null "bash \"\$_fbg\" configure || dpkg --configure -a" && printf "%s\n" "$1" | grep >/dev/null "^    dpkg --configure -a 2>/dev/null || true$"' _ "$(helper_block "$t")"
+    helper=$(helper_block "$t")
+    for step in 'bash "$_fbg" configure || pkg_rc=$?' 'dpkg --configure -a || pkg_rc=$?' 'audit=$(dpkg --audit) || pkg_rc=1'; do
+        check "$b: first boot runs $step" grep -Fq "$step" <<< "$helper"
+    done
     check "$b: ncz-firstboot.service has TimeoutStartSec=infinity" sh -c 'printf "%s\n" "$1" | grep >/dev/null -x "TimeoutStartSec=infinity"' _ "$(unit_body "$t")"
     check "$b: ncz-firstboot still ordered before the display manager" sh -c 'printf "%s\n" "$1" | grep >/dev/null "^Before=display-manager.service"' _ "$(unit_body "$t")"
     check "$b: the generated ncz-firstboot is valid sh" sh -c 'printf "%s\n" "$1" | sh -n' _ "$(fb_body "$t")"

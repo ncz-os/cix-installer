@@ -414,26 +414,39 @@ if [ -n "$SQFS_DIR" ]; then
         ;;
         *) msg "WARNING: install profile unavailable in /tmp; target hooks use their compatibility default" ;;
     esac
-    # r159: finish deferred dpkg config; purge pkgs that cannot configure in a
-    # chroot (e.g. falkon needs a display) so d-i pkgsel's apt does not choke on a
-    # half-configured package. Bind-mount for maintainer scripts, then unmount.
-    for _m in proc sys dev; do mount --bind /$_m "/target/$_m" 2>/dev/null; done
-    mount --bind /dev/pts "/target/dev/pts" 2>/dev/null
-    chroot /target dpkg --configure -a 2>/dev/null
-    # r172: PRESERVE falkon (the NCZ web browser). It can't finish configuring in
-    # the d-i chroot (its postinst wants a display/dbus), so r159 purged it as
-    # "non-configured" — which left the installed desktop with NO working browser
-    # (firefox on the old Ubuntu base was a snap stub that no-ops offline; only
-    # falkon + epiphany are real debs). Keep falkon (+ its parts) out of the purge
-    # and let ncz-firstboot's `dpkg --configure -a` finish it on first boot where
-    # X/dbus exist. Everything else non-ii is still purged so pkgsel's dpkg stays
-    # clean.
-    _BAD=$(chroot /target dpkg -l 2>/dev/null | awk '$1 ~ /^.[A-Z]/ && $1 != "ii" {print $2}' | grep -viE '^falkon')
-    [ -n "$_BAD" ] && { msg "purging non-configured (keeping falkon): $_BAD"; chroot /target dpkg --purge --force-all $_BAD 2>/dev/null; }
-    # Best-effort configure of falkon now; if it still can't (no display), it stays
-    # unpacked and ncz-firstboot configures it. pkgsel tolerates unpacked (unlike
-    # a broken statoverride) as long as dpkg itself isn't wedged.
-    chroot /target dpkg --configure falkon 2>/dev/null || true
+    # r159: finish deferred dpkg configuration with temporary binds.
+    # Scope cleanup to this phase so the outer log trap survives.
+    (
+    _binds=
+    _repo_bound=0
+    cleanup_binds() {
+        _rc=$?
+        for _m in $_binds; do
+            umount "/target/$_m" || _rc=1
+        done
+        # The installer still needs the repository on success.
+        if [ "$_rc" != 0 ] && [ "$_repo_bound" = 1 ]; then
+            umount "/target/cdrom" || echo "Cannot unmount installation repository" >&2
+        fi
+        exit "$_rc"
+    }
+    trap cleanup_binds EXIT
+    for _m in proc sys dev dev/pts; do
+        mount --bind "/$_m" "/target/$_m" || exit 1
+        _binds="$_m $_binds"
+    done
+    # Falkon may require a graphical session. Only defer this named
+    # package and require a clean audit before first boot can finish.
+    cfg_rc=0
+    chroot /target dpkg --configure -a || cfg_rc=$?
+    pending=$(chroot /target dpkg-query -W -f='${Package} ${db:Status-Abbrev}\n') || exit 1
+    pending=$(printf '%s\n' "$pending" | awk '$2 !~ /^.[inc]$/ {print $1}') || exit 1
+    case "$pending" in
+        falkon) echo "Deferring falkon configuration until first boot" ;;
+        "") [ "$cfg_rc" = 0 ] || exit 1
+            audit=$(chroot /target dpkg --audit) && [ -z "$audit" ] || exit 1 ;;
+        *) echo "Unexpected pending packages: $pending" >&2; exit 1 ;;
+    esac
     # r169: drop orphaned dpkg statoverrides whose owning user no longer exists.
     # The GNOME-purge/autoremove in the squashfs build (and this block's own
     # dpkg --configure/purge above) can leave a statoverride like
@@ -460,7 +473,7 @@ $f"
         done
     ' 2>/dev/null || true
     msg "pruned orphaned statoverrides (missing user)"
-    for _m in dev/pts dev sys proc; do umount "/target/$_m" 2>/dev/null; done
+    ) || exit 1
     # r159: disable needrestart kernel hints so pkgsel/apt does not raise the
     # "pending kernel upgrade / consider rebooting" note (baked kernel != d-i
     # installer kernel) that blocks "Select and install software".
@@ -504,10 +517,16 @@ export DEBIAN_FRONTEND=noninteractive
 # background retry instead of delaying the login screen). Older payloads
 # without the helper keep the bare command.
 _fbg=/usr/local/lib/cix-installer/post-install/lib/firstboot-gpu.sh
-if [ -r "$_fbg" ] && command -v bash >/dev/null 2>&1; then
-    bash "$_fbg" configure || dpkg --configure -a 2>/dev/null || true
-else
-    dpkg --configure -a 2>/dev/null || true
+pkg_rc=0
+if [ ! -f /var/lib/ncz-firstboot-packages ]; then
+    if [ -r "$_fbg" ] && command -v bash >/dev/null 2>&1; then
+        bash "$_fbg" configure || pkg_rc=$?
+    else
+        dpkg --configure -a || pkg_rc=$?
+    fi
+    audit=$(dpkg --audit) || pkg_rc=1
+    [ -z "$audit" ] || { echo "$audit" >&2; pkg_rc=1; }
+    if [ "$pkg_rc" = 0 ]; then touch /var/lib/ncz-firstboot-packages || exit 1; fi
 fi
 [ -s /etc/machine-id ] || systemd-machine-id-setup 2>/dev/null || true
 
@@ -679,9 +698,13 @@ fi
 # machine-id above already ran this boot, and the host will never be permanently
 # stuck as ncz-setup (machine-id fallback after MAXTRIES guarantees a name).
 if [ "${HOSTNAME_SETTLED:-1}" = 1 ]; then
-    systemctl disable ncz-firstboot.service 2>/dev/null || true
-    touch /var/lib/ncz-firstboot-done
+    [ -s /etc/machine-id ] && touch /var/lib/ncz-firstboot-identity || exit 1
+    if [ "$pkg_rc" = 0 ]; then
+        touch /var/lib/ncz-firstboot-done || exit 1
+        systemctl disable ncz-firstboot.service || exit 1
+    fi
 fi
+exit "$pkg_rc"
 FBS
     chmod +x /target/usr/local/sbin/ncz-firstboot
     cat > /target/etc/systemd/system/ncz-firstboot.service <<'FBU'

@@ -17,7 +17,9 @@ real files, that:
 5. Every @named_color the theme references is a base name defined by
    libsingularity or a name the theme itself defines, and every selector it
    targets a class/state that exists in the shell.
-6. The NCZ overlay patch for user-theme priority still applies.
+6. The pinned libsingularity loads user themes ABOVE its built-in base, so the
+   theme can override base colors. Upstream does this from e8c3310 on; a pin
+   without it needs the NCZ patch 0002-user-theme-loads-above-base.patch.
 
 Checks that need the singularity source/schema clone (the real upstream
 libsingularity/desktop tree) are reported SKIP, not FAIL, when it is absent;
@@ -55,6 +57,13 @@ PATCH = (
     / "libsingularity"
     / "0002-user-theme-loads-above-base.patch"
 )
+PINS = REPO / "assets" / "singularity" / "upstream-pins.tsv"
+# libsingularity commits whose style_manager.vala was read and found to load
+# user themes above the base (check_theme_priority reads the source itself when
+# a clone has the pinned commit). Add a pin here only after that check passed.
+THEME_ABOVE_BASE_PINS = {
+    "b315e5faaee006a4217b7ea78391ffc235912fa3": "contains upstream e8c3310, user theme at USER + 3 / USER + 4",
+}
 
 # The user theme is installed here; find_theme_dir() looks for
 # <dir>/Cygnus/singularity/style.css among /usr/share/themes etc.
@@ -340,10 +349,121 @@ def check_selectors_exist_in_shell() -> None:
         )
 
 
-def check_patch_applies() -> None:
-    if not PATCH.is_file():
-        err(f"missing overlay patch {PATCH.relative_to(REPO)}")
+def pinned_libsingularity() -> str | None:
+    for line in PINS.read_text().splitlines():
+        cols = line.split("\t")
+        if cols[0] == "subprojects/libsingularity" and len(cols) == 4:
+            return cols[3].strip()
+    return None
+
+
+def pinned_style_manager(pin: str) -> str | None:
+    """style_manager.vala at the pinned commit, from a local clone that has it."""
+    clones = []
+    env = os.environ.get("NCZ_LIBSINGULARITY")
+    if env:
+        clones.append(Path(env))
+    tree = find_singularity_tree()
+    if tree is not None:
+        clones.append(tree / "subprojects" / "libsingularity")
+    for clone in clones:
+        p = subprocess.run(
+            ["git", "-C", str(clone), "show", f"{pin}:src/style/style_manager.vala"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if p.returncode == 0:
+            return p.stdout
+    return None
+
+
+def theme_priorities(source: str) -> dict[str, int]:
+    """GTK priority of the base provider and of both user theme providers."""
+    base = {"APPLICATION": 600, "USER": 800}
+    out: dict[str, int] = {}
+    for name, level, sign, offset in re.findall(
+        r"add_provider_for_display\s*\([^;]*?,\s*(\w+)\s*,\s*"
+        r"\w+\.STYLE_PROVIDER_PRIORITY_(APPLICATION|USER)\s*(?:([+-])\s*(\d+))?\s*\)",
+        source,
+    ):
+        value = base[level] + int((sign or "+") + (offset or "0"))
+        out[name] = max(value, out.get(name, value))
+    return out
+
+
+def theme_priority_problem(source: str) -> str | None:
+    prio = theme_priorities(source)
+    themes = ("user_theme_provider", "user_theme_variant_provider")
+    missing = [t for t in themes if t not in prio]
+    if missing:
+        return f"cannot find the priority of {', '.join(missing)}"
+    # High contrast and large text are accessibility settings; a theme need not beat them.
+    exempt = (*themes, "high_contrast_provider", "large_text_provider")
+    base = [v for k, v in prio.items() if k not in exempt]
+    if not base:
+        return "cannot find the priority of the built-in base"
+    # The base palette, the accent block and its recolor rules load at USER or above.
+    low = [t for t in themes if prio[t] <= max(800, *base)]
+    if low:
+        return f"{', '.join(low)} loads at or below the base: {prio}"
+    return None
+
+
+def check_theme_priority() -> None:
+    pin = pinned_libsingularity()
+    if not pin:
+        err(f"no subprojects/libsingularity pin in {PINS.relative_to(REPO)}")
         return
+    if PATCH.is_file():
+        check_patch_applies(pin)
+        return
+    source = pinned_style_manager(pin)
+    if source is not None:
+        problem = theme_priority_problem(source)
+        if problem:
+            err(
+                f"the Cygnus theme cannot override base colors at libsingularity {pin[:9]}: "
+                f"{problem}; restore {PATCH.name} or pin a commit that contains e8c3310"
+            )
+        return
+    if pin not in THEME_ABOVE_BASE_PINS:
+        err(
+            f"libsingularity pin {pin[:9]} is not known to load user themes above the base "
+            f"and {PATCH.name} is not carried; set NCZ_LIBSINGULARITY to a clone that has "
+            "the commit to check it, then record it in THEME_ABOVE_BASE_PINS"
+        )
+
+
+def check_theme_priority_parser() -> None:
+    """The parser must tell the fixed source from the source before the fix."""
+    template = """
+        StyleContext.add_provider_for_display(display, accent_provider, Gtk.STYLE_PROVIDER_PRIORITY_{});
+        StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            user_theme_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_{}
+        );
+        StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            user_theme_variant_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_{}
+        );
+    """
+    if theme_priority_problem(template.format("USER", "USER + 3", "USER + 4")):
+        err("self-check: a theme above the base is reported as a problem")
+    for base, a, b in (
+        ("USER", "APPLICATION + 5", "APPLICATION + 6"),
+        ("USER", "USER + 3", "USER"),
+        ("USER + 10", "USER + 3", "USER + 4"),
+    ):
+        if not theme_priority_problem(template.format(base, a, b)):
+            err(f"self-check: a theme at {a} / {b} over a base at {base} is accepted")
+    if not theme_priority_problem(""):
+        err("self-check: a source without providers is accepted")
+
+
+def check_patch_applies(pin: str) -> None:
     found = find_schema()
     if found is None:
         skip("overlay patch git apply --check skipped (no singularity-sync clone)")
@@ -362,19 +482,26 @@ def check_patch_applies() -> None:
     )
     if reverse.returncode != 0:
         err(
-            "overlay patch neither applies to nor is present in the current "
-            "libsingularity checkout:\n" + forward.stderr.strip()
+            f"overlay patch neither applies to nor is present in the current "
+            f"libsingularity checkout (pin {pin[:9]}):\n" + forward.stderr.strip()
         )
 
 
 def check_patch_documents_upstream() -> None:
     readme = (REPO / "assets" / "singularity" / "patches" / "README.md").read_text()
-    if "0002-user-theme-loads-above-base.patch" not in readme:
+    if PATCH.name not in readme:
+        err(f"patches/README.md does not document {PATCH.name}")
+        return
+    if PATCH.is_file():
+        # Carried: the entry says it is proposed to the upstream maintainer.
+        if "Mirko" not in readme:
+            err("patches/README.md does not state the change is proposed upstream")
+    elif not re.search(
+        re.escape(PATCH.name) + r"`[^\n]*upstream `[0-9a-f]{7,40}`", readme
+    ):
         err(
-            "patches/README.md does not document 0002-user-theme-loads-above-base.patch"
+            f"patches/README.md does not name the upstream commit that replaced {PATCH.name}"
         )
-    if "Mirko" not in readme:
-        err("patches/README.md does not state the change is proposed to Mirko Brombin")
 
 
 # ----------------------------------------------------------------- harness
@@ -387,7 +514,8 @@ def run() -> int:
     check_theme_installed(gen, tokens)
     check_theme_colors_and_selectors()
     check_selectors_exist_in_shell()
-    check_patch_applies()
+    check_theme_priority_parser()
+    check_theme_priority()
     check_patch_documents_upstream()
 
     for s in skips:

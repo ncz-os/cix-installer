@@ -11,10 +11,10 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "dc5bc7968d8e595b694de6b2c698a8e737abc5f0654fb152df0c4678e4e818e8",
-   "source": "binary-cyg-s1-006-3840x2160.png"
+   "sha256": "52706e3dc9f91bdf7a3a635be5cf23de0e63afc6e67781a405c3f3c74b8b6355",
+   "source": "binary-cyg-3840x2160.png"
   },
-  "cygnus-galaxy-cyg.jpg": {
+  "cygnus-binary-spiral.jpg": {
    "crop": [
     192,
     0,
@@ -24,8 +24,34 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "46d10bfb28ed1db76fe6babb94841cfea4540017c50b02aa7abedb9ba32c397d",
-   "source": "galaxy-cyg-s3-003-3840x2160.png"
+   "sha256": "637bea086939c248276031d7dcf1f198802ace881193a06b203c5de968a854d5",
+   "source": "binary-spiral-3840x2160.png"
+  },
+  "cygnus-blazar.jpg": {
+   "crop": [
+    192,
+    0,
+    3648,
+    2160
+   ],
+   "mark_bottom": 213,
+   "mark_right": 130,
+   "quality": 88,
+   "sha256": "3905f620c843902813e6343470ed8a4e06e191f46475e8becb6e4b7adaaed11b",
+   "source": "blazar-3840x2160.png"
+  },
+  "cygnus-cygnus-a.jpg": {
+   "crop": [
+    192,
+    0,
+    3648,
+    2160
+   ],
+   "mark_bottom": 213,
+   "mark_right": 130,
+   "quality": 88,
+   "sha256": "b494f8d42da07e10c95153ce122e1b04cdb49648a82b3d7e596b37d89c4ff3f5",
+   "source": "cygnus-a-3840x2160.png"
   },
   "cygnus-hero-edge-on.jpg": {
    "crop": [
@@ -37,7 +63,7 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "50a53b663a78bc17c9fea29aea69508d21fe644341277dc37382544a0ad5b19a",
+   "sha256": "3e02eb42c2e3e4226fcce203a423cd936681246b1f98fe595e244c0056de59b4",
    "source": "hero-edge-on-3840x2160.png"
   },
   "cygnus-hero-reveal-64ss.jpg": {
@@ -50,8 +76,21 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "cc9bb3506de73d9f24a38e7407427cb94acf05e9b491fc65941706cf5449ed1b",
+   "sha256": "28ea65c0e6718650b8d5b897e3ec1f383f1e87022f5b24090edf97e87ee1a242",
    "source": "hero-reveal-64ss-3840x2160.png"
+  },
+  "cygnus-hero-ton618.jpg": {
+   "crop": [
+    192,
+    0,
+    3648,
+    2160
+   ],
+   "mark_bottom": 213,
+   "mark_right": 130,
+   "quality": 88,
+   "sha256": "65fc3f94b5e96cf9f37626871c6c684c28869c1b2948f114c30d8cea9f0a09ea",
+   "source": "hero-ton618-3840x2160.png"
   },
   "cygnus-merger-cyg.jpg": {
    "crop": [
@@ -63,8 +102,8 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "11b92850025421b95a3644abb0b9340222554bb4338b6d4a928930a1896a29fa",
-   "source": "merger-cyg-s2-008-3840x2160.png"
+   "sha256": "e5dcaaec4a155f96110bcbc8868a07f5231cf998ff9123462149438ade7d2b85",
+   "source": "merger-cyg-3840x2160.png"
   },
   "cygnus-single-cyg.jpg": {
    "crop": [
@@ -76,8 +115,8 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "07cc81231fd2290559c908687bf86fdbdf506eb6e4726d53b732475ef08c007a",
-   "source": "single-cyg-s1-L2.2-002-3840x2160.png"
+   "sha256": "07aba57770f26177324ba8e64892af896c32f6a53fd94d1fdc37f4ef64b4e257",
+   "source": "single-cyg-3840x2160.png"
   },
   "cygnus-single-eht.jpg": {
    "crop": [
@@ -89,8 +128,8 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "bcdfb7acbf5d5e093a473c63e590492efbbf56ba9cc8ef6320b38888f1220aee",
-   "source": "single-eht-s2-002-3840x2160.png"
+   "sha256": "0c6a0b7213e9c456834abc5d9d369e451eca383124af3b3da41386ab674c5c45",
+   "source": "single-eht-3840x2160.png"
   },
   "cygnus-single-kipthorne.jpg": {
    "crop": [
@@ -102,8 +141,8 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "c1537a5e8f5de281363da4d206259df9b75b610786081907442c84aa08a99a92",
-   "source": "single-kipthorne-s3-009-3840x2160.png"
+   "sha256": "5720a008061d0c61e6b1943542e5f0f264f4080f13c8e7f43b16f3c19a2b8771",
+   "source": "single-kipthorne-3840x2160.png"
   },
   "cygnus-single-singularity.jpg": {
    "crop": [
@@ -115,34 +154,47 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "bc5c168f845c5eefe01690c77f0aef7f6e2c4add1a17eeb1394166de61043819",
-   "source": "single-singularity-s4-003-3840x2160.png"
+   "sha256": "c7423bf979b0985e88272bac29f6e203fb7b20220b649a91a976045c1a92409d",
+   "source": "single-singularity-3840x2160.png"
   },
   "cygnus-single-whitehole.jpg": {
    "crop": [
-    192,
+    384,
     0,
-    3648,
+    3840,
     2160
    ],
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "e3950908daaa022659368f5afcbe335cebeb319624947c2aefebc25df6eb77d9",
-   "source": "single-whitehole-s3-004-3840x2160.png"
+   "sha256": "658a4dbb58b27bc78db9dfd0a7ed562a897bb33d9de64b667446590168f29850",
+   "source": "single-whitehole-3840x2160.png"
   },
   "cygnus-tde-cyg.jpg": {
    "crop": [
-    192,
+    384,
     0,
-    3648,
+    3840,
     2160
    ],
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "e1ce471b5243e849c453c7e300fcccbd49401f669c8673d94538a9cf5b94d73c",
-   "source": "tde-cyg-s3-002-3840x2160.png"
+   "sha256": "708becbdc9d4b1c3506addff29eaf7e9cedb820c995d1bb550508e1801bf0d88",
+   "source": "tde-cyg-3840x2160.png"
+  },
+  "cygnus-thick-torus.jpg": {
+   "crop": [
+    384,
+    0,
+    3840,
+    2160
+   ],
+   "mark_bottom": 213,
+   "mark_right": 130,
+   "quality": 88,
+   "sha256": "e03f1b172d70b7d210ad271bf798e5d7167e1c31852d323becd5bc67e881f184",
+   "source": "thick-torus-3840x2160.png"
   },
   "cygnus-three-cyg.jpg": {
    "crop": [
@@ -154,8 +206,34 @@
    "mark_bottom": 213,
    "mark_right": 130,
    "quality": 88,
-   "sha256": "32438cbd88c44400db6f51ed259cc788ec414d30e9433e0beca1dafb6335e151",
-   "source": "three-cyg-s5-007-3840x2160.png"
+   "sha256": "4c53029a825c7141a5946e8371c2b7cbfc5d4b282a1fb91d6a82a728ef3eda6d",
+   "source": "three-cyg-3840x2160.png"
+  },
+  "cygnus-ton618-above.jpg": {
+   "crop": [
+    192,
+    0,
+    3648,
+    2160
+   ],
+   "mark_bottom": 213,
+   "mark_right": 130,
+   "quality": 88,
+   "sha256": "d0500dfb1096137d6d0281d04997799e883bae9eb5127c1c5679f501de44295e",
+   "source": "ton618-above-3840x2160.png"
+  },
+  "cygnus-ton618-jet.jpg": {
+   "crop": [
+    192,
+    0,
+    3648,
+    2160
+   ],
+   "mark_bottom": 213,
+   "mark_right": 130,
+   "quality": 88,
+   "sha256": "37fbd7c47e8ffae97922e8b4069f50aed40b3168876ff4259f0fb9a3f1cc1463",
+   "source": "ton618-jet-3840x2160.png"
   }
  },
  "size": [

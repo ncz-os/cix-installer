@@ -22,6 +22,10 @@
 #                                                       t2-kernel-stage pool here
 #                                                       when it is not published
 #                                                       into kernel-staging)
+#   NCZ_GATE_QEMU_ACCEL        gate-qemu-accel         accelerator that this host's
+#                                                      qemu-system-<arch> launcher
+#                                                      brings itself (e.g. hvf), for
+#                                                      a build host with no /dev/kvm
 #   NCZ_AMD64_HOST             amd64-build-host        ssh host for --arch both
 #   NCZ_ARM64_HOST             arm64-build-host        ssh host for --arch both
 #   NCZ_STORE_SSH_COMMAND      store-ssh-command       GIT_SSH_COMMAND for the

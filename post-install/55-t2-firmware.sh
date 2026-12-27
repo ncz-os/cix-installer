@@ -180,6 +180,20 @@ install hid_sensor_rotation /bin/true
 MODEOF
 echo "  [55] hid_sensor_rotation blacklisted (T2 hub descriptor lacks the common-attributes report)"
 
+# (4) built-in trackpad on the multitouch driver. Keyboard and trackpad share
+#     one USB VID/PID; a kernel whose hid-apple does not skip the trackpad
+#     interface binds it as a relative mouse (pointer moves, no scrolling, no
+#     gestures). The udev rule hands that one interface to hid-magicmouse and
+#     does nothing on a kernel that already binds it there. Details and the
+#     MacBookPro16,1 evidence: post-install/lib/t2-trackpad-rebind.sh.
+if [ -r "$HOOK_LIB_DIR/t2-trackpad-rebind.sh" ]; then
+    # shellcheck source=post-install/lib/t2-trackpad-rebind.sh
+    . "$HOOK_LIB_DIR/t2-trackpad-rebind.sh"
+    ncz_t2_trackpad_rebind_install || true
+else
+    echo "  [55] WARN: lib/t2-trackpad-rebind.sh not staged -- trackpad rule skipped"
+fi
+
 # --- legacy vendor sources list, disabled (reversible) -----------------------
 # Older installers wrote /etc/apt/sources.list.d/t2.list with the third-party
 # AdityaGarg8 `t2-ubuntu-repo` (Ubuntu-built packages). This hook now consumes

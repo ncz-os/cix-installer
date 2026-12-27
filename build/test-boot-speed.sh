@@ -163,7 +163,7 @@ else
         vdir="$(mktemp -d)"
         mkdir -p "$vdir/etc/systemd/system"
         printf '%s\n' "$RTC_UNIT" > "$vdir/etc/systemd/system/ncz-rtc-sync.service"
-        if SYSTEMD_LOG_LEVEL=warning systemd-analyze verify \
+        if SYSTEMD_LOG_LEVEL=warning systemd-analyze verify --man=no \
             "$vdir/etc/systemd/system/ncz-rtc-sync.service" >"$vdir/out" 2>&1; then
             ok "systemd-analyze verify accepts the generated ncz-rtc-sync.service"
         else

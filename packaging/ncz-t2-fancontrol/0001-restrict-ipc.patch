@@ -1,0 +1,23 @@
+Description: Scope fan-control IPC to the root service and its admin group
+Forwarded: not-needed
+
+--- a/src/ipc.rs
++++ b/src/ipc.rs
+@@ -73,7 +73,7 @@
+         path: dir.to_path_buf(),
+         source,
+     })?;
+-    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).map_err(|source| {
++    fs::set_permissions(dir, fs::Permissions::from_mode(0o750)).map_err(|source| {
+         FanControlError::Io {
+             path: dir.to_path_buf(),
+             source,
+@@ -92,7 +92,7 @@
+         path: socket_path.to_path_buf(),
+         source,
+     })?;
+-    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o666)).map_err(|source| {
++    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o660)).map_err(|source| {
+         FanControlError::Io {
+             path: socket_path.to_path_buf(),
+             source,

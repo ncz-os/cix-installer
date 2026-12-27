@@ -195,11 +195,7 @@ if [ -n "$NCZ_MEDIA_DIR" ] && [ -d "$NCZ_MEDIA_DIR" ]; then
     [ -n "$MEDIA_PART" ] && \
         log "install media resolved from the payload dir actually in use: $_mdir -> $MEDIA_PART"
 fi
-if [ -z "$MEDIA_PART" ]; then
-    MEDIA_PART=$(awk '$2=="/cdrom"||$2=="/hd-media"||$2=="/run/live/medium"||$2=="/media/cdrom"{print $1; exit}' /proc/mounts 2>/dev/null)
-    [ -n "$MEDIA_PART" ] && \
-        log "WARNING: payload dir unknown; fell back to the first conventional media mountpoint -> $MEDIA_PART"
-fi
+[ -n "$MEDIA_PART" ] || abort "cannot identify the installation medium"
 MEDIA_DISK=""
 if [ -n "$MEDIA_PART" ]; then
     MEDIA_DISK=$(parent_disk_of_dev "$MEDIA_PART")
@@ -240,12 +236,29 @@ is_nonusb_media_disk() {
 BOOT_DISK=$(boot_disk_of_system)
 [ -n "$BOOT_DISK" ] && log "boot disk detected: $BOOT_DISK (labelled in the disk selector)"
 
+# diskseq distinguishes successive attachments, including virtual disks
+# without serial numbers. Also bind to hardware identifiers when available.
+disk_identity() {
+    sys=/sys/block/${1##*/}
+    seq=$(cat "$sys/diskseq") && devno=$(cat "$sys/dev") && sectors=$(cat "$sys/size") || return 1
+    case "$seq" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s %s %s %s\n' "$1" "$seq" "$devno" "$sectors"
+    for id in "$sys/wwid" "$sys/device/wwid" "$sys/device/serial" "$sys/device/cid"; do
+        if [ -r "$id" ]; then cat "$id" || return 1; fi
+    done
+}
+check_identity() {
+    now=$(disk_identity "$CHOSEN_DISK") && [ -n "$now" ] && [ "$now" = "$authorized" ] ||
+        abort "target device changed"
+}
+
 # Build the candidate list (whole disks, excluding the install medium).
 CANDIDATES=""
 NDISK=0
 for d in $DISK_LIST; do
     [ -n "$MEDIA_DISK" ] && [ "$d" = "$MEDIA_DISK" ] && continue
     is_nonusb_media_disk "$d" && continue
+    disk_identity "$d" > "$NCZ_TMP/ncz-offer-${d##*/}" || continue
     CANDIDATES="$CANDIDATES $d"
     NDISK=$((NDISK+1))
 done
@@ -316,7 +329,7 @@ Template: ncz/target-disk
 Type: select
 Choices-C: ${CHOICES}
 Choices: ${LABELS}
-Description: $(ncz_ui_title 7 "select the TARGET DISK (it will be ERASED)" "Choose the disk to ERASE")
+Description: $(ncz_ui_title 6 "select the TARGET DISK (it will be ERASED)" "Choose the disk to ERASE")
  Choose the disk to completely erase and install NCZ-OS on.
  ${_disk_note}
  .
@@ -364,6 +377,30 @@ if is_nonusb_media_disk "$CHOSEN_DISK"; then
     abort "the target disk $CHOSEN_DISK holds the NCZ-OS installer image; install from a USB drive instead"
 fi
 
+authorized=$(cat "$NCZ_TMP/ncz-offer-${CHOSEN_DISK##*/}") || abort "missing disk identity"
+if [ "$REAPPLY" = 1 ]; then
+    [ "$authorized" = "$(cat "$NCZ_TMP/ncz-authorized")" ] || abort "target changed since confirmation"
+fi
+check_identity
+
+# Exercise the selected published endpoints while the disk is still intact.
+payload_available() {
+    if [ "$CONVERGED" = 1 ]; then
+        pins="$NCZ_MEDIA_DIR/profile-$(cat "$NCZ_TMP/ncz-profile").tsv"
+        column=4
+    else
+        pins="$NCZ_MEDIA_DIR/ncz-fetch-payload.manifest"
+        [ -s "$pins" ] || return 0
+        column=2
+    fi
+    urls=$(awk -F '\t' -v col="$column" '!/^#/ && $col!="" {print $col}' "$pins") || return 1
+    for url in $urls; do
+        case "$url" in http://*|https://*) ;; *) return 1 ;; esac
+        wget -T 30 --spider "$url" >/dev/null 2>&1 || return 1
+    done
+}
+payload_available || abort "[FETCH] FATAL: published payload unavailable before partitioning"
+
 # --- choose the partitioning method and root filesystem --------------------
 CHOSEN_FS=""
 PARTITION_MODE=guided
@@ -374,13 +411,15 @@ if [ "$CONVERGED" = 1 ]; then
         guided) PARTITION_MODE=guided ;;
         advanced) PARTITION_MODE=advanced ;;
         "")
+            # The target-disk screen, shown only when there is a choice, takes step 6; this one follows it.
+            _method_step=6; [ "$NDISK" -gt 1 ] && [ -z "$OVR_DISK" ] && _method_step=7
             cat > /tmp/ncz-method.templates <<TPL
 Template: ncz/partition-method
 Type: select
 Choices-C: guided-btrfs, guided-ext4, advanced
 Choices: Guided whole-disk btrfs (recommended), Guided whole-disk ext4, Advanced manual partitioning
 Default: guided-btrfs
-Description: $(ncz_ui_title 6 "partitioning method" "Choose a partitioning method")
+Description: $(ncz_ui_title "$_method_step" "partitioning method" "Choose a partitioning method")
  Select how NCZ-OS should use the target disk.
  .
  Guided choices erase the whole target disk. Advanced lets you create the layout manually.
@@ -401,7 +440,7 @@ TPL
     if [ "$PARTITION_MODE" = advanced ]; then
         db_set ncz/partition advanced >/dev/null 2>&1 || abort "could not save advanced partitioning choice"
         echo advanced > "$NCZ_TMP/ncz-partition-mode" || abort "could not save advanced partitioning choice"
-        echo "$CHOSEN_DISK" > "$NCZ_TMP/ncz-target-disk" 2>/dev/null || true
+        echo "$CHOSEN_DISK" > "$NCZ_TMP/ncz-target-disk" || abort "cannot save target"
         exit 0
     fi
 fi
@@ -439,6 +478,39 @@ TPL
 fi
 case "$CHOSEN_FS" in ext4|btrfs) : ;; *) abort "invalid root fs '$CHOSEN_FS'" ;; esac
 log "TARGET DISK = $CHOSEN_DISK (${CHOSEN_DISK_LABEL})   ROOT FS = $CHOSEN_FS"
+
+WANT_RESCUE_PART=1
+if [ -r /tmp/ncz-components ]; then
+    _ck=$(tr -d ' \t\r\n' < /tmp/ncz-components 2>/dev/null || true)
+    case ",$_ck," in
+        *",rescue-partition,"*) WANT_RESCUE_PART=1 ;;
+        *)                       WANT_RESCUE_PART=0 ;;
+    esac
+fi
+minimum_bytes() {
+    # Decimal recipe sizes, alignment, filesystem metadata and working
+    # space for kernel packages, initramfs generation and post-install hooks.
+    reserve=$((2056000000 + WANT_RESCUE_PART * 4096000000))
+    case "$CHOSEN_FS" in btrfs) reserve=$((reserve + 1073741824)) ;; esac
+    if [ "$CONVERGED" = 1 ]; then
+        profile=$(cat "$NCZ_TMP/ncz-profile") || return 1
+        case "$profile" in desktop|server) ;; *) return 1 ;; esac
+        expanded=$(cat "$NCZ_MEDIA_DIR/expanded-$profile") || return 1
+        case "$expanded" in ''|*[!0-9]*) return 1 ;; esac
+        staging=$(awk -F '\t' '$3 !~ /^[0-9]+$/ {exit 1} $4 ~ /^https?:/ {n+=$3}
+            END {if (!NR) exit 1; printf "%.0f", n}' "$NCZ_MEDIA_DIR/profile-$profile.tsv") || return 1
+    else
+        expanded=10737418240
+        staging=0
+        if [ -s "$NCZ_MEDIA_DIR/ncz-fetch-payload.manifest" ]; then staging=5368709120; fi
+    fi
+    [ "$expanded" -ge 4096000000 ] || expanded=4096000000
+    echo $((reserve + expanded + staging + (expanded + staging) / 12 + 2147483648))
+}
+required=$(minimum_bytes) || abort "cannot determine installation space"
+available=$(cat "/sys/block/${CHOSEN_DISK##*/}/size") || abort "cannot determine target capacity"
+[ "$((available * 512))" -ge "$required" ] || abort "target needs at least $required bytes"
+
 
 # --- interactive only: an unmistakable review + confirmation before ANYTHING is erased -----------------------------
 # The operator picked a disk and/or filesystem in a dialog (no ncz_disk=/ncz_fs= preset), so show what is about to
@@ -488,11 +560,13 @@ Description: $(ncz_ui_title 8 "" "Erase disk and install?")
  $(ncz_ui_id)
 TPL
     else
+    # Step 8 is the last step on every desktop or converged medium: ncz_ui_step prints it as 8/8 there, and as 9/9 on
+    # a converged medium with several disks (it adds the profile page and caps at the total).
     cat > /tmp/ncz-confirm.templates <<TPL
 Template: ncz/confirm-erase
 Type: boolean
 Default: false
-Description: $(ncz_ui_step "$(if [ "$CONVERGED" = 1 ] && [ "$NDISK" -gt 1 ]; then echo 8; else echo 7; fi)")$(ncz_ui_brand) - ERASE and install?
+Description: $(ncz_ui_step 8)$(ncz_ui_brand) - ERASE and install?
  Disk: ${CHOSEN_DISK_LABEL}
  .
    Target disk:
@@ -530,14 +604,6 @@ fi
 # case we build a 2-stanza recipe (ESP + root) instead of the 3-stanza one. The
 # fail-closed verification (root-stanza check, byte-identical round-trip) is
 # UNCHANGED for both paths — only the recipe string we build differs.
-WANT_RESCUE_PART=1
-if [ -r /tmp/ncz-components ]; then
-    _ck=$(tr -d ' \t\r\n' < /tmp/ncz-components 2>/dev/null || true)
-    case ",$_ck," in
-        *",rescue-partition,"*) WANT_RESCUE_PART=1 ;;
-        *)                       WANT_RESCUE_PART=0 ;;
-    esac
-fi
 if [ "$WANT_RESCUE_PART" = 1 ]; then
     RECIPE="cixmini :: \
   2048 2048 2048 fat32 \$primary{ } \$bootable{ } method{ efi } format{ } . \
@@ -623,10 +689,41 @@ ncz_step() {   # n text
 }
 ncz_step 0 "ERASING ${CHOSEN_DISK_LABEL}: stopping swap and unmounting"
 D="$CHOSEN_DISK"; base="${D##*/}"
-awk 'NR>1{print $1}' /proc/swaps 2>/dev/null | grep "^${D}" | while read _s; do swapoff "$_s" 2>/dev/null || true; done
-awk -v dd="$D" '$1 ~ dd {print $2}' /proc/mounts 2>/dev/null | sort -r | while read _mp; do sync; umount "$_mp" 2>/dev/null || { sleep 1; umount "$_mp" 2>/dev/null || true; }; done
+check_identity
+printf '%s\n' "$authorized" > "$NCZ_TMP/ncz-authorized" || abort "cannot save disk identity"
+: > "$NCZ_TMP/ncz-mounts" || abort "cannot start mount list"
+for node in /sys/block/"$base" /sys/block/"$base"/"$base"*; do
+    [ -f "$node/dev" ] || continue
+    dev="/dev/${node##*/}"
+    while read -r swap rest; do
+        [ "$(readlink -f "$swap")" = "$dev" ] || continue
+        check_identity
+        swapoff "$swap" || abort "cannot deactivate swap"
+    done < /proc/swaps || abort "cannot inspect swap"
+    while read -r source mp rest; do
+        [ "$(readlink -f "$source")" = "$dev" ] || continue
+        printf '%s\n' "$mp" >> "$NCZ_TMP/ncz-mounts" || abort "cannot record mount"
+    done < /proc/mounts || abort "cannot inspect mounts"
+done
+# Children sort before their parents across all target partitions. Keep
+# procfs escapes through sorting so embedded whitespace stays in one record.
+LC_ALL=C sort -r "$NCZ_TMP/ncz-mounts" > "$NCZ_TMP/ncz-unmount" || abort "cannot order mounts"
+while IFS= read -r encoded; do
+    mp=$(printf '%b.' "$encoded") || abort "cannot decode mount"
+    mp=${mp%.}
+    check_identity
+    if ! umount "$mp"; then
+        sleep 1
+        check_identity
+        umount "$mp" || abort "cannot unmount $mp"
+    fi
+done < "$NCZ_TMP/ncz-unmount" || abort "cannot read mount list"
 ncz_step 1 "ERASING ${CHOSEN_DISK_LABEL}: clearing old filesystem signatures and the partition table"
 # NCZ-WIPE-SIGNATURES-BEGIN
+wipe_fail() { log "ERROR: disk preparation failed ($*)"; exit 1; }
+SZ=$(cat "/sys/block/$base/size") || wipe_fail geometry
+case "$SZ" in ''|*[!0-9]*) wipe_fail geometry ;; esac
+[ "$SZ" -gt 34816 ] || wipe_fail geometry
 # An unsuccessful unmount/swapoff must never be followed by raw writes.
 # Match mountinfo by device number, so aliases and bind mounts are covered;
 # active device-mapper/RAID users are represented by sysfs holders.
@@ -636,7 +733,7 @@ if [ ! -r /proc/self/mountinfo ] || [ ! -r /proc/swaps ] || [ ! -r "/sys/block/$
 fi
 for _idle_pd in /sys/block/"$base" /sys/block/"$base"/"$base"*; do
     [ -r "$_idle_pd/dev" ] || continue
-    _idle_mm=$(cat "$_idle_pd/dev")
+    _idle_mm=$(cat "$_idle_pd/dev") || wipe_fail device
     if awk -v mm="$_idle_mm" '$3 == mm { found=1 } END { exit !found }' /proc/self/mountinfo; then
         log "ERROR: ${_idle_pd##*/} is still mounted; refusing disk writes"
         exit 1
@@ -663,28 +760,70 @@ done
 # partition (ext*, btrfs, xfs, swap, LUKS, md, bcache and ZFS labels live
 # there) before the table goes, then the table areas of the whole disk.
 for _pd in /sys/block/"$base"/"$base"*; do
-    [ -r "$_pd/start" ] && [ -r "$_pd/size" ] || continue
-    _pst=$(cat "$_pd/start" 2>/dev/null); _psz=$(cat "$_pd/size" 2>/dev/null)
-    case "$_pst$_psz" in ''|*[!0-9]*) continue ;; esac
+    [ -d "$_pd" ] || continue
+    _pst=$(cat "$_pd/start") && _psz=$(cat "$_pd/size") || wipe_fail geometry
+    case "$_pst:$_psz" in :*|*:|*[!0-9:]*) wipe_fail geometry ;; esac
+    [ "$_pst" -gt 0 ] && [ "$_psz" -gt 0 ] && [ "$_psz" -le "$((SZ - _pst))" ] || wipe_fail bounds
     _phead=8192; [ "$_psz" -lt 8192 ] && _phead=$_psz
-    dd if=/dev/zero of="$D" bs=512 seek="$_pst" count="$_phead" conv=notrunc 2>/dev/null || true
-    [ "$_psz" -gt 16384 ] && dd if=/dev/zero of="$D" bs=512 seek=$((_pst + _psz - 2048)) count=2048 conv=notrunc 2>/dev/null || true
+    check_identity
+    dd if=/dev/zero of="$D" bs=512 seek="$_pst" count="$_phead" conv=notrunc || wipe_fail head
+    if [ "$_psz" -gt 16384 ]; then
+        check_identity
+        dd if=/dev/zero of="$D" bs=512 seek=$((_pst + _psz - 2048)) count=2048 conv=notrunc || wipe_fail tail
+    fi
     log "cleared signatures of ${_pd##*/} (start $_pst, $_psz sectors)"
 done
 # NCZ-WIPE-SIGNATURES-END
-SZ=$(cat "/sys/block/$base/size" 2>/dev/null)
-dd if=/dev/zero of="$D" bs=1M count=16 2>/dev/null
-[ -n "$SZ" ] && dd if=/dev/zero of="$D" bs=512 seek=$((SZ-2048)) count=2048 2>/dev/null
-sync; blockdev --rereadpt "$D" 2>/dev/null || true; udevadm settle 2>/dev/null || true
+check_identity
+dd if=/dev/zero of="$D" bs=1M count=16 conv=notrunc || wipe_fail GPT-head
+check_identity
+dd if=/dev/zero of="$D" bs=512 seek=$((SZ-2048)) count=2048 conv=notrunc || wipe_fail GPT-tail
+check_identity
+sync && blockdev --flushbufs "$D" || wipe_fail reread
+# Every write above makes udevd probe the disk and its old partitions again
+# when dd closes it. The kernel refuses to reread the table (EBUSY) while any
+# partition is open, so a reread straight after the writes loses that race on a
+# fast disk that already carries partitions. udevd's workers hold a lock on the
+# whole disk while they probe: "udevadm lock" waits for them and keeps new
+# probes out during the reread. The retry covers any other short-lived user.
+log_disk_users() {
+    for _fd in /proc/[0-9]*/fd/*; do
+        _open=$(readlink "$_fd" 2>/dev/null) || continue
+        case "$_open" in "$D"|"$D"[0-9]*|"$D"p[0-9]*) ;; *) continue ;; esac
+        _pid=${_fd#/proc/}; _pid=${_pid%%/*}
+        log "$_open is open in process $_pid ($(cat "/proc/$_pid/comm" 2>/dev/null))"
+    done
+    for _holder in /sys/block/"$base"/holders/* /sys/block/"$base"/"$base"*/holders/*; do
+        [ -e "$_holder" ] || continue
+        log "active holder: $_holder"
+    done
+    return 0
+}
+_try=1
+while :; do
+    check_identity
+    udevadm lock --timeout=30 --device="$D" blockdev --rereadpt "$D" && break
+    log "partition table reread $_try of 6 failed on $D"
+    log_disk_users
+    [ "$_try" -lt 6 ] || wipe_fail reread
+    _try=$((_try + 1))
+    udevadm settle --timeout=30 || true
+    sleep 1
+done
+udevadm settle || wipe_fail reread
+[ "$(cat "/sys/block/$base/size")" = "$SZ" ] || wipe_fail geometry
+for _pd in /sys/block/"$base"/"$base"*/partition; do
+    [ ! -e "$_pd" ] || wipe_fail stale-partition
+done
 log "cleared stale GPT on $D (partman pins already verified)"
 ncz_step 3 "${CHOSEN_DISK_LABEL} erased; the installer continues"
 [ "$_ncz_prog" = 1 ] && db_progress STOP 2>/dev/null
 
 # stash the choices for later hooks / diagnostics
-echo "$CHOSEN_DISK" > "$NCZ_TMP/ncz-target-disk" 2>/dev/null || true
-echo "$CHOSEN_FS"   > "$NCZ_TMP/ncz-root-fs" 2>/dev/null || true
-echo "$WANT_RESCUE_PART" > "$NCZ_TMP/ncz-want-rescue-partition" 2>/dev/null || true
-: > "$DONE"
+echo "$CHOSEN_DISK" > "$NCZ_TMP/ncz-target-disk" &&
+echo "$CHOSEN_FS" > "$NCZ_TMP/ncz-root-fs" &&
+echo "$WANT_RESCUE_PART" > "$NCZ_TMP/ncz-want-rescue-partition" &&
+: > "$DONE" || wipe_fail record
 mkdir -p /target 2>/dev/null || true
 log "chooser complete: disk=$CHOSEN_DISK (${CHOSEN_DISK_LABEL}) root-fs=$CHOSEN_FS rescue-partition=$WANT_RESCUE_PART"
 exit 0

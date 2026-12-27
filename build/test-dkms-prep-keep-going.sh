@@ -11,6 +11,9 @@
 # Runs the hook's own make command (extracted) against a fake kbuild tree in
 # which one prerequisite fails immediately and modpost is built a moment later.
 set -uo pipefail
+# These cases depend on make's own exit status and stop rules; do not inherit -i
+# or -k from a `make -i parity` run.
+unset MAKEFLAGS MFLAGS MAKELEVEL
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 HOOK="$HERE/../post-install/79-dkms-prep.sh"
 W="$HERE/../.dkms-prep-test.$$"; mkdir -p "$W"

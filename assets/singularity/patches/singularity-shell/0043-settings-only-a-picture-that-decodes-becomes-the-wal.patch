@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jason Perlow <jperlow@gmail.com>
+Date: Thu, 24 Dec 2026 19:02:02 -0500
+Subject: [PATCH] settings: only a picture that decodes becomes the wallpaper
+
+---
+ meson.build                                   |  7 ++++++
+ .../sidebar/pages/desktop_page.vala           |  9 +++++++-
+ src/core/wallpaper_file_check.vala            | 15 ++++++++++++
+ tests/wallpaper_file_check_test.vala          | 23 +++++++++++++++++++
+ 4 files changed, 53 insertions(+), 1 deletion(-)
+ create mode 100644 src/core/wallpaper_file_check.vala
+ create mode 100644 tests/wallpaper_file_check_test.vala
+
+diff --git a/meson.build b/meson.build
+index 0b57a4d..1c31229 100644
+--- a/meson.build
++++ b/meson.build
+@@ -429,6 +429,7 @@ singularity_core_sources = files(
+     'src/core/preview_cache.vala',
+     'src/core/extreme_mode_manager.vala',
+     'src/core/wallpaper_manager.vala',
++    'src/core/wallpaper_file_check.vala',
+     'src/core/gtk_theme_settings.vala',
+     'src/core/dynamic_wallpaper.vala',
+     'src/core/dynamic_wallpaper_heic.vala',
+@@ -1299,3 +1300,9 @@ gtk_theme_settings_test = executable('gtk-theme-settings-test',
+   dependencies: [dependency('gobject-2.0'), dependency('glib-2.0')],
+ )
+ test('gtk-theme-settings', gtk_theme_settings_test)
++
++wallpaper_file_check_test = executable('wallpaper-file-check-test',
++  sources: ['src/core/wallpaper_file_check.vala', 'src/core/dynamic_wallpaper.vala', 'tests/wallpaper_file_check_test.vala'],
++  dependencies: [dependency('gobject-2.0'), dependency('glib-2.0'), dependency('gio-2.0'), dependency('gdk-pixbuf-2.0'), gee_dep, json_dep, cc.find_library('m')],
++)
++test('wallpaper-file-check', wallpaper_file_check_test)
+diff --git a/src/components/sidebar/pages/desktop_page.vala b/src/components/sidebar/pages/desktop_page.vala
+index 05fa354..edc80a7 100644
+--- a/src/components/sidebar/pages/desktop_page.vala
++++ b/src/components/sidebar/pages/desktop_page.vala
+@@ -209,6 +209,8 @@ namespace Singularity {
+             });
+             header.append(reset_btn);
+             var preview_group = new PreferencesGroup(_("Current Wallpaper"));
++            var rejected_row = new ActionRow(_("The wallpaper was not changed"),
++                _("That file is not a picture the desktop can open."));
+             var preview_widget = new WallpaperPreviewWidget();
+             preview_widget.select_clicked.connect(() => {
+                 var dialog = new Gtk.FileDialog();
+@@ -223,7 +225,9 @@ namespace Singularity {
+                 SidebarWait.choose_file.begin(this, dialog, null, (obj, result) => {
+                     try {
+                         var file = SidebarWait.choose_file.end(result);
+-                        set_wallpaper(file.get_uri());
++                        bool loadable = Singularity.is_loadable_wallpaper(file);
++                        rejected_row.visible = !loadable;
++                        if (loadable) set_wallpaper(file.get_uri());
+                     } catch (Gtk.DialogError.DISMISSED e) {
+                         // The user dismissed the portal chooser.
+                     } catch (Error e) {
+@@ -235,6 +239,9 @@ namespace Singularity {
+             var preview_row = new PreferencesRow();
+             preview_row.set_child(preview_widget);
+             preview_group.add_row(preview_row);
++            rejected_row.activatable = false;
++            rejected_row.visible = false;
++            preview_group.add_row(rejected_row);
+             add_group(preview_group);
+             var grid_group = new PreferencesGroup(_("Gallery"));
+ 
+diff --git a/src/core/wallpaper_file_check.vala b/src/core/wallpaper_file_check.vala
+new file mode 100644
+index 0000000..08a5b24
+--- /dev/null
++++ b/src/core/wallpaper_file_check.vala
+@@ -0,0 +1,15 @@
++namespace Singularity {
++
++    // The file chooser does not have to honour the image filter, so decode the
++    // choice (at thumbnail size) before it becomes the wallpaper.
++    public static bool is_loadable_wallpaper(GLib.File file) {
++        string? path = file.get_path();
++        if (path == null) return false;
++        if (DynamicWallpaper.is_dynamic_path(path)) return true;
++        try {
++            return new Gdk.Pixbuf.from_file_at_scale(path, 64, 64, true) != null;
++        } catch (GLib.Error e) {
++            return false;
++        }
++    }
++}
+diff --git a/tests/wallpaper_file_check_test.vala b/tests/wallpaper_file_check_test.vala
+new file mode 100644
+index 0000000..44e37b1
+--- /dev/null
++++ b/tests/wallpaper_file_check_test.vala
+@@ -0,0 +1,23 @@
++using GLib;
++using Singularity;
++
++private void test_only_pictures_are_accepted() {
++    try {
++        string dir = DirUtils.make_tmp("wpcheck-XXXXXX");
++        string text = Path.build_filename(dir, "notes.jpg");
++        FileUtils.set_contents(text, "not a picture");
++        string png = Path.build_filename(dir, "dot.png");
++        new Gdk.Pixbuf(Gdk.Colorspace.RGB, false, 8, 4, 4).save(png, "png");
++        assert(!is_loadable_wallpaper(File.new_for_path(text)));
++        assert(!is_loadable_wallpaper(File.new_for_path(Path.build_filename(dir, "missing.png"))));
++        assert(is_loadable_wallpaper(File.new_for_path(png)));
++    } catch (Error e) {
++        error("%s", e.message);
++    }
++}
++
++int main(string[] args) {
++    Test.init(ref args);
++    Test.add_func("/wallpaper-file/only-pictures", test_only_pictures_are_accepted);
++    return Test.run();
++}

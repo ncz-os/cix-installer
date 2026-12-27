@@ -55,8 +55,18 @@ Versions are taken from the reviewed NCZ build ledger,
 | **ncz-screensavers-plugin** | `0.3.26` | see upstream | NCZ Singularity "Screensaver and Lockscreen" settings plugin. Source: the accepted saver source `8f8433c4f90e0a3b2d80225dafee098957eea8d5` (unchanged by this repin) — the plugin keeps that source even after the engine moves to A7. Rebuilt 2026-11-08 as a version bump (same source `8f8433c4`) against the shipped payloads `20261106212410`/`20261106222540` to clear the publisher version gate. |
 | **libgtk4-layer-shell0** (patched, arm64) | `1.3.0-1+ncz20261013` | MIT | gtk4-layer-shell 1.3.0 (`e8704f4`) plus the patches under [`packaging/gtk4-layer-shell/patches/`](../packaging/gtk4-layer-shell/patches/); built by `packaging/gtk4-layer-shell/make-deb.sh`. |
 | **libdrm** (patched) | `2.4.134-3+ncz2` | MIT | Debian libdrm plus `libdrm-xf86drm-acpi-platform-identity.patch` (in `docs/upstream-patches/`). |
-| **DKMS accelerator packages** | `cix-gpu-kmd-dkms 1.0+ncz3`, `panthor-cix-dkms 7.2.0+ncz3`, `cix-vpu-driver-dkms 1.0.2-ncz1+ncz3`, `cix-npu-driver-dkms 6.2.0-cixdeb13-260714+ncz3` | GPL-2.0 | DKMS packages ship their module source in the package itself (`/usr/src`); the same source is in `assets/kernel/{mali,panthor,vpu,npu}/` here. The prebuilt `.ko` overlays for the shipped kernel are bound to that source by `assets/kernel/*/7.3.0-rc7-sky1-ncz/SOURCE.sha256`. |
+| **DKMS accelerator packages** | `cix-gpu-kmd-dkms 1.0+ncz3`, `panthor-cix-dkms 7.2.0+ncz3`, `cix-vpu-driver-dkms 1.0.2-ncz1+ncz3`, `cix-npu-driver-dkms 6.2.0-cixdeb13-260714+ncz6` | GPL-2.0 | DKMS packages ship their module source in the package itself (`/usr/src`); the same source is in `assets/kernel/{mali,panthor,vpu}/` here; the NPU package is built from `sky1-zhouyi-v3-driver` (commit `caba848`). The prebuilt `.ko` overlays for the shipped kernel are bound to that source by `assets/kernel/*/7.3.0-rc7-sky1-ncz/SOURCE.sha256`. |
 | **Patched d-i udebs** | `debootstrap-udeb 1.0.145`, `apt-setup`/`partman-*`/`mdcfg`/`nobootloader` `+ncz1` | GPL | Debian sources plus the patches recorded for each row in `manifests/ncz-packages.tsv`. |
+
+### Apple T2 fan control
+
+`ncz-t2-fancontrol` is built from the GPL-3.0-or-later application in
+KaiT2en-Fedora. The amd64 package includes a patch restricting access to the
+fan daemon's Unix socket. The exact source, patch, build instructions and
+matching source archive name are documented in the package recipe.
+Release artifacts that distribute the binary also carry the matching
+`ncz-t2-fancontrol_<version>.source.tar.xz` as a download for recipients.
+[NCZ T2 fan-control source offer](../packaging/ncz-t2-fancontrol/README.md)
 
 ### Kernel corresponding source
 
@@ -290,6 +300,17 @@ Verified on the v12 image: `assets/kernel/` contains only `edge`, there is no
 Its source and pristine base remain published only because binaries built from
 them were distributed in earlier releases, and GPLv2 §3(b) obliges us to keep
 that source available to anyone who received those binaries.
+
+---
+
+## Requesting source
+
+Everything in the source tables above is downloadable without an account. If
+you received an NCZ-OS binary and cannot find its corresponding source here,
+open an issue at <https://gitlab.com/ncz-os/cix-installer/-/issues> or write to
+Jason Perlow `<jperlow@gmail.com>`; we will publish it.
+
+**Written offer.** This offer is valid for three years from the date of distribution, to any third party, for no more than the cost of physically performing source distribution: we will provide the complete corresponding machine-readable source of the GPL/LGPL components of any NCZ-OS binary we distributed. To ask, open an issue at <https://gitlab.com/ncz-os/cix-installer/-/issues> or email jperlow@gmail.com.
 
 ---
 
