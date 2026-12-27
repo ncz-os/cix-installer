@@ -40,7 +40,7 @@
 > Preview 6 is confirmed on hardware: amd64 on an Apple T2 MacBook and on an Intel laptop with NVIDIA graphics, and arm64 on a Radxa Orion O6N.
 > Back up anything you care about before you install.
 >
-> Preview 5 is superseded; its [release notes](docs/releases/26.10-cygnus-preview5.md) and downloads stay available.
+> Preview 5 is superseded; its [release notes](docs/releases/26.10-cygnus-preview5.md) stay available; its image downloads have been removed.
 
 ## Why NCZ-OS exists
 

@@ -12,21 +12,7 @@ Preview 5 is a test release. Back up your data before installing. **There is no 
 
 ## Download
 
-Each image is larger than the 2 GiB file limit of a forge release page, so the files are not attached to this release. They are single compressed files (`.img.zst`) on the project's public storage:
-
-| Architecture | Download | Size | sha256 of the download |
-|---|---|---|---|
-| amd64 (Intel/AMD PCs, Apple T2 Macs) | [`ncz-os-amd64-20261212-f44e5d7d4-converged.img.zst`](https://pub-137df3df91234616955cd2dcdfac74ac.r2.dev/preview5-20261212/ncz-os-amd64-20261212-f44e5d7d4-converged.img.zst) | 2,790,228,628 bytes | `f25d78e9c1388b74019dd1e936b9f88ddf5b80341bf5c87ef5f4e8a464706e8e` |
-| arm64 (CIX Sky1) | [`ncz-os-arm64-20261212-5c4b67605-converged.img.zst`](https://pub-137df3df91234616955cd2dcdfac74ac.r2.dev/preview5-20261212/ncz-os-arm64-20261212-5c4b67605-converged.img.zst) | 2,755,912,121 bytes | `85a914dec2aa44991fe49efbf3a53702892660318bc44921a82480b4cf868d3b` |
-
-After you unpack a download (see Installing), the image is:
-
-| Image | Size | sha256 of the `.img` |
-|---|---|---|
-| `ncz-os-amd64-20261212-f44e5d7d4-converged.img` | 3,693,084,672 bytes | `fb99851ff454f8dc9c67c13c14824fa19a1f26d6684fdf5821ebec1a081e2a46` |
-| `ncz-os-arm64-20261212-5c4b67605-converged.img` | 4,766,826,496 bytes | `b8fdff572a32428c7f5855269d3c7527695ee625b24ac2ff8f3a8eebc47c6279` |
-
-Checksum files: [`SHA256SUMS`](https://pub-137df3df91234616955cd2dcdfac74ac.r2.dev/preview5-20261212/SHA256SUMS) (the downloads) and [`SHA256SUMS-images-uncompressed`](https://pub-137df3df91234616955cd2dcdfac74ac.r2.dev/preview5-20261212/SHA256SUMS-images-uncompressed) (the unpacked images).
+The Preview 5 image downloads were removed on December 27, 2026. Use [Preview 6](https://github.com/ncz-os/cix-installer/releases/tag/v26.10-preview6).
 
 ## An online installer: you need an internet connection
 

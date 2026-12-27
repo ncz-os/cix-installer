@@ -53,7 +53,7 @@ files are fetched from the public payload base at install time
 (`<base>/payload/<date>-<short>-converged-<arch>/`), so that prefix must be
 uploaded and return 200 with the receipt sizes before the image is released.
 Its downloads are single `.img.zst` files on the project's public image
-storage (`https://pub-137df3df91234616955cd2dcdfac74ac.r2.dev/preview5-20261212/`), because each is over the 2 GiB
+storage (`https://pub-137df3df91234616955cd2dcdfac74ac.r2.dev/preview5-20261212/`) (the Preview 5 files were removed on December 27, 2026), because each is over the 2 GiB
 release-file limit of GitHub. They are not release assets: the release pages
 carry `NOTES.md`/`SHA256SUMS` only and link to the storage URLs. Stage this
 with `tools/stage-remote-release.sh` (see "Remote-image releases" below).
