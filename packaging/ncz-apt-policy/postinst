@@ -4,6 +4,7 @@ set -eu
 root=${DPKG_ROOT:-}
 . "$root/usr/share/ncz-apt-policy/apt-separation.sh"
 ncz_apt_write_separation_pin "$root"
+ncz_apt_add_cdn_mirror "$root"
 sources="$root/etc/apt/sources.list.d"
 if [ -f "$sources/ncz-os-apt-buildkite.list" ] && [ -f "$sources/ncz-os-apt-r2.list" ]; then
     mv "$sources/ncz-os-apt-r2.list" "$sources/ncz-os-apt-r2.list.disabled"

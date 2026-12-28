@@ -19,6 +19,11 @@ ExecStart=/usr/lib/ncz/ncz-console-font-autosize
 RemainAfterExit=yes
 # Never hold the splash or greetd for long.
 TimeoutStartSec=10s
+# The udev rules restart this unit when fb0 or fbcon appears, often while the
+# first run is still going. Let that run finish and then run again, instead of
+# killing it and leaving a failed result in the journal.
+KillSignal=SIGCONT
+TimeoutStopSec=10s
 
 [Install]
 WantedBy=sysinit.target

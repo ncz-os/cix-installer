@@ -4,7 +4,7 @@
 
 # NCZ Agentic Linux — AI/ML Stack Reference (Cix Sky1)
 
-> Preview 6 uses `7.3.10-sky1-ncz` and `7.4.0-sky1-ncz` and the Mali GPU driver. The measurements below are from 26.7.
+> Preview 6 uses `7.3.11-sky1-ncz` and `7.4.0-sky1-ncz` and the Mali GPU driver. The measurements below are from 26.7.
 >
 > **Scope note (26.7).** NCZ-OS ships one kernel, `7.2.0-sky1-ncz`, and
 > **both GPU drivers**:

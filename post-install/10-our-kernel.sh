@@ -478,9 +478,12 @@ rebuild_host_tools() {
         echo "    modules_prepare returned $prep_rc (expected: the headers omit some generated sources);" \
              "see /var/log/ncz-kernel-host-tools.log"
     fi
-    local ok=1
-    for t in scripts/basic/fixdep scripts/mod/modpost; do
-        if [ -x "$b/$t" ] && ! "$b/$t" 2>&1 | grep -q "not found"; then :; else ok=0; fi
+    local ok=1 tools="scripts/basic/fixdep scripts/mod/modpost"
+    if grep -qx 'CONFIG_GENDWARFKSYMS=y' "$b/.config" 2>/dev/null; then
+        tools="$tools scripts/gendwarfksyms/gendwarfksyms"
+    fi
+    for t in $tools; do
+        if [ -x "$b/$t" ] && ! "$b/$t" </dev/null 2>&1 | grep -qE "not found|error while loading shared libraries"; then :; else ok=0; fi
     done
     if [ "$ok" = 1 ]; then
         echo "    host tools rebuilt for $kver (fixdep + modpost run natively — DKMS can build)"

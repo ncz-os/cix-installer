@@ -15,8 +15,8 @@ are not maintained.
 ## 26.10 "Cygnus" Preview 6 (2026-12-27)
 
 One converged online installer image per architecture, build `2026.12.27-51052b87c`
-for amd64 and arm64, on Linux 7.3.10 and 7.4.0. Confirmed on hardware:
-amd64 on an Apple T2 MacBook and on an Intel laptop with NVIDIA graphics, and arm64 on a Radxa Orion O6N. See the full notes:
+for amd64 and arm64, on Linux 7.3.11 and 7.4.0 (images updated 2026-12-28). Confirmed on hardware:
+December 28 images on two Apple T2 Macs and a Radxa Orion O6N (boot, desktop, drivers; screen, sound and suspend not checked). See the full notes:
 [26.10-cygnus-preview6.md](releases/26.10-cygnus-preview6.md).
 
 ## 26.10 "Cygnus" Preview 5 (2026-12-12)

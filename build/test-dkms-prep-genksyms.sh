@@ -42,6 +42,25 @@ t0=$(date +%s); bash "$W/decide.sh" "$W" < <(sleep 4) >/dev/null; t1=$(date +%s)
 if [ $((t1 - t0)) -lt 3 ]; then ok "tool probe does not block on an open stdin"
 else bad "tool probe blocked on stdin for $((t1 - t0))s"; fi
 
+# 1c. a gendwarfksyms kernel: that tool, not genksyms, decides
+{
+  sed -n '/^tool_usable() {/,/^}/p' "$HOOK"
+  echo 'B="$1"; need_rebuild=0'
+  sed -n '/^HOST_TOOLS=/,/^fi$/p' "$HOOK"
+  echo 'for tool in $HOST_TOOLS; do tool_usable "$B/$tool" || need_rebuild=1; done'
+  echo 'echo "$need_rebuild"'
+} > "$W/decide-dw.sh"
+mkdir -p "$W/scripts/gendwarfksyms"
+echo 'CONFIG_GENDWARFKSYMS=y' > "$W/.config"
+printf '#!/bin/sh\nexit 127\n' > "$W/scripts/gendwarfksyms/gendwarfksyms"; chmod +x "$W/scripts/gendwarfksyms/gendwarfksyms"
+printf '#!/bin/sh\nexit 0\n' > "$W/scripts/genksyms/genksyms"
+if [ "$(bash "$W/decide-dw.sh" "$W")" = 1 ]; then ok "unusable gendwarfksyms triggers the rebuild"
+else bad "unusable gendwarfksyms does NOT trigger the rebuild"; fi
+printf '#!/bin/sh\nexit 1\n' > "$W/scripts/gendwarfksyms/gendwarfksyms"; rm "$W/scripts/genksyms/genksyms"
+if [ "$(bash "$W/decide-dw.sh" "$W")" = 0 ]; then ok "usable gendwarfksyms, no genksyms -> no rebuild"
+else bad "a gendwarfksyms kernel without genksyms asks for a rebuild"; fi
+rm "$W/.config"
+
 # 2. the post-rebuild report must cover the same set
 if grep -q 'for tool in \$HOST_TOOLS; do' "$HOOK" && [ "$(grep -c 'for tool in \$HOST_TOOLS; do' "$HOOK")" = 2 ]; then
     ok "check loop and post-rebuild report both use HOST_TOOLS"

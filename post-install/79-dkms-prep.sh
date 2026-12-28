@@ -114,7 +114,7 @@ if [ -n "$MISSING" ]; then
     echo "[79] installing build toolchain:$MISSING"
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         dkms build-essential gcc gcc-aarch64-linux-gnu make flex bison bc \
-        libelf-dev libselinux-dev \
+        libelf-dev libselinux-dev libdw-dev zlib1g-dev \
         >/dev/null 2>&1 \
         && echo "[79] toolchain installed" \
         || echo "[79] WARNING: toolchain install failed — DKMS rebuilds will not work"
@@ -173,6 +173,10 @@ tool_usable() {
 # fixdep and modpost are already native (r201 arm64 KVM gate: "genksyms: not
 # found", no aipu.ko). Checking only fixdep/modpost skipped the rebuild.
 HOST_TOOLS="scripts/basic/fixdep scripts/mod/modpost scripts/genksyms/genksyms"
+# A gendwarfksyms kernel (Rust with MODVERSIONS) uses that tool instead.
+if grep -qx 'CONFIG_GENDWARFKSYMS=y' "$B/.config" 2>/dev/null; then
+    HOST_TOOLS="scripts/basic/fixdep scripts/mod/modpost scripts/gendwarfksyms/gendwarfksyms"
+fi
 
 need_rebuild=0
 for tool in $HOST_TOOLS; do

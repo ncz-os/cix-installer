@@ -100,7 +100,7 @@ case "$(rd /sys/class/dmi/id/chassis_type)" in 8|9|10|14|31|32) LAPTOP=1 ;; esac
 [ "$T2" = 1 ] && case "$PRODUCT" in MacBook*) LAPTOP=1 ;; esac
 
 K_DEF="${NCZ_EXPECT_DEFAULT:-7.4.0}$SUFFIX"
-K_OLD="${NCZ_EXPECT_STABLE:-7.3.10}$SUFFIX"
+K_OLD="${NCZ_EXPECT_STABLE:-7.3.11}$SUFFIX"
 VARIANT=$(rd /usr/local/lib/cix-installer/BUILD_VARIANT)
 # Desktop starts the newer line by default, server the stable one.
 K_BOOT=$K_DEF K_EXTRA=$K_OLD
@@ -133,11 +133,11 @@ if [ -n "${NCZ_EXPECT_DEFAULT:-}${NCZ_EXPECT_STABLE:-}" ]; then
         if [ -n "$v" ]; then pass "linux-image-$k $v"; else fail "package linux-image-$k is not installed"; fi
     done
 elif [ "$ARCH" = amd64 ]; then
-    pkg_min "linux-image-$K_DEF" 7.4.0-t2-ncz+r3
-    pkg_min "linux-image-$K_OLD" 7.3.10-3
+    pkg_min "linux-image-$K_DEF" 7.4.0-t2-ncz+r5
+    pkg_min "linux-image-$K_OLD" 7.3.11-3
 elif [ "$ARCH" = arm64 ]; then
-    pkg_min "linux-image-$K_DEF" 7.4.0-sky1-ncz+r1
-    pkg_min "linux-image-$K_OLD" 7.3.10-sky1-ncz+r322
+    pkg_min "linux-image-$K_DEF" 7.4.0-sky1-ncz+r4
+    pkg_min "linux-image-$K_OLD" 7.3.11-sky1-ncz+r327
 fi
 pkg_min ncz-screensavers 0.8.39
 case "$VARIANT" in server|headless) ;; *)

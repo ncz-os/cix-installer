@@ -179,14 +179,18 @@ setup 3840,2160 60 text ok none; run
 setup 3840,2160 60 text dummy; run
 [ "$RC" = 1 ] && ok "KDFONTOP refusal with fbcon bound still exits 1" || bad "bound fbcon refusal rc=$RC: $OUT"
 
+# --- a restart must not kill a running pass ------------------------------------
+grep -qx 'KillSignal=SIGCONT' "$U" && grep -qx 'TimeoutStopSec=10s' "$U" \
+    && ok "a restart waits for the running pass instead of killing it" || bad "unit restart would kill the running pass"
+
 # --- udev re-run on takeover --------------------------------------------------
 R="$T/rules"
 cp "$G/udev/rules.d/90-ncz-console-font-autosize.rules" "$R"
 if [ -s "$R" ]; then
     ok "udev rule extracted"
-    grep -E '^ACTION=="add", SUBSYSTEM=="vtconsole", KERNEL=="vtcon\*", ATTR\{name\}!="\*dummy device", RUN\+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"$' "$R" >/dev/null \
+    grep -E '^ACTION=="add", SUBSYSTEM=="vtconsole", KERNEL=="vtcon\*", ATTR\{name\}!="\*dummy device", TEST=="[^"]+", RUN\+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"$' "$R" >/dev/null \
         && ok "udev rule restarts the unit when a non-dummy vtconsole is added" || bad "vtconsole udev rule missing or changed: $(cat "$R")"
-    grep -E '^ACTION=="add", SUBSYSTEM=="graphics", KERNEL=="fb0", RUN\+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"$' "$R" >/dev/null \
+    grep -E '^ACTION=="add", SUBSYSTEM=="graphics", KERNEL=="fb0", TEST=="[^"]+", RUN\+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"$' "$R" >/dev/null \
         && ok "udev rule restarts the unit when fb0 is added" || bad "fb0 udev rule missing or changed"
     grep -v '^#' "$R" | grep  -- 'restart' >/dev/null && ! grep -v '^#' "$R" | grep  -- 'systemctl restart' >/dev/null \
         && ok "udev restarts are --no-block" || bad "a udev rule restarts without --no-block (would stall udev)"

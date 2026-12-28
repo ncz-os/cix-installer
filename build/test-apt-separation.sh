@@ -509,6 +509,9 @@ echo 'deb y' > "$R/etc/apt/sources.list.d/ncz-os-apt-buildkite.list"
 W="$(PATH="$FAKEBIN:$PATH" ncz_apt_write_ncz_sources "$T/keys" "$R")"
 eq "enabled repo" "$W" "buildkite"
 eq "enabled NCZ list files" "$(ls "$R"/etc/apt/sources.list.d/ncz-os-apt-*.list | wc -l | tr -d ' ')" "1"
+BKL="$R/etc/apt/sources.list.d/ncz-os-apt-buildkite.list"
+eq "enabled URLs: Buildkite then the CDN mirror" "$(awk '$1=="deb" {print $3}' "$BKL" | tr '\n' ' ')" "https://packages.buildkite.com/ncz-os/ncz/any/ https://cdn.ncz-os.com/apt/ "
+eq "both URLs verify with one keyring" "$(awk '$1=="deb" {print $2}' "$BKL" | sort -u)" "[signed-by=/etc/apt/keyrings/buildkite-ncz-apt-keyring.gpg]"
 [ -f "$R/etc/apt/sources.list.d/ncz-os-apt-r2.list.disabled" ] && ok "R2 kept as .list.disabled fallback" || bad "R2 fallback file missing"
 [ -s "$R/etc/apt/keyrings/ncz-os-apt-keyring.gpg" ] && ok "R2 keyring staged for the fallback" || bad "R2 keyring not staged"
 R2="$T/root2"; rm -f "$T/keys/buildkite-ncz-apt-keyring.asc"
@@ -534,6 +537,24 @@ W="$(PATH="$FAKEBIN:$PATH" ncz_apt_write_ncz_sources "$T/keys" "$R5")"
 eq "stale Buildkite list without a keyring: R2 becomes the only repo" "$W" "r2"
 eq "  enabled NCZ lists after the re-run" "$(ls "$R5"/etc/apt/sources.list.d/ncz-os-apt-*.list | wc -l | tr -d ' ')" "1"
 echo key > "$T/keys/buildkite-ncz-apt-keyring.asc"
+
+echo "=== upgrade: the CDN mirror is added next to the installed Buildkite line ==="
+U="$T/root-up"; UL="$U/etc/apt/sources.list.d"; mkdir -p "$UL"
+BKLINE='deb [signed-by=/etc/apt/keyrings/buildkite-ncz-apt-keyring.gpg] https://packages.buildkite.com/ncz-os/ncz/any/ any main'
+CDNLINE='deb [signed-by=/etc/apt/keyrings/buildkite-ncz-apt-keyring.gpg] https://cdn.ncz-os.com/apt/ any main'
+printf '# comment\n%s' "$BKLINE" > "$UL/ncz-os-apt-buildkite.list"
+ncz_apt_add_cdn_mirror "$U" >/dev/null
+eq "  comment, Buildkite, mirror (no trailing newline on input)" "$(cat "$UL/ncz-os-apt-buildkite.list")" "$(printf '# comment\n%s\n%s' "$BKLINE" "$CDNLINE")"
+ncz_apt_add_cdn_mirror "$U" >/dev/null
+eq "  second run adds nothing" "$(grep -c '^deb ' "$UL/ncz-os-apt-buildkite.list")" "2"
+printf '%s\n#%s\n' "$BKLINE" "$CDNLINE" > "$UL/ncz-os-apt-buildkite.list"
+ncz_apt_add_cdn_mirror "$U" >/dev/null
+eq "  a commented-out mirror stays out" "$(grep -c '^deb ' "$UL/ncz-os-apt-buildkite.list")" "1"
+rm "$UL/ncz-os-apt-buildkite.list"; printf '%s\n' "$BKLINE" > "$UL/ncz-os-apt-buildkite.list.disabled"
+ncz_apt_add_cdn_mirror "$U" >/dev/null
+eq "  on R2: the disabled Buildkite list gets both URLs" "$(grep -c '^deb ' "$UL/ncz-os-apt-buildkite.list.disabled")" "2"
+[ ! -e "$UL/ncz-os-apt-buildkite.list" ] && ok "  and stays disabled" || bad "  disabled list got enabled"
+ls "$UL"/*.ncz-new >/dev/null 2>&1 && bad "  temp file left behind" || ok "  no temp file left"
 
 echo "=== ncz-apt-source helper switches exactly one ==="
 mkdir -p "$T/hroot/usr/sbin"; ncz_apt_install_source_helper "$T/hroot"

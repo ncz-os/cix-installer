@@ -57,7 +57,12 @@ APT_CONFIG="$work/apt.conf" apt-get -s --no-remove install "$deb" > "$work/plan"
 [ "$(awk '/^Inst / {print $2, $3}' "$work/plan")" = 'ncz-apt-policy [1.0.5]' ]
 ! grep -q '^Remv ' "$work/plan"
 echo 'PASS default apt -s upgrades PR4 policy without selecting fixes'
+echo 'deb [signed-by=/x] https://packages.buildkite.com/ncz-os/ncz/any/ any main' > "$work/target/etc/apt/sources.list.d/ncz-os-apt-buildkite.list"
 dpkg_at -i "$deb"
+grep -qx 'deb \[signed-by=/x\] https://cdn.ncz-os.com/apt/ any main' "$work/target/etc/apt/sources.list.d/ncz-os-apt-buildkite.list"
+echo 'PASS upgrade adds the CDN mirror with the same signed-by'
+# The old library set its host list; let the new one set its own.
+unset NCZ_APT_NCZ_HOSTS
 . "$root/post-install/lib/apt-separation.sh"
 dpkg-query --admindir="$work/target/var/lib/dpkg" -W -f='${Version}\n' ncz-apt-policy | grep -Fx "$version"
 dpkg-query --admindir="$work/target/var/lib/dpkg" -S /usr/sbin/ncz-apt-source | grep -Fx 'ncz-apt-policy: /usr/sbin/ncz-apt-source'

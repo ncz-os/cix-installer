@@ -6,11 +6,11 @@
   "policy": "Two kernel lines on every image (operator 2026-11-20/21): Desktop default = next line + 'Stable' extra entry = stable line; Server default = stable line + 'Edge' extra entry = next line; installer and recovery/rescue kernel = stable line on every image. 'Edge' is a boot-menu label only, never an apt channel. Packages are versioned and co-installable (linux-image-<KVER> / linux-headers-<KVER>).",
   "amd64": {
     "kver": "7.4.0-t2-ncz",
-    "pkgversion": "7.4.0-t2-ncz+r3"
+    "pkgversion": "7.4.0-t2-ncz+r5"
   },
   "arm64": {
     "kver": "7.4.0-sky1-ncz",
-    "pkgversion": "7.4.0-sky1-ncz+r1"
+    "pkgversion": "7.4.0-sky1-ncz+r4"
   },
   "matrix": {
     "desktop": { "default_line": "next", "extra_line": "stable", "extra_label": "Stable" },

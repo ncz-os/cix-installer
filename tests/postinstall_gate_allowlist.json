@@ -34,15 +34,6 @@
     "37-ntp-hostname.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
     },
-    "39-usb-gpt-autofix.sh": {
-      "strict": "declares set +e: deliberate best-effort/forensics style; adding errexit is unproven without executing the hook, which is forbidden"
-    },
-    "41-usb2-rescan.sh": {
-      "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
-    },
-    "43-hw-quirks.sh": {
-      "strict": "declares set +e: deliberate best-effort/forensics style; adding errexit is unproven without executing the hook, which is forbidden"
-    },
     "44-apple-vbt-spoof.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
     },
@@ -75,6 +66,9 @@
     },
     "58-screensaver-shader.sh": {
       "strict": "grandfathered without set -e at base main (2026-11-24 verify-fix run); adding errexit is unproven without executing the hook, which is forbidden"
+    },
+    "58-boot-hygiene.sh": {
+      "strict": "declares set +e: deliberate best-effort/forensics style; adding errexit is unproven without executing the hook, which is forbidden"
     },
     "59-desktop-curate.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
@@ -137,9 +131,6 @@
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
     },
     "88-noe-umd-venv.sh": {
-      "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
-    },
-    "97-firstboot-report.sh": {
       "strict": "grandfathered without set -e at base main; adding errexit is unproven without executing the hook, which is forbidden"
     },
     "98-gpu-health.sh": {

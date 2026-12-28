@@ -1197,11 +1197,11 @@ show-tour=false
 # at runtime, never a literal in the Vala UI or in 49's own script bodies.
 # A different build variant overrides this same key with a different value
 # (e.g. a staging repo) without touching the browser code at all. Kept in
-# sync with the two sources 24-apt-sources.sh wires (Buildkite PRIMARY,
-# Cloudflare R2 backup) -- if that hook's URLs ever change, update this too.
+# sync with the sources 24-apt-sources.sh wires (Buildkite, its cdn.ncz-os.com
+# mirror, and the disabled R2 backup) -- if that hook's URLs ever change, update this too.
 # The privileged installer independently validates the selected URI against
 # root-owned apt configuration and the package's live candidate.
-artist-pack-apt-sources=['https://packages.buildkite.com/ncz-os/ncz/any/', 'https://pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev']
+artist-pack-apt-sources=['https://packages.buildkite.com/ncz-os/ncz/any/', 'https://cdn.ncz-os.com/apt/', 'https://pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev']
 # Pin the browsers and a terminal to the dock, grouped. The stock
 # dev.sinty.desktop pinned-apps default lists only the Sinty first-party apps,
 # so a fresh install from this branch had NO browser and NO terminal on the

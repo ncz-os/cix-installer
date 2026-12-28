@@ -674,6 +674,26 @@ if [ -f /usr/lib/modules-load.d/fwupd-i2c.conf ] && ! ncz_i2c_dev_available; the
 fi
 # --- ncz:fwupd-i2c-mask end ---
 
+# --- ncz:cix-unit-modes begin ---
+# Several CIX packages ship udev rules and systemd units as mode 0755, and
+# systemd/udev warn about them at every boot. These files are read, never
+# executed: set the ones owned by a CIX package to 0644.
+ncz_cix_modes_root="${NCZ_CIX_MODES_ROOT:-}"
+for _list in "$ncz_cix_modes_root"/var/lib/dpkg/info/cix-*.list; do
+    [ -f "$_list" ] || continue
+    while IFS= read -r _path; do
+        case "$_path" in
+            */udev/rules.d/*.rules|*/systemd/system/*.service|*/systemd/user/*.service) ;;
+            */systemd/system/*.socket|*/systemd/user/*.socket|*/systemd/system/*.timer|*/systemd/user/*.timer) ;;
+            *) continue ;;
+        esac
+        _file="$ncz_cix_modes_root$_path"
+        [ -f "$_file" ] && [ ! -L "$_file" ] && [ -x "$_file" ] || continue
+        chmod 0644 "$_file" && echo "[25] mode 0644: $_path"
+    done < "$_list"
+done
+# --- ncz:cix-unit-modes end ---
+
 # Always exit 0 — Cix postinst quirks should not halt the installer.
 # If something is genuinely broken, surfaces during agent runtime
 # rather than killing the install before branding/bootloader land.

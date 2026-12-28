@@ -834,6 +834,7 @@ build/test-fetch-pinned-rev.sh	common	-	M9: the GStreamer build fetches a revisi
 build/test-forky-inrelease-fixture.sh	common	-	build: generate the pinned-InRelease fixture from the pin, with checksum assertions (M4)
 build/test-host-ready.sh	common	-	host-ready: fix check_kvm default-gates logic; add build/test-host-ready.sh
 build/test-kvm-gate-arch-symbols.sh	common	-	gate: x86 support with per-arch required symbols
+build/test-cix-unit-modes.sh	common	-	test: CIX unit and udev rule files install with mode 0644
 build/test-no-pin-literals.sh	common	-	test: lint that no test or fixture hard-codes the release.conf snapshot pin (M4)
 build/test-provenance-predict.sh	common	-	test-provenance-predict: valid fixtures, and a summary that can fail
 build/test-provenance-di-marker.sh	common	-	the debian-installer build-marker exemption and its three refusals: opt-in + initrd origin exempts, no opt-in / non-initrd record / non-stamp version all FAIL (drives the real classify_noarch)

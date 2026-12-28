@@ -1,4 +1,5 @@
 # Re-size the console font when a real console driver (fbcon) takes over the VTs,
 # and when fb0 is (re)published, e.g. the simpledrm -> KMS driver handover.
-ACTION=="add", SUBSYSTEM=="vtconsole", KERNEL=="vtcon*", ATTR{name}!="*dummy device", RUN+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"
-ACTION=="add", SUBSYSTEM=="graphics", KERNEL=="fb0", RUN+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"
+# TEST: the initramfs runs udev without the unit, where a restart only logs an error.
+ACTION=="add", SUBSYSTEM=="vtconsole", KERNEL=="vtcon*", ATTR{name}!="*dummy device", TEST=="/usr/lib/systemd/system/ncz-console-font-autosize.service", RUN+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"
+ACTION=="add", SUBSYSTEM=="graphics", KERNEL=="fb0", TEST=="/usr/lib/systemd/system/ncz-console-font-autosize.service", RUN+="/usr/bin/systemctl --no-block restart ncz-console-font-autosize.service"

@@ -973,6 +973,7 @@ parity:
 	bash build/test-deb-rev-defaults.sh
 	bash build/test-npu-dkms-deferral.sh
 	bash build/test-cix-deb-server-skip.sh
+	bash build/test-cix-unit-modes.sh
 	bash build/test-remote-access-wayvnc.sh
 	bash build/test-remote-access-select.sh
 	bash build/test-boot-splash-unit.sh

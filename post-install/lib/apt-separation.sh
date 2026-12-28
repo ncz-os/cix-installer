@@ -50,7 +50,7 @@
 # may be set before sourcing (build/test-apt-separation.sh points them at
 # localhost addresses).
 
-: "${NCZ_APT_NCZ_HOSTS:=packages.buildkite.com pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev}"
+: "${NCZ_APT_NCZ_HOSTS:=packages.buildkite.com cdn.ncz-os.com pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev}"
 : "${NCZ_APT_T2_HOST:=adityagarg8.github.io}"
 : "${NCZ_APT_NCZ_RELEASE_ORIGIN:=NCZ-OS}"
 : "${NCZ_APT_INTEL_HOST:=apt.repos.intel.com}"
@@ -285,12 +285,16 @@ ncz_apt_write_separation_pin() {
     echo "[apt-separation] wrote $pref"
 }
 
-# --- single NCZ repo + documented fallback -----------------------------------
-# Exactly ONE NCZ repo is enabled: Buildkite Packages (superset: 19 packages vs
-# R2's 13; carries zoder, libdrm, the NPU embed model that R2's 300 MB
-# single-PUT limit rejects; since 2026-07-26). R2 stays installed
-# as a DISABLED fallback (<name>.list.disabled: apt ignores it silently) with
-# its keyring staged, and `ncz-apt-source r2` switches to it.
+# --- one NCZ repo, two URLs + documented fallback ----------------------------
+# Exactly ONE NCZ repo is enabled: Buildkite Packages (superset: it carries
+# zoder and the large model debs that R2's 300 MB single-PUT limit rejects).
+# It is reachable at two URLs, both enabled: Buildkite itself and a byte for byte
+# mirror on cdn.ncz-os.com (build/ops/publish/ncz-apt-cdn-sync.py copies the
+# signed metadata and pool unchanged, so ONE keyring verifies both and a package
+# version has the same bytes at either URL). apt uses whichever URL answers.
+# The older reprepro copy on R2 (its own key, fewer packages) stays installed as
+# a DISABLED fallback (<name>.list.disabled: apt ignores it silently) with its
+# keyring staged, and `ncz-apt-source r2` switches to it.
 #
 # ncz_apt_write_ncz_sources HERE [ROOT]  -> prints "buildkite", "r2" or "none"
 # (which one is ENABLED); returns 1 when none could be wired.
@@ -319,6 +323,7 @@ ncz_apt_write_ncz_sources() {
     [ -s "$r2_kr" ] && r2_ok=1
 
     local bk_line="deb [signed-by=/etc/apt/keyrings/buildkite-ncz-apt-keyring.gpg] https://packages.buildkite.com/ncz-os/ncz/any/ any main"
+    local cdn_line="deb [signed-by=/etc/apt/keyrings/buildkite-ncz-apt-keyring.gpg] https://cdn.ncz-os.com/apt/ any main"
     local r2_line="deb [signed-by=/etc/apt/keyrings/ncz-os-apt-keyring.gpg] https://pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev any main"
     # Exactly one enabled NCZ repo, whatever state a previous run (or the r200
     # dual configuration) left: drop every NCZ list first, then write the one.
@@ -326,9 +331,10 @@ ncz_apt_write_ncz_sources() {
     if [ "$bk_ok" = 1 ]; then
         printf '%s\n' \
           '# NCZ-OS packages (kernels, CIX userspace, Singularity Desktop, NCZ wallpapers/screensavers).' \
-          '# The ONE enabled NCZ repo: Buildkite Packages (public, no auth). Origin is matched by host in' \
+          '# The ONE enabled NCZ repo: Buildkite Packages (public, no auth) and its byte for byte mirror' \
+          '# on cdn.ncz-os.com (same signing key). Origin is matched by host in' \
           '# /etc/apt/preferences.d/10-ncz-origin-separation.pref. Fallback: ncz-apt-source r2.' \
-          "$bk_line" > "$bk_src"
+          "$bk_line" "$cdn_line" > "$bk_src"
         [ "$r2_ok" = 1 ] && printf '%s\n' \
           '# DISABLED fallback copy of the NCZ repo on Cloudflare R2 (reprepro Release: Origin NCZ-OS).' \
           '# Not a second source: enabling it disables the Buildkite one. Use: ncz-apt-source r2' \
@@ -346,6 +352,29 @@ ncz_apt_write_ncz_sources() {
     return 0
 }
 
+# ncz_apt_add_cdn_mirror [ROOT]  -- upgrade path for installed systems: put the
+# cdn.ncz-os.com URL next to each active Buildkite line, with that line's own
+# options (so the same signed-by). Also updates the list when the user has
+# switched to R2 (.list.disabled), so switching back gets both URLs. A file that
+# already mentions the mirror, even in a comment, is left alone: commenting the
+# mirror line out is the way to opt out.
+ncz_apt_add_cdn_mirror() {
+    local root="${1:-}" f
+    for f in "$root/etc/apt/sources.list.d/ncz-os-apt-buildkite.list" \
+             "$root/etc/apt/sources.list.d/ncz-os-apt-buildkite.list.disabled"; do
+        [ -f "$f" ] || continue
+        grep -q 'cdn\.ncz-os\.com' "$f" && continue
+        # A last line without a newline must not be glued to the appended one.
+        [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+        sed -n 's#^\([[:space:]]*deb[[:space:]].*\)https://packages\.buildkite\.com/ncz-os/ncz/any/\{0,1\}\([[:space:]]\)#\1https://cdn.ncz-os.com/apt/\2#p' "$f" > "$f.ncz-new"
+        if [ -s "$f.ncz-new" ]; then
+            cat "$f.ncz-new" >> "$f"
+            echo "[apt-separation] added the cdn.ncz-os.com mirror to $f"
+        fi
+        rm -f "$f.ncz-new"
+    done
+}
+
 # --- the switch helper (installed as /usr/sbin/ncz-apt-source) ----------------
 ncz_apt_source_helper_text() {
     cat <<'EOF'
@@ -353,6 +382,7 @@ ncz_apt_source_helper_text() {
 # ncz-apt-source -- show or switch the ONE enabled NCZ-OS apt repo.
 #   ncz-apt-source status | buildkite | r2
 # Exactly one of the two is ever enabled; the other is kept as <file>.disabled.
+# "buildkite" is one repository at two URLs (Buildkite and cdn.ncz-os.com).
 # R2 is a degraded fallback: it carries fewer packages than Buildkite.
 set -eu
 D="${NCZ_APT_ROOT:-}/etc/apt/sources.list.d"

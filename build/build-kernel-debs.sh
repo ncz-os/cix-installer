@@ -330,6 +330,7 @@ kernel_deb_epoch() {
     # built at; otherwise a substrate re-pin changes their bytes and the kernel
     # pin refuses the rebuild.
     case "$1" in
+        7.4.0-sky1-ncz+r4) printf '%s\n' 1798252270; return ;;   # 2026-12-26T02:31:10Z (ledger rows for r4 and boot r328)
         7.4.0-sky1-ncz+r1) printf '%s\n' 1797216363; return ;;   # 2026-12-14T02:46:03Z (ledger rows for r1 and boot r323)
     esac
     # Final Sky1 releases from 7.4.0 use per-KVER revisions; do not
@@ -393,6 +394,7 @@ kernel_deb_epoch() {
         # r321 (7.4.0-rc7-sky1-ncz: r318 plus the arm-dma350 source-trigger-bit and channel-coherency fixes that r320 carries) replaces r318 as the next line (2026-12-15).  Same frozen base.pin arm64 epoch.
         *+r321) printf '%s\n' 1796083200 ;;   # 2026-12-01T12:00:00Z, base.pin arm64 snapshot (next line, ledger rows for r321)
         *+r322) printf '%s\n' 1797216363 ;;   # frozen kernel package epoch
+        *+r327) printf '%s\n' 1798252270 ;;   # frozen kernel package epoch
         *) printf '%s\n' "$_SNAPSHOT_EPOCH" ;;
     esac
 }
@@ -806,6 +808,14 @@ build_headers_deb() {
     [ -f "$root/usr/lib/modules/$kver/build/Makefile" ] \
         || { echo "ERROR: $src_tar did not yield a complete build/ tree" >&2; exit 1; }
 
+    # A kernel that versions symbols with gendwarfksyms (Rust with
+    # MODVERSIONS) needs libdw and zlib on the target to rebuild that host
+    # tool, or no DKMS module builds there.
+    local hdr_depends="kmod, make"
+    if grep -qx 'CONFIG_GENDWARFKSYMS=y' "$root/usr/lib/modules/$kver/build/.config"; then
+        hdr_depends="$hdr_depends, libdw-dev, zlib1g-dev"
+    fi
+
     # Postinst: the OTA-DKMS-HEADER-FIX-2026-08-21 sequence.
     # This is the file that does what the operator has been doing by hand
     # twice (r246, r247). Keep the rationale in the heredoc, not just in
@@ -923,8 +933,11 @@ tool_usable() {
 # fixdep and modpost are already native (2026-10-06, r201 arm64 KVM gate:
 # "genksyms: not found", no aipu.ko). 79-dkms-prep.sh hit exactly that and
 # added genksyms to its list; this postinst never got the same change.
+# The symbol-version tool is the one the kernel's configuration selects.
+KSYMS_TOOL=scripts/genksyms/genksyms
+if grep -qx 'CONFIG_GENDWARFKSYMS=y' "$B/.config" 2>/dev/null; then KSYMS_TOOL=scripts/gendwarfksyms/gendwarfksyms; fi
 need_rebuild=0
-for tool in scripts/basic/fixdep scripts/mod/modpost scripts/genksyms/genksyms; do
+for tool in scripts/basic/fixdep scripts/mod/modpost $KSYMS_TOOL; do
     tool_usable "$B/$tool" || need_rebuild=1
 done
 
@@ -1049,7 +1062,7 @@ if [ "$need_rebuild" = "1" ]; then
     esac
     restore_selinux
     trap - EXIT INT TERM
-    for tool in scripts/basic/fixdep scripts/mod/modpost scripts/genksyms/genksyms; do
+    for tool in scripts/basic/fixdep scripts/mod/modpost $KSYMS_TOOL; do
         if tool_usable "$B/$tool"; then
             log "$tool -> native"
         else
@@ -1333,7 +1346,7 @@ Maintainer: $MAINT
 Section: kernel
 Priority: optional
 Installed-Size: $isize
-Depends: cixmini-boot (>= $CIXMINI_BOOT_MIN_VER), kmod, make
+Depends: cixmini-boot (>= $CIXMINI_BOOT_MIN_VER), $hdr_depends
 Recommends: dkms, build-essential, flex, bison, bc, libelf-dev, dracut | initramfs-tools | linux-initramfs-tool
 Description: NCZ cixmini kernel headers ($kver) with OTA-DKMS rebuild
   Header tree for linux-image-cixmini-$kver, packaged as a separate .deb

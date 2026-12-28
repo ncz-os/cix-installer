@@ -7,7 +7,8 @@
 #     1. /etc/apt/preferences.d/10-ncz-origin-separation.pref is missing, or
 #        differs from the pin text the shipped lib generates
 #     2. the Debian kernel-purity pin (00-ncz-kernel-purity.pref) is missing
-#     3. more than ONE NCZ repo is enabled (Buildkite + R2 both active)
+#     3. more than ONE NCZ repo is enabled (Buildkite + R2 both active; the
+#        cdn.ncz-os.com mirror of Buildkite is the same repo at a second URL)
 #     4. t2.list is present but the pin file lacks the T2 host stanza
 #     5. a nonempty preference is unexpected or overrides the origin policy
 #
@@ -100,6 +101,17 @@ for f in "$APT"/sources.list "$APT"/sources.list.d/*.list "$APT"/sources.list.d/
         done
     done <<< "$hosts"
 done
+# The mirror carries the Buildkite repo byte for byte, so it does not count as a
+# second repo when Buildkite itself is enabled.
+repos=()
+if printf '%s\n' "${enabled[@]}" | grep -q -- '-> packages\.buildkite\.com$'; then
+    for e in "${enabled[@]}"; do
+        case "$e" in *'-> cdn.ncz-os.com') ;; *) repos+=("$e") ;; esac
+    done
+else
+    repos=("${enabled[@]}")
+fi
+enabled=("${repos[@]}")
 n=${#enabled[@]}
 if [ "$n" -gt 1 ]; then
     fail "$n NCZ repos enabled at once (exactly one allowed; the other must be *.list.disabled): ${enabled[*]}"

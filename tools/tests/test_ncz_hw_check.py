@@ -10,7 +10,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "tools/ncz-hw-check.sh"
-NEW, OLD = "7.4.0-t2-ncz", "7.3.10-t2-ncz"
+NEW, OLD = "7.4.0-t2-ncz", "7.3.11-t2-ncz"
 HASHES = "a" * 64 + "-" + "b" * 64
 
 

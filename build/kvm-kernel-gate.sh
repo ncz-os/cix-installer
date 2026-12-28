@@ -145,6 +145,36 @@ if [ "$KARCH" = amd64 ]; then
     lint_rc=1
   fi
 fi
+# Android binder (Waydroid), both arches. Up to 7.3 it is the C driver plus
+# binderfs; 7.4 has only the Rust driver, with binderfs built into it. A port
+# to a new release that drops these options must not ship
+# (docs/ANDROID-BINDER-KERNEL.md).
+if grep -qxF 'CONFIG_ANDROID_BINDER_IPC=y' "$CONFIG" && grep -qxF 'CONFIG_ANDROID_BINDERFS=y' "$CONFIG"; then
+  echo "  ok: binder (C driver) and binderfs"
+elif grep -qxF 'CONFIG_ANDROID_BINDER_IPC_RUST=y' "$CONFIG"; then
+  echo "  ok: binder (Rust driver, binderfs built in)"
+else
+  echo "  MISSING: CONFIG_ANDROID_BINDER_IPC=y with CONFIG_ANDROID_BINDERFS=y, or CONFIG_ANDROID_BINDER_IPC_RUST=y"
+  lint_rc=1
+fi
+if grep -qxF 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' "$CONFIG"; then
+  echo "  ok: binder devices"
+else
+  echo "  MISSING: CONFIG_ANDROID_BINDER_DEVICES=\"binder,hwbinder,vndbinder\""
+  lint_rc=1
+fi
+# Android netd (Waydroid): without INET_DIAG with socket destroy the Android boot
+# stalls; netd also needs the owner and BPF matches, HTB and the BPF classifier.
+for req in INET_DIAG INET_TCP_DIAG INET_UDP_DIAG NETFILTER_XT_MATCH_OWNER NETFILTER_XT_MATCH_BPF NET_SCH_HTB NET_CLS_BPF; do
+  if ! grep -qE "^CONFIG_${req}=(y|m)" "$CONFIG"; then
+    echo "  MISSING: CONFIG_$req=y or =m"
+    lint_rc=1
+  fi
+done
+if ! grep -qx 'CONFIG_INET_DIAG_DESTROY=y' "$CONFIG"; then
+  echo "  MISSING: CONFIG_INET_DIAG_DESTROY=y"
+  lint_rc=1
+fi
 [ "$lint_rc" -eq 0 ] || fail "config lint rejected this kernel"
 
 # KVM only when the guest architecture matches this host: cross-arch boot must use TCG,

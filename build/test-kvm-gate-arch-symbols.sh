@@ -26,6 +26,11 @@ mkcfg() { # <path> <iso9660-value> <collider: yes|no>
     echo "CONFIG_DEVTMPFS=y"
     echo "CONFIG_DEVTMPFS_MOUNT=y"
     echo "CONFIG_BLK_DEV_LOOP=y"
+    echo "CONFIG_ANDROID_BINDER_IPC=y"
+    echo "CONFIG_ANDROID_BINDERFS=y"
+    echo 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"'
+    for n in INET_DIAG INET_TCP_DIAG INET_UDP_DIAG NETFILTER_XT_MATCH_OWNER NETFILTER_XT_MATCH_BPF NET_SCH_HTB NET_CLS_BPF; do echo "CONFIG_$n=m"; done
+    echo "CONFIG_INET_DIAG_DESTROY=y"
     [ "$2" = "unset" ] || echo "CONFIG_ISO9660_FS=$2"
     if [ "$3" = "yes" ]; then
       echo "CONFIG_USB_CDNS3_PCI_WRAP=m"
@@ -73,6 +78,26 @@ check_fail "amd64 + ISO9660 absent is rejected"          amd64 unset no  "ISO966
 # --- Sky1 PCI collision lint: arm64 only ------------------------------------------
 check_fail "arm64 + Sky1 colliders is DENIED"            arm64 y     yes "DENIED"
 check_pass "amd64 + Sky1 colliders is ignored"           amd64 m     yes
+
+# --- binder: C driver with binderfs, or the Rust driver; the three devices --------
+drop() { mkcfg "$TMP/c" y no; grep -v "$1" "$TMP/c" > "$TMP/c2" && mv "$TMP/c2" "$TMP/c"; }
+for arch in arm64 amd64; do
+  drop 'ANDROID_BINDER_IPC=';      if run "$arch" "$TMP/c"; then bad "$arch without binder must fail"; else ok "$arch without binder fails"; fi
+  drop 'ANDROID_BINDERFS=';        if run "$arch" "$TMP/c"; then bad "$arch without binderfs must fail"; else ok "$arch without binderfs fails"; fi
+  drop 'ANDROID_BINDER_DEVICES=';  if run "$arch" "$TMP/c"; then bad "$arch without binder devices must fail"; else ok "$arch without binder devices fails"; fi
+  drop 'ANDROID_BINDER';           if run "$arch" "$TMP/c"; then bad "$arch with no binder at all must fail"; else ok "$arch with no binder at all fails"; fi
+  drop 'ANDROID_BINDER_IPC\|ANDROID_BINDERFS'
+  echo 'CONFIG_ANDROID_BINDER_IPC_RUST=y' >> "$TMP/c"
+  if run "$arch" "$TMP/c"; then ok "$arch with the Rust driver passes"; else bad "$arch Rust driver (expected PASS)"; fi
+done
+
+# --- Android netd requirements ----------------------------------------------------
+for arch in arm64 amd64; do
+  for n in INET_DIAG INET_UDP_DIAG INET_DIAG_DESTROY NET_CLS_BPF NETFILTER_XT_MATCH_OWNER; do
+    mkcfg "$TMP/c" y no; grep -v "^CONFIG_$n=" "$TMP/c" > "$TMP/c2" && mv "$TMP/c2" "$TMP/c"
+    if run "$arch" "$TMP/c"; then bad "$arch without $n must fail"; else ok "$arch without $n fails"; fi
+  done
+done
 
 # --- the shared minimum still applies on both arches ------------------------------
 mkcfg "$TMP/c" "y" "no"

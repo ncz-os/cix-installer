@@ -314,6 +314,17 @@ Jason Perlow `<jperlow@gmail.com>`; we will publish it.
 
 ---
 
+## Kernel corresponding source: Preview 6 images of 2026-12-28
+
+| Package | Upstream base | Source |
+|---|---|---|
+| `linux-image-7.3.11-sky1-ncz` and headers `7.3.11-sky1-ncz+r327` | stable `v7.3.11`, commit `5e357b17c0c2` | [`ncz-os/linux-cix`](https://gitlab.com/ncz-os/linux-cix) tag `kernel-sky1-7.3.11-ncz-r327-src`, commit `57b066752ea9` |
+| `linux-image-7.4.0-sky1-ncz` and headers `7.4.0-sky1-ncz+r4` | stable `v7.4`, commit `87b69755cfd3` | [`ncz-os/linux-cix`](https://gitlab.com/ncz-os/linux-cix) tag `kernel-sky1-7.4.0-ncz-r4-src`, commit `f0f4550a9ddd` |
+| `linux-image-7.3.11-t2-ncz` and headers `7.3.11-3` | stable `v7.3.11`, commit `5e357b17c0c2` | [`ncz-os/amd64-kernel-t2`](https://gitlab.com/ncz-os/amd64-kernel-t2) tag `v7.3.11-t2-ncz-3`: patch series, build script and as-built config |
+| `linux-image-7.4.0-t2-ncz` and headers `7.4.0-t2-ncz+r5` | stable `v7.4`, commit `87b69755cfd3` | [`ncz-os/amd64-kernel-t2`](https://gitlab.com/ncz-os/amd64-kernel-t2) tag `v7.4.0-t2-ncz-r5`: patch series, build script and as-built config |
+
+The same tags are on the GitHub mirrors of both repositories. License: GPL-2.0.
+
 ## Kernel corresponding source: Sky1 7.3.10 and 7.4.0
 
 | Package | Upstream base | Complete patched source tree |

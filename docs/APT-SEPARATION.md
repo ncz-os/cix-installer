@@ -67,8 +67,17 @@ version gate to push a not-yet-built artifact is forbidden.
 
 ## One NCZ-OS repository
 
-Only one NCZ-OS repository is enabled: the Buildkite Packages registry. A
-Cloudflare R2 copy is staged but disabled; `ncz-apt-source r2` switches to it
+Only one NCZ-OS repository is enabled: the Buildkite Packages registry. It is
+reachable at two URLs, both enabled: `packages.buildkite.com` and a byte for
+byte mirror at `https://cdn.ncz-os.com/apt/`. The mirror copies the signed
+metadata and the pool unchanged, so both verify with the same keyring and a
+version has the same bytes at either URL. apt uses whichever answers.
+
+`build/ops/publish/ncz-apt-cdn-sync.py` keeps the mirror current. It runs after
+each publish and from a timer (`ncz-apt-cdn-sync.timer`, same directory), and
+uploads pool files first and `InRelease` last.
+
+The older reprepro copy on Cloudflare R2 is staged but disabled; `ncz-apt-source r2` switches to it
 (never both at once) and `ncz-apt-source buildkite` switches back. The offline
 package pool on the install media is used only during installation.
 
@@ -77,7 +86,9 @@ package pool on the install media is used only during installation.
 New installs get the pin from `post-install/24-apt-sources.sh` before any NCZ
 source is enabled. Installed systems get it from the `ncz-apt-policy` package
 (`build/build-ncz-apt-policy-deb.sh`), which rewrites the pin in its postinst
-and migrates a configuration that had both NCZ-OS repositories enabled. It
+adds the mirror URL next to an installed Buildkite line (a commented-out mirror
+line keeps it out), and migrates a configuration that had both NCZ-OS
+repositories enabled. It
 owns `/usr/sbin/ncz-apt-source` and its policy library, and upgrades
 independently of the fix package. The update manager installs `ncz-apt-policy` after every index refresh, before an
 upgrade is planned.
@@ -94,7 +105,7 @@ separately. A same-version rebuild is marked "[rebuilt, same version]".
 | Check | Fails when |
 |---|---|
 | `build/check-ncz-repo-policy.sh` | a Debian-named package is published in the NCZ-OS repository without an allowlist row, an allowlisted row is published for an architecture it did not list, or a Debian kernel name appears there |
-| `build/check-installed-apt-config.sh [ROOT]` | the pin is missing or stale, two NCZ-OS repositories are enabled, or a `t2.list` survives that the whole-host `-1` does not cover |
+| `build/check-installed-apt-config.sh [ROOT]` | the pin is missing or stale, two NCZ-OS repositories are enabled (the mirror URL does not count), or a `t2.list` survives that the whole-host `-1` does not cover |
 | `build/lib/deb-version-gate.sh` | a package reuses a published version with different content |
 | `build/apt-live-gate.sh` | the live NCZ-OS repository violates the policy above (step 2 of a release: fix the published package set, then re-run the gate) |
 | `build/test-apt-separation.sh` | real apt resolution of every override row, the whole-host `-1` for the T2 and Intel hosts, the Debian-only fallback names (`apfs-dkms 0.3.21-1`) and the prior `fonts-liberation`/`libdrm*`/`libgtk4-layer-shell0` protections regress |

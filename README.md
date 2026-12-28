@@ -9,7 +9,7 @@
 <h1 align="center">NCZ-OS</h1>
 <p align="center"><em>Debian for Arm64 (CIX Sky1) and AMD64 (Intel/AMD PCs and Apple T2 Macs) — with working GPU, VPU and NPU drivers</em></p>
 
-> ### NCZ-OS 26.10 "Cygnus" — Preview 6 (images of 2026-12-27)
+> ### NCZ-OS 26.10 "Cygnus" — Preview 6 (images updated 2026-12-28)
 >
 > **[Download from the Releases page](https://github.com/ncz-os/cix-installer/releases)** (NCZ-OS 26.10 Cygnus, Preview 6)
 > · [Release notes](docs/releases/26.10-cygnus-preview6.md)
@@ -18,13 +18,13 @@
 >
 > | Image | For | Default kernel |
 > |---|---|---|
-> | `ncz-os-arm64-20261227-51052b87c-converged.img` | CIX Sky1 boards (Radxa Orion O6N, Minisforum MS-R1) | `7.4.0-sky1-ncz` (Desktop), `7.3.10-sky1-ncz` (Server) |
-> | `ncz-os-amd64-20261227-51052b87c-converged.img` | Intel/AMD PCs and Apple T2 Macs | `7.4.0-t2-ncz` (Desktop), `7.3.10-t2-ncz` (Server) |
+> | `ncz-os-arm64-20261228-993d6e35f-converged.img` | CIX Sky1 boards (Radxa Orion O6N, Minisforum MS-R1) | `7.4.0-sky1-ncz` (Desktop), `7.3.11-sky1-ncz` (Server) |
+> | `ncz-os-amd64-20261227-993d6e35f-converged.img` | Intel/AMD PCs and Apple T2 Macs | `7.4.0-t2-ncz` (Desktop), `7.3.11-t2-ncz` (Server) |
 >
 > | Image | sha256 of the `.img` |
 > |---|---|
-> | arm64 | `64ecbd1fb43a5fe6fbf641d2e6e7028039a64ca0f5e2074e84ef0336217e6a85` |
-> | amd64 | `b2c3691f7c22f922f0bcf959fc6dd208f35df1ff6288634177a58188e6a6ff3f` |
+> | arm64 | `88b4d4163cc5b0fc2780cd4dbb8a7ca63145706d8247ffd219dafc82e86bfcc8` |
+> | amd64 | `404c0a5b08166f4d86b5878a45b75be5886d58e5b72c4db487889d972fe1e474` |
 >
 > One image per architecture installs either the Desktop or the Server
 > profile: you choose in the first installer dialog. **The image is an online
@@ -37,7 +37,7 @@
 > unpack it with `zstd -d`, then write the `.img` to a drive of at least 16 GB (see
 > [Quick start (install on hardware)](#quick-start-install-on-hardware)).
 >
-> Preview 6 is confirmed on hardware: amd64 on an Apple T2 MacBook and on an Intel laptop with NVIDIA graphics, and arm64 on a Radxa Orion O6N.
+> Hardware check of the December 28 images: amd64 on two Apple T2 Macs and arm64 on a Radxa Orion O6N; boot, desktop and drivers were OK. Screen, sound and suspend were not checked.
 > Back up anything you care about before you install.
 >
 > Preview 5 is superseded; its [release notes](docs/releases/26.10-cygnus-preview5.md) stay available; its image downloads have been removed.
@@ -82,12 +82,12 @@ it as NCZ-OS. See [Architecture](#architecture).
 >
 > | | Sky1 (Arm64) | Intel/AMD PCs and T2 Macs (AMD64) |
 > |---|---|---|
-> | **7.3 kernel** | `7.3.10-sky1-ncz` (+r322) | `7.3.10-t2-ncz` (package `7.3.10-3`) |
-> | **7.4 kernel** | `7.4.0-sky1-ncz` (+r1) | `7.4.0-t2-ncz` (package `7.4.0-t2-ncz+r3`) |
+> | **7.3 kernel** | `7.3.11-sky1-ncz` (+r327) | `7.3.11-t2-ncz` (package `7.3.11-3`) |
+> | **7.4 kernel** | `7.4.0-sky1-ncz` (+r4) | `7.4.0-t2-ncz` (package `7.4.0-t2-ncz+r5`) |
 >
-> The Desktop default is the 7.4 kernel with the 7.3.10 kernel as a
-> "Stable" boot entry; the Server default is 7.3.10 with the 7.4 kernel as an
-> "Edge" boot entry. The installer and the rescue entries use 7.3.10 on every
+> The Desktop default is the 7.4 kernel with the 7.3.11 kernel as a
+> "Stable" boot entry; the Server default is 7.3.11 with the 7.4 kernel as an
+> "Edge" boot entry. The installer and the rescue entries use 7.3.11 on every
 > image; the rescue entry blacklists the GPU/accelerator drivers
 > (`assets/kernel/KERNEL-POLICY`, `assets/kernel/KERNEL-LINES`). "Edge" is a boot
 > menu label only, not an apt channel.
@@ -216,12 +216,12 @@ All screenshots are from NCZ-OS 26.10 images.
 <p align="center">
   <img src="docs/screenshots/26.10/04-wallpaper-search.jpg" alt="Settings search for wallpaper" width="820">
 </p>
-<p align="center"><em>Searching Settings for "wallpaper" lists every wallpaper page: Current Wallpaper, Explore Wallpaper Sources, Rotate Wallpapers, Dynamic Wallpaper, Artist Packs and the Wallpaper Manager.</em></p>
+<p align="center"><em>Searching Settings for "wallpaper" lists the wallpaper pages, among them Current Wallpaper, Explore Wallpaper Sources, Rotate Wallpapers, Dynamic Wallpaper and the Wallpaper Manager.</em></p>
 
 <p align="center">
   <img src="docs/screenshots/26.10/05-wallpaper-sources.jpg" alt="Wallpapers page with Bing photographs" width="820">
 </p>
-<p align="center"><em>The Wallpapers page: Explore Wallpaper Sources shows the Bing daily photographs to browse and apply, with rotation, wallpaper info and Dynamic Wallpaper settings below.</em></p>
+<p align="center"><em>Explore Wallpaper Sources shows the Bing daily photographs to browse and import.</em></p>
 
 <p align="center">
   <img src="docs/screenshots/26.10/09-tour-online-wallpapers.jpg" alt="First-login tour slide about online wallpapers" width="820">
@@ -238,7 +238,7 @@ All screenshots are from NCZ-OS 26.10 images.
 <p align="center">
   <img src="docs/screenshots/26.10/13-saver-blackhole.jpg" alt="Black Hole screensaver" width="820">
 </p>
-<p align="center"><em>Black Hole, the default saver, in the Cygnus palette.</em></p>
+<p align="center"><em>Black Hole, the default saver: the Cygnus X-1 scene.</em></p>
 
 <p align="center">
   <img src="docs/screenshots/26.10/14-saver-magmasimplex.jpg" alt="Magmasimplex screensaver" width="820">
@@ -250,17 +250,42 @@ All screenshots are from NCZ-OS 26.10 images.
 </p>
 <p align="center"><em>Fractasia.</em></p>
 
+<p align="center">
+  <img src="docs/screenshots/26.10/quick-settings.jpg" alt="Quick settings with Screensaver and Wallpaper tiles" width="820">
+</p>
+<p align="center"><em>Quick settings has Screensaver and Wallpaper tiles.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/26.10/screensaver-blackhole-options.jpg" alt="Black Hole screensaver options with preview, palettes and presets" width="820">
+</p>
+<p align="center"><em>Black Hole options: preview, color palettes and named presets.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/26.10/saver-wr104-pinwheel.jpg" alt="Black Hole screensaver scene showing the WR 104 pinwheel" width="820">
+</p>
+<p align="center"><em>The WR 104 pinwheel scene.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/26.10/saver-type-ia-supernova-binary.jpg" alt="Screensaver scene of gas falling onto a white dwarf" width="820">
+</p>
+<p align="center"><em>Type Ia supernova: gas falls onto a white dwarf.</em></p>
+
 ### Lock screen
 
 <p align="center">
-  <img src="docs/screenshots/26.10/12-lock-screen.png" alt="Lock screen with the password card" width="820">
+  <img src="docs/screenshots/26.10/12-lock-screen.png" alt="Lock screen: password card over the running Black Hole screensaver" width="820">
 </p>
-<p align="center"><em>The lock screen after a key press: clock and password card over the blurred wallpaper. (`ncz` is the installer's default user name.)</em></p>
+<p align="center"><em>The lock screen after a key press: clock and password card over the running Black Hole screensaver (magnetar scene). (`nczos` is the test account.)</em></p>
 
 <p align="center">
   <img src="docs/screenshots/26.10/11-tour-lock.jpg" alt="First-login tour slide about the lock screen" width="820">
 </p>
-<p align="center"><em>The tour explains the lock screen: the saver plays for a few seconds, then holds still; the password prompt appears on the first touch.</em></p>
+<p align="center"><em>The tour explains the lock screen: your screensaver plays, and the password prompt appears when you touch the keyboard or trackpad.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/26.10/lock-screen-wormhole.jpg" alt="Lock screen over the wormhole scene" width="820">
+</p>
+<p align="center"><em>The lock screen over the wormhole scene.</em></p>
 
 ### First-login tour
 
@@ -346,7 +371,7 @@ shared desktop, shared agent stack):**
   of (verified directly in the
   `9001-ACPI-x86-Apple-T2-systems-need-early-CPU-offlining.patch` source).
   On a T2 Mac, NCZ-OS wires `apple-bce`, `applesmc`, HID and APFS in-tree
-  (our own `t2-ncz` kernels, 7.3.10 and 7.4.0) and pulls Apple firmware + audio config
+  (our own `t2-ncz` kernels, 7.3.11 and 7.4.0) and pulls Apple firmware + audio config
   from AdityaGarg8's real, signed `t2-ubuntu-repo` at first boot.
 - **AMD64 — generic x86-64 PC** — same build, same userland, no CIX
   stack. The same image boots a normal Intel/AMD desktop or server; the
@@ -396,7 +421,7 @@ source tree.
 
 ## Hardware support & testing status
 
-> Preview 6 is confirmed on hardware: amd64 on an Apple T2 MacBook and on an Intel laptop with NVIDIA graphics, and arm64 on a Radxa Orion O6N. The tables below include earlier releases.
+> Hardware check of the December 28 images: amd64 on two Apple T2 Macs and arm64 on a Radxa Orion O6N; boot, desktop and drivers were OK. Screen, sound and suspend were not checked. The tables below include earlier releases.
 
 ### Supported GPUs and tested machines (26.10)
 
@@ -474,7 +499,7 @@ way to change a ⏳ to a ✅.**
 ### Driver support matrix — Sky1 (ARM64)
 
 > **Which kernel is this table about?** NCZ-OS 26.10 Preview 6 ships **two**
-> Sky1 kernels, `7.3.10-sky1-ncz` (r322) and `7.4.0-sky1-ncz` (r1); the
+> Sky1 kernels, `7.3.11-sky1-ncz` (r327) and `7.4.0-sky1-ncz` (r4); the
 > pins are in `assets/kernel/KERNEL-LINES`. The table was last measured on
 > the 7.4.0-rc3 kernel of an earlier preview and has not been re-measured on these two
 > kernels. The 7.2 line and the old "edge" channel are gone. Most rows below were first measured on the 7.2 kernel of 26.7 and
@@ -661,9 +686,9 @@ the gating table, and what still needs hardware confirmation.
 - `ARCH=amd64` routes through the AMD64 package manifests
   (`manifests/installer-base-amd64.pkgs`, `desktop-amd64.pkgs`,
   `rescue-amd64.pkgs`).
-- The kernels are the pinned `linux-image-7.3.10-t2-ncz` and
+- The kernels are the pinned `linux-image-7.3.11-t2-ncz` and
   `linux-image-7.4.0-t2-ncz` packages (`assets/kernel/KERNEL-LINES`); they
-  serve T2 Macs and generic PCs alike. The installer's boot kernel is 7.3.10.
+  serve T2 Macs and generic PCs alike. The installer's boot kernel is 7.3.11.
 - The CIX DKMS accelerator hooks (`post-install/80-npu.sh`, `81-vpu.sh`,
   `82-mali-gpu.sh`, `83-panthor-gpu.sh`) are no-ops on AMD64; the hook lists
   `post-install/hooks.list.amd64` and `hooks.list.sky1-arm64` say which hooks
@@ -715,7 +740,7 @@ it — there is no MS-R1 NPU on x86 hardware.
 >
 > **Preview 6 images are online installers.** The system files are not on the
 > image: the installer downloads the base system and the files of the profile
-> you choose (at most about 4.8 GB on amd64 and 4.0 GB on arm64) from the project's public storage over
+> you choose (at most about 4.8 GB on amd64 and 4.4 GB on arm64) from the project's public storage over
 > HTTPS and verifies each one against a SHA-256 hash recorded on the image. Keep
 > the wired connection up for the whole install. There is no
 > network-dependent package resolution for the base system, but a dropped
@@ -742,7 +767,7 @@ it — there is no MS-R1 NPU on x86 hardware.
    `.sha256` beside it instead.
 
 2. **Write it to a USB drive of at least 16 GB** (the Preview 6 images are
-   about 3.8 GB for amd64 and 4.5 GB for arm64; writing erases the drive). Balena Etcher works on any OS. On Linux, copy the raw GPT
+   about 3.8 GB for amd64 and 5.4 GB for arm64; writing erases the drive). Balena Etcher works on any OS. On Linux, copy the raw GPT
    image to the **whole device** (`/dev/sdX`), not a partition (`/dev/sdX1`):
 
    ```bash
@@ -886,10 +911,10 @@ The installed disk gets an EFI system partition (2 GB), the optional
 
 ### The installed system
 
-- **Two kernels**: Linux 7.3.10 (`7.3.10-sky1-ncz` on arm64, `7.3.10-t2-ncz` on
+- **Two kernels**: Linux 7.3.11 (`7.3.11-sky1-ncz` on arm64, `7.3.11-t2-ncz` on
   amd64) and 7.4.0 (`7.4.0-sky1-ncz`, `7.4.0-t2-ncz`). The Desktop boots 7.4 by
-  default and offers 7.3.10 as "Stable"; the Server boots 7.3.10 and offers 7.4
-  as "Edge". The rescue entries boot 7.3.10 (see
+  default and offers 7.3.11 as "Stable"; the Server boots 7.3.11 and offers 7.4
+  as "Edge". The rescue entries boot 7.3.11 (see
   [Boot menu on the installed system](#boot-menu-on-the-installed-system)).
 - **Singularity desktop**, native Wayland on labwc, with the greetd-based
   Singularity greeter and a KMS boot splash in place of Plymouth. There is no
@@ -1008,8 +1033,8 @@ library is for, how to route a workload across the four compute engines
 | Path | Source | Notes |
 |---|---|---|
 | `assets/cix-debs/` | Staged CIX proprietary and NCZ-built `.deb`s (gitignored), checked against `manifests/vendor-debs.tsv` and `manifests/ncz-packages.tsv` | Partly in the public NCZ apt repository (21 of the 37 vendor packages and 5 of the 58 NCZ-built rows have the pinned sha256 there; see docs/SOURCE-RELEASES.md) |
-| `assets/kernel/mainline` → Sky1 kernel | Yocto build of `meta-cix:linux-cix-sky1-ncz` (`7.3.10-sky1-ncz` r322 and `7.4.0-sky1-ncz` r1), pinned in `assets/kernel/KERNEL-LINES` and `assets/kernel/sky1-manifest.json`; the release name is in `assets/kernel/mainline.release`; `build/link-kernel-mainline.sh` links `assets/kernel/mainline` to it under the site kernel-staging pool (`NCZ_YOCTO_SHARED_DIR`) — the link is gitignored and is left out of the image layers | the kernel `Image`, the modules tarball and `KVER`, plus a `modules-overlay/$KVER/` subdir for the rebuilt accelerator `.ko`s (see `post-install/80-npu.sh`, `81-vpu.sh`, `82-mali-gpu.sh`). Older dated kernel dirs in `assets/kernel/` are not used by the build. |
-| `assets/kernel/amd64-stable/` → amd64 kernel | `linux-image-7.3.10-t2-ncz` `7.3.10-3` and `linux-image-7.4.0-t2-ncz` `7.4.0-t2-ncz+r3`, built from [`linux-t2-ncz`](https://gitlab.com/ncz-os/linux-t2-ncz) (source for these two versions is not yet published; see docs/SOURCE-RELEASES.md), pinned by `KVER` / `PKGVERSION` and `assets/kernel/amd64-stable-manifest.json` | Staged by `build/stage-amd64-kernel.sh`; there is no amd64 edge channel. |
+| `assets/kernel/mainline` → Sky1 kernel | Yocto build of `meta-cix:linux-cix-sky1-ncz` (`7.3.11-sky1-ncz` r327 and `7.4.0-sky1-ncz` r4), pinned in `assets/kernel/KERNEL-LINES` and `assets/kernel/sky1-manifest.json`; the release name is in `assets/kernel/mainline.release`; `build/link-kernel-mainline.sh` links `assets/kernel/mainline` to it under the site kernel-staging pool (`NCZ_YOCTO_SHARED_DIR`) — the link is gitignored and is left out of the image layers | the kernel `Image`, the modules tarball and `KVER`, plus a `modules-overlay/$KVER/` subdir for the rebuilt accelerator `.ko`s (see `post-install/80-npu.sh`, `81-vpu.sh`, `82-mali-gpu.sh`). Older dated kernel dirs in `assets/kernel/` are not used by the build. |
+| `assets/kernel/amd64-stable/` → amd64 kernel | `linux-image-7.3.11-t2-ncz` `7.3.11-3` and `linux-image-7.4.0-t2-ncz` `7.4.0-t2-ncz+r5`, built from [`amd64-kernel-t2`](https://gitlab.com/ncz-os/amd64-kernel-t2) (tags `v7.3.11-t2-ncz-3` and `v7.4.0-t2-ncz-r5`), pinned by `KVER` / `PKGVERSION` and `assets/kernel/amd64-stable-manifest.json` | Staged by `build/stage-amd64-kernel.sh`; there is no amd64 edge channel. |
 | `assets/agent-stack/*` | This repo | systemd quadlets for the optional agent runtimes (all opt-in) |
 | `assets/branding/*` | This repo | os-release, motd, wallpapers, rEFInd banner/icons |
 | `preseed/preseed.cfg`, `preseed/late.sh` | This repo | d-i unattended preseed + late_command (pre-chroot, install-time-only) |
@@ -1127,7 +1152,7 @@ a current index.
   reverse.
 - **Kernel source + Yocto recipes** → GitLab
   [`ncz-os/meta-cix`](https://gitlab.com/ncz-os/meta-cix) (Sky1) and
-  [`ncz-os/linux-t2-ncz`](https://gitlab.com/ncz-os/linux-t2-ncz)
+  [`ncz-os/amd64-kernel-t2`](https://gitlab.com/ncz-os/amd64-kernel-t2)
   (amd64); see [docs/SOURCE-RELEASES.md](docs/SOURCE-RELEASES.md).
 
 The NCZ source is GPG-signed (`signed-by`, never `trusted=yes`); the
@@ -1277,13 +1302,13 @@ See [Remote access](docs/REMOTE-ACCESS.md) for recovery setup. To disable the co
 
 - [`gitlab.com/ncz-os/cix-gen`](https://gitlab.com/ncz-os/cix-gen) — script-based image builder; runs from a working aarch64 system, skips the d-i flow. Different use case (in-place rebuild vs fresh install).
 - [meta-cix](https://gitlab.com/ncz-os/meta-cix) provides Sky1 board support and CIX userspace recipes.
-- [linux-t2-ncz](https://gitlab.com/ncz-os/linux-t2-ncz) provides kernel source for Intel/AMD PCs and Apple T2 Macs.
+- [amd64-kernel-t2](https://gitlab.com/ncz-os/amd64-kernel-t2) provides kernel source for Intel/AMD PCs and Apple T2 Macs.
 
 
 ## Releases
 
 Current and past release notes live in **[`docs/releases/`](docs/releases/)**.
-The latest is **[26.10 "Cygnus" Preview 6](docs/releases/26.10-cygnus-preview6.md)** (images of 2026-12-27, Linux 7.3.10 and 7.4.0); they
+The latest is **[26.10 "Cygnus" Preview 6](docs/releases/26.10-cygnus-preview6.md)** (images updated 2026-12-28, Linux 7.3.11 and 7.4.0); they
 are published on the [Releases page](https://github.com/ncz-os/cix-installer/releases). The earlier
 [26.10 images of 2026-10-13](docs/releases/26.10-cygnus-20261013.md) and
 [26.10 Preview 1](docs/releases/26.10-cygnus-preview1.md) notes (2026-10-12)

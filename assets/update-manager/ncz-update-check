@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 DESKTOP_PACKAGE = "ncz-singularity-desktop"
-NCZ_HOSTS = {"packages.buildkite.com", "pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev"}
+NCZ_HOSTS = {"packages.buildkite.com", "cdn.ncz-os.com", "pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev"}
 NCZ_RELEASE_ORIGIN = "NCZ-OS"
 ORIGINS_CONF = "/etc/ncz-os/update-origins.conf"
 GROUPS = ("ncz-os", "debian", "third-party")

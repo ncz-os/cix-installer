@@ -54,6 +54,10 @@ flex
 bison
 bc
 libelf-dev
+# gendwarfksyms (symbol versions on the 7.4 Sky1 kernel) is rebuilt on the target
+# for DKMS and needs libdw and zlib; installed with the image so it works offline.
+libdw-dev
+zlib1g-dev
 libselinux-dev
 # pahole: the shipped kernels are built with CONFIG_DEBUG_INFO_BTF(_MODULES)=y by a
 # different compiler than the target gcc, so modules_prepare re-runs Kconfig on the
@@ -153,7 +157,7 @@ zstd
 # in step with it). The legacy one-kernel package name linux-image-cixmini no longer exists:
 # seeding it made the profile closure fail with "virtual package ... no installation
 # candidate" (arm64 image run 75a). cixmini-boot stays: the boot helper, independent revision.
-linux-image-7.3.10-sky1-ncz
+linux-image-7.3.11-sky1-ncz
 linux-image-7.4.0-sky1-ncz
 cixmini-boot
 

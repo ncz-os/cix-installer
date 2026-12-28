@@ -4,7 +4,7 @@
 
 <h1 align="center">NCZ-OS</h1>
 
-> **注意：** 本中文版本尚未更新，描述的是基于 7.3 内核系列的早期 26.10 镜像。当前版本是 26.10 "Cygnus" Preview 6（每个镜像包含 Linux 7.3.10 和 7.4.0 两条内核系列；在线安装器，需要联网；不支持从早期预览版原地升级），请参阅英文 [README](README.md) 和 [Preview 6 发布说明（英文）](docs/releases/26.10-cygnus-preview6.md)。
+> **注意：** 本中文版本尚未更新，描述的是基于 7.3 内核系列的早期 26.10 镜像。当前版本是 26.10 "Cygnus" Preview 6（每个镜像包含 Linux 7.3.11 和 7.4.0 两条内核系列；在线安装器，需要联网；不支持从早期预览版原地升级），请参阅英文 [README](README.md) 和 [Preview 6 发布说明（英文）](docs/releases/26.10-cygnus-preview6.md)。
 <p align="center"><em>面向 Arm64（CIX Sky1）与 AMD64（Intel/AMD PC 与 Apple T2 Mac）的 Debian —— 带有可用的 GPU、VPU 与 NPU 驱动</em></p>
 
 > ### NCZ-OS 26.10 "Cygnus"（2026-10-13 镜像）

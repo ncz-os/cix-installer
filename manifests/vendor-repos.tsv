@@ -11,6 +11,7 @@ debian-pin	https	snapshot.debian.org	/archive/debian/<pin>	forky	yes	Debian	BUIL
 debian-live	https	deb.debian.org	/debian	forky	yes	Debian	installed-system runtime base (release.conf NCZ_RUNTIME_MIRROR)
 debian-live	https	ftp.debian.org	/debian	forky	yes	Debian	alternative Debian runtime mirror
 ncz	https	packages.buildkite.com	/ncz-os/ncz/any/	any	yes	NCZ	the ONE enabled NCZ repo (apt-separation.sh)
+ncz	https	cdn.ncz-os.com	/apt/	any	yes	NCZ	byte for byte mirror of the Buildkite repo, same signing key
 ncz	https	pub-d7b784e01679403d9c70fcd23fff5b96.r2.dev	/	any	yes	NCZ	NCZ R2 fallback (kept disabled by default)
 vendor	https	dl.google.com	/linux/chrome-stable/deb/	stable	yes	Google LLC	Chrome deb822 repo (53-chrome.sh)
 vendor	https	dl.google.com	/linux/chrome/deb/	stable	yes	Google LLC	Chrome legacy .list repo
